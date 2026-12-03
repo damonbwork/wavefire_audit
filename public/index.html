@@ -12908,7 +12908,7 @@ function _openBulkOverridePicker(mode, ref, attributeIndex, sampleRowIndex, resu
   modal.innerHTML = `
     <div style="background:var(--wf-navy);color:#fff;padding:14px 18px;border-radius:var(--radius-lg) var(--radius-lg) 0 0">
       <div style="font-size:13px;font-weight:600">${escHtml(title)}</div>
-      <div style="font-size:11px;opacity:0.75;margin-top:2px">Applies the current result (${escHtml(result === 'pass' ? 'Pass' : 'Fail')}) and explanation to every selected item below.</div>
+      <div style="font-size:11px;opacity:0.75;margin-top:2px">Applies the current result (${escHtml(result === 'pass' ? 'Pass' : 'Fail')}) only to every selected item below. Each keeps its own explanation.</div>
     </div>
     <div class="bulk-list" style="overflow-y:auto;flex:1;padding:10px 18px;min-height:60px">
       ${items.length ? items.map(it => `
@@ -12928,15 +12928,17 @@ function _openBulkOverridePicker(mode, ref, attributeIndex, sampleRowIndex, resu
   modal.querySelector('.bulk-apply').onclick = async () => {
     const checked = Array.from(modal.querySelectorAll('.bulk-item-cb:checked')).map(cb => Number(cb.dataset.idx));
     if (!checked.length) { overlay.remove(); return; }
-    const summary = `This will mark ${checked.length} cell${checked.length !== 1 ? 's' : ''} as ${result === 'pass' ? 'Pass' : 'Fail'} with the explanation: "${note || '(none)'}" — Continue?`;
+    const summary = `This will mark ${checked.length} cell${checked.length !== 1 ? 's' : ''} as ${result === 'pass' ? 'Pass' : 'Fail'} (result only; each cell keeps its own explanation) — Continue?`;
     if (!confirm(summary)) return;
     const applyBtn = modal.querySelector('.bulk-apply');
     applyBtn.disabled = true; applyBtn.textContent = 'Applying…';
     for (const idx of checked) {
       const targetAi = mode === 'attributes' ? idx : attributeIndex;
       const targetFi = mode === 'attributes' ? sampleRowIndex : idx;
-      await _postOverride(ref, targetAi, targetFi, result, note);
-      try { await _syncOverrideToAnnotatedFiles(ref, targetAi, targetFi, result, note); } catch (err) { console.error('[BulkOverride] sync failed:', err.message); }
+      // Result only: keep whatever explanation the target cell already has.
+      const keepNote = note || (_findOverrideFor(ref, targetAi, targetFi)?.override_note || '');
+      await _postOverride(ref, targetAi, targetFi, result, keepNote);
+      try { await _syncOverrideToAnnotatedFiles(ref, targetAi, targetFi, result, keepNote); } catch (err) { console.error('[BulkOverride] sync failed:', err.message); }
     }
     overlay.remove();
     renderAnalysisResultsGrid(ref);
@@ -26940,7 +26942,7 @@ async function _reburnAnnotatedFilesForSample(ref, fi) {
 // multi-mark stacking (built for the AI's own multi-mark results) is
 // what keeps successive marks from ever landing directly on top of one
 // another, placing each new one next to/below the last instead.
-async function _placeManualTickMark(ref, ai, fi, result, note, evidence, rationale) {
+async function _placeManualTickMark(ref, ai, fi, result, note, evidence, rationale, displayNote) {
   if (!_guardWpEdit(ref)) return false;
   if (!evidence?.sourceFile) {
     alert('Select a sample file before placing a tick mark.');
@@ -26958,7 +26960,7 @@ async function _placeManualTickMark(ref, ai, fi, result, note, evidence, rationa
   entry.marks = entry.marks || [];
   const mark = {
     result,
-    note: note || '',
+    note: (displayNote != null ? displayNote : note) || '',
     sourceFile: evidence.sourceFile,
     page: Number(evidence.page) || 1,
     section: evidence.section || '',
@@ -40654,7 +40656,16 @@ function _openAttrResultsModal(ref, attributeIndex, attrRefLabel, attrTitle, onl
       const body = document.createElement('div');
       body.style.cssText = 'padding:0 14px 12px 38px';
       const selected = effective;
-      const noteVal = change ? change.note : (saved?.override_note || '');
+      // Stored/pending note form: '' means "system generated" (the AI's own
+      // explanation is shown, never copied into the override). Any
+      // auto-prepended "Evidenced by:" line is stripped so it is not
+      // mistaken for user text or re-prepended on every save.
+      const _stripEv = t => String(t || '').replace(/^Evidenced by:[^\n]*(\n|$)/, '').trim();
+      const aiNote = (saved?.ai_note || match?.note || '').trim();
+      const savedNoteClean = _stripEv(saved?.override_note);
+      const noteVal = change ? (change.note || '') : (savedNoteClean === aiNote ? '' : savedNoteClean);
+      const noteShown = noteVal || aiNote;
+      const noteEdited = !!noteVal;
       // Real, new, per manual-testwork-grid-plan.md Part 2 — this
       // previously always said "override the AI's result," which reads
       // wrong for a manually-created grid where no AI result exists to
@@ -40708,10 +40719,6 @@ function _openAttrResultsModal(ref, attributeIndex, attrRefLabel, attrTitle, onl
       // context above the editable textarea (now labeled as the
       // new/revised text) rather than only ever showing one blended
       // value the user can't tell is old vs. new.
-      const priorNote = saved?.override_note || '';
-      const priorNoteHtml = priorNote
-        ? `<div style="font-size:10px;color:var(--text-tertiary);margin-bottom:3px"><strong>Current tick mark explanation:</strong> ${escHtml(priorNote)}</div>`
-        : '';
       const rationaleVal = change ? (change.rationale || '') : (saved?.override_rationale || '');
       // Real, new, per explicit request — the rationale field only
       // appears when this cell has a genuine Analyze-created result
@@ -40741,9 +40748,15 @@ function _openAttrResultsModal(ref, attributeIndex, attrRefLabel, attrTitle, onl
         ? 'Selected by you (not yet saved)'
         : (saved?.override_result
             ? `Selected by ${escHtml(saved.overridden_by || 'a user')}`
-            : (aiOriginalResult ? 'Result determined by Wavefire AI' : ''));
-      const sourceLabelHtml = sourceLabel
-        ? `<div style="font-size:10px;color:var(--text-tertiary);margin-bottom:6px">${sourceLabel}</div>`
+            : '');
+      const explStatus = noteEdited
+        ? (aiNote ? 'User edited explanation' : 'User-entered explanation')
+        : (aiNote ? 'Tick Mark explanation is system generated' : '');
+      const revertBtnHtml = (noteEdited && aiNote)
+        ? `<button type="button" class="attr-modal-revert-note" title="Revert to system generated explanation" style="display:inline-flex;align-items:center;gap:4px;font-size:10px;padding:2px 7px;margin-left:8px;border:1px solid rgba(0,0,0,0.15);border-radius:4px;background:#fff;color:var(--text-secondary);cursor:pointer;vertical-align:middle"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 12a9 9 0 1 0 3-6.7"/><polyline points="3 3 3 9 9 9"/></svg>Revert to system generated explanation</button>`
+        : '';
+      const sourceLabelHtml = (sourceLabel || explStatus)
+        ? `<div style="font-size:10px;color:var(--text-tertiary);margin-bottom:6px">${[sourceLabel, explStatus].filter(Boolean).join(' · ')}${revertBtnHtml}</div>`
         : '';
       const rationaleHtml = isActuallyOverridingAi ? `
         <div style="font-size:9.5px;color:var(--text-tertiary);text-transform:uppercase;letter-spacing:0.3px;margin-bottom:3px">Override rationale (optional) — why are you changing the AI's result?</div>
@@ -40758,9 +40771,8 @@ function _openAttrResultsModal(ref, attributeIndex, attrRefLabel, attrTitle, onl
       // directly above Evidence, regardless of whether an override is
       // in effect — this is the AI's finding, distinct from a person's
       // own tick mark explanation textarea above.
-      const aiNote = saved?.ai_note || match?.note || '';
-      const aiNoteHtml = aiNote
-        ? `<div style="font-size:10px;color:var(--text-tertiary);margin-bottom:6px"><strong>Wavefire AI's tick mark explanation:</strong><br>${escHtml(aiNote)}</div>`
+      const aiNoteHtml = (noteEdited && aiNote)
+        ? `<div style="font-size:10px;color:var(--text-tertiary);margin-bottom:6px"><strong>Wavefire AI's original explanation:</strong><br>${escHtml(aiNote)}</div>`
         : '';
 
       // Real, new, per explicit request (reverses the earlier fold) —
@@ -40776,10 +40788,9 @@ function _openAttrResultsModal(ref, attributeIndex, attrRefLabel, attrTitle, onl
       // that already recorded some) — existing content is never hidden
       // from view without the user's own action.
       const noteFieldHtml = `
-        ${priorNoteHtml}
-        <textarea class="attr-modal-note" placeholder="${priorNote ? 'New/revised tick mark explanation' : 'Tick mark explanation (optional)'}" style="width:100%;min-height:44px;
+        <textarea class="attr-modal-note" placeholder="Tick mark explanation" style="width:100%;min-height:44px;
           box-sizing:border-box;font-size:11px;font-family:inherit;border:1px solid rgba(0,0,0,0.15);
-          border-radius:4px;padding:5px 7px;resize:vertical;margin-bottom:6px">${escHtml(noteVal)}</textarea>`;
+          border-radius:4px;padding:5px 7px;resize:vertical;margin-bottom:6px">${escHtml(noteShown)}</textarea>`;
       const hasExistingEvidence = !!(evidenceDefaults.sourceFile || evidenceDefaults.page || evidenceDefaults.paragraph);
       const placeFoldedByDefault = !hasExistingEvidence;
       const placeFieldsHtml = `
@@ -40839,7 +40850,7 @@ function _openAttrResultsModal(ref, attributeIndex, attrRefLabel, attrTitle, onl
         // rather than leaving a no-op "change" queued. A rationale with
         // no other change still counts as a real pending change, since
         // it's meant to be captured even on a note-only edit.
-        if (result === savedEffective && note === (saved?.override_note || '') && evidenceUnchanged && !effRationale) {
+        if (result === savedEffective && note === (savedNoteClean === aiNote ? '' : savedNoteClean) && evidenceUnchanged && !effRationale) {
           delete pending[fi];
         } else {
           pending[fi] = { result, note, evidence: eff, rationale: effRationale };
@@ -40848,18 +40859,21 @@ function _openAttrResultsModal(ref, attributeIndex, attrRefLabel, attrTitle, onl
       };
       body.querySelector('.attr-modal-pass').onclick = () => setPending('pass', noteVal);
       body.querySelector('.attr-modal-fail').onclick = () => setPending('fail', noteVal);
-      body.querySelector('.attr-modal-note').addEventListener('change', ev => setPending(selected || savedEffective || 'pass', ev.target.value));
-      body.querySelector('.attr-modal-rationale')?.addEventListener('change', () => setPending(selected || savedEffective || 'pass', body.querySelector('.attr-modal-note').value));
+      // Text equal to the system explanation is stored as '' (not edited).
+      const normNote = v => (String(v || '').trim() === aiNote ? '' : String(v || '').trim());
+      body.querySelector('.attr-modal-note').addEventListener('change', ev => setPending(selected || savedEffective || 'pass', normNote(ev.target.value)));
+      body.querySelector('.attr-modal-revert-note')?.addEventListener('click', () => setPending(selected || savedEffective || 'pass', ''));
+      body.querySelector('.attr-modal-rationale')?.addEventListener('change', () => setPending(selected || savedEffective || 'pass', normNote(body.querySelector('.attr-modal-note').value)));
       ['attr-modal-evidence-file', 'attr-modal-evidence-page', 'attr-modal-evidence-section', 'attr-modal-evidence-para'].forEach(cls => {
         body.querySelector('.' + cls)?.addEventListener('change', () => setPending(selected || savedEffective || 'pass', noteVal));
       });
       body.querySelector('.attr-modal-bulk-attrs').onclick = () => {
         const r = selected || savedEffective || 'pass';
-        _openBulkOverridePicker('attributes', ref, attributeIndex, fi, r, body.querySelector('.attr-modal-note').value);
+        _openBulkOverridePicker('attributes', ref, attributeIndex, fi, r, '');
       };
       body.querySelector('.attr-modal-bulk-samples').onclick = () => {
         const r = selected || savedEffective || 'pass';
-        _openBulkOverridePicker('samples', ref, attributeIndex, fi, r, body.querySelector('.attr-modal-note').value);
+        _openBulkOverridePicker('samples', ref, attributeIndex, fi, r, '');
       };
       body.querySelector('.attr-modal-open-pdf').onclick = () => {
         const file = body.querySelector('.attr-modal-evidence-file')?.value;
@@ -40872,7 +40886,7 @@ function _openAttrResultsModal(ref, attributeIndex, attrRefLabel, attrTitle, onl
         const evidence = readEvidence();
         const rationaleVal2 = body.querySelector('.attr-modal-rationale')?.value || '';
         btn.disabled = true; btn.textContent = 'Placing…';
-        const ok = await _placeManualTickMark(ref, attributeIndex, fi, r, body.querySelector('.attr-modal-note').value, evidence, rationaleVal2);
+        const ok = await _placeManualTickMark(ref, attributeIndex, fi, r, normNote(body.querySelector('.attr-modal-note').value), evidence, rationaleVal2, body.querySelector('.attr-modal-note').value.trim());
         btn.disabled = false; btn.textContent = 'Place tick mark on PDF';
         if (ok) { delete pending[fi]; renderList(); }
       };
