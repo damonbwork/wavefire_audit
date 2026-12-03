@@ -240,6 +240,7 @@
   /* Foldable major sections of the workpaper page (Workpaper Information / Build Testwork / Execute Testwork) */
   .wpd-group { display: flex; flex-direction: column; gap: 16px; min-width: 0; }
   .wpd-group.wpd-folded { display: none; }
+  .wpd-hdr-folded { margin-bottom: -4px !important; }
   .wpd-major-toggle[aria-expanded="false"] .wpd-tri { transform: rotate(-90deg); }
   .wpd-major-toggle:focus-visible { outline: 2px solid var(--wf-blue); outline-offset: 2px; border-radius: 4px; }
 
@@ -4084,8 +4085,8 @@ to the facility name.  If not found return an empty cell</textarea>
              Works" help topic, moved here (per explicit request) from
              the "Build Testwork" header above. -->
         <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:8px;margin:18px 0 10px;padding-top:14px;border-top:1.5px solid var(--border-medium)">
-          <div class="wpd-major-toggle" role="button" tabindex="0" aria-expanded="true" data-group="wpd-group-execute" onclick="toggleWpdGroup(this)" onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();toggleWpdGroup(this);}" title="Click to fold / unfold this section" style="font-size:17px;font-weight:700;color:var(--text-primary);display:flex;align-items:center;gap:7px;cursor:pointer;user-select:none"><svg class="wpd-tri" width="11" height="11" viewBox="0 0 12 12" aria-hidden="true" style="flex-shrink:0;transition:transform .12s"><path d="M1.5 3.5h9L6 9.5z" fill="currentColor"/></svg><i class="ti ti-player-play"></i>Execute Testwork</div>
-          <div style="font-size:11px;color:var(--text-tertiary);font-style:italic;display:flex;align-items:center">
+          <div class="wpd-major-toggle" role="button" tabindex="0" aria-expanded="true" data-group="wpd-group-execute" onclick="toggleWpdGroup(this)" onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();toggleWpdGroup(this);}" title="Click to fold / unfold this section" style="font-size:17px;font-weight:700;color:var(--text-primary);display:flex;align-items:center;gap:7px;cursor:pointer;user-select:none"><svg class="wpd-tri" width="11" height="11" viewBox="0 0 12 12" aria-hidden="true" style="flex-shrink:0;transition:transform .12s"><path d="M1.5 3.5h9L6 9.5z" fill="currentColor"/></svg><i class="ti ti-checklist"></i>Execute Testwork</div>
+          <div data-fold-hide="1" style="font-size:11px;color:var(--text-tertiary);font-style:italic;display:flex;align-items:center">
             Learn how to build a test
             <i class="ti ti-help-circle wf-help-icon" data-help-topic="testworkOverview" onclick="event.stopPropagation();_toggleHelpPopup(this)" title="How testwork, pass/fail, exceptions, and this Results field all fit together" style="cursor:pointer;color:var(--text-tertiary);font-size:14px;margin-left:5px;font-style:normal"></i>
           </div>
@@ -7380,10 +7381,20 @@ function toggleWpdGroup(hdr) {
   if (!grp) return;
   const folded = grp.classList.toggle('wpd-folded');
   hdr.setAttribute('aria-expanded', folded ? 'false' : 'true');
+  _wpdSyncHeaderRow(hdr, folded);
+}
+// While a section is folded: hide any extras in its header row (e.g. the
+// "Learn how to build a test" help link) and use the same tight bottom
+// margin on every header so folded sections are evenly spaced.
+function _wpdSyncHeaderRow(hdr, folded) {
+  const row = hdr.parentElement;
+  if (!row) return;
+  row.classList.toggle('wpd-hdr-folded', !!folded);
+  row.querySelectorAll('[data-fold-hide]').forEach(el => { el.style.visibility = folded ? 'hidden' : ''; });
 }
 function _wpdUnfoldAll() {
   document.querySelectorAll('.wpd-group.wpd-folded').forEach(g => g.classList.remove('wpd-folded'));
-  document.querySelectorAll('.wpd-major-toggle').forEach(h => h.setAttribute('aria-expanded', 'true'));
+  document.querySelectorAll('.wpd-major-toggle').forEach(h => { h.setAttribute('aria-expanded', 'true'); _wpdSyncHeaderRow(h, false); });
 }
 
 function openWP(i) {
