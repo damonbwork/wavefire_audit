@@ -1278,6 +1278,12 @@ async function initDB() {
 
       await pool.query(`ALTER TABLE users ADD COLUMN IF NOT EXISTS is_superadmin BOOLEAN NOT NULL DEFAULT false`);
       await pool.query(`ALTER TABLE users ADD COLUMN IF NOT EXISTS must_change_password BOOLEAN NOT NULL DEFAULT true`);
+      // Admin-set (temporary) passwords expire after 7 days. admin_reset_at is the
+      // date an admin last set this user's password; admin_reset_status is
+      // 'pending' (temp password not yet changed), 'user_reset' (user has since
+      // changed it) or 'stale' (not changed within 7 days, so no longer valid).
+      await pool.query(`ALTER TABLE users ADD COLUMN IF NOT EXISTS admin_reset_at TIMESTAMPTZ`);
+      await pool.query(`ALTER TABLE users ADD COLUMN IF NOT EXISTS admin_reset_status TEXT`);
 
       // Fix users' email uniqueness if it's still the old per-tenant
       // version — same reasoning as the audits constraint fix above:
@@ -5359,6 +5365,7 @@ app.get('/api/auth/validate-login-id', async (req, res) => {
 // window's own length stays fixed, since "per day" genuinely means
 // that specific, real period, not a separately-configurable duration.
 const DAILY_FAILED_LOGIN_WINDOW_MS = 24 * 60 * 60 * 1000;
+const ADMIN_RESET_PASSWORD_TTL_MS = 7 * 24 * 60 * 60 * 1000; // an admin-set password must be changed by the user within 7 days
 
 app.post('/api/auth/login', async (req, res) => {
   if (!pool) return res.status(503).json({ error: 'No database configured' });
@@ -5368,7 +5375,8 @@ app.post('/api/auth/login', async (req, res) => {
     const { rows } = await pool.query(
       `SELECT user_id, email, login_id, first_name, last_name, role, is_superadmin, is_active,
               must_change_password, password_hash, failed_login_count, locked_until,
-              daily_failed_login_count, daily_failed_login_reset_at, security_disabled
+              daily_failed_login_count, daily_failed_login_reset_at, security_disabled,
+              admin_reset_at, admin_reset_status
        FROM users WHERE login_id=$1`,
       [login_id.trim()]
     );
@@ -5433,6 +5441,18 @@ app.post('/api/auth/login', async (req, res) => {
       );
       await _bumpDailyFailureCount();
       return genericError();
+    }
+
+    // An admin-set temporary password is only valid for 7 days. Checked only
+    // AFTER the password itself verified, so the specific message below is
+    // never shown to someone who doesn't already know the password.
+    if (user.admin_reset_status === 'stale' ||
+        (user.admin_reset_status === 'pending' && user.must_change_password && user.admin_reset_at &&
+         Date.now() - new Date(user.admin_reset_at).getTime() > ADMIN_RESET_PASSWORD_TTL_MS)) {
+      if (user.admin_reset_status !== 'stale') {
+        await pool.query(`UPDATE users SET admin_reset_status='stale' WHERE user_id=$1`, [user.user_id]);
+      }
+      return res.status(401).json({ error: 'This temporary password has expired (it was only valid for 7 days). Please ask an administrator to reset your password.' });
     }
 
     // A genuine, successful login — real, actual reset of the
@@ -5678,7 +5698,9 @@ app.post('/api/auth/change-password', async (req, res) => {
   try {
     const newHash = hashPassword(newPassword);
     await pool.query(
-      'UPDATE users SET password_hash=$1, must_change_password=false, date_updated=NOW() WHERE user_id=$2',
+      `UPDATE users SET password_hash=$1, must_change_password=false, date_updated=NOW(),
+         admin_reset_status = CASE WHEN admin_reset_at IS NOT NULL THEN 'user_reset' ELSE admin_reset_status END
+       WHERE user_id=$2`,
       [newHash, req.currentUser.user_id]
     );
     // Real, actual session invalidation on password change, per
@@ -5707,7 +5729,8 @@ app.get('/api/admin/users', async (req, res) => {
   if (!pool) return res.json([]);
   try {
     const isSuperAdmin = !!(req.currentUser && req.currentUser.is_superadmin);
-    const query = 'SELECT user_id, tenant_id, email, login_id, first_name, last_name, role, is_superadmin, is_active, security_disabled, date_created, date_updated, last_activity_at FROM users' +
+    const query = 'SELECT user_id, tenant_id, email, login_id, first_name, last_name, role, is_superadmin, is_active, security_disabled, date_created, date_updated, last_activity_at, admin_reset_at, admin_reset_status, ' +
+      "(admin_reset_status = 'stale' OR (admin_reset_status = 'pending' AND must_change_password AND admin_reset_at < NOW() - INTERVAL '7 days')) AS admin_reset_stale FROM users" +
       (isSuperAdmin ? '' : ' WHERE tenant_id = $1') +
       ' ORDER BY last_name, first_name';
     const { rows } = await pool.query(query, isSuperAdmin ? [] : [req.currentTenantId]);
@@ -5995,7 +6018,9 @@ app.post('/api/auth/set-password', async (req, res) => {
       return res.status(400).json({ error: 'This link is invalid, expired, or has already been used.' });
     }
     const newHash = hashPassword(password);
-    await pool.query('UPDATE users SET password_hash=$1, must_change_password=false, date_updated=NOW() WHERE user_id=$2', [newHash, match.user_id]);
+    await pool.query(`UPDATE users SET password_hash=$1, must_change_password=false, date_updated=NOW(),
+        admin_reset_status = CASE WHEN admin_reset_at IS NOT NULL THEN 'user_reset' ELSE admin_reset_status END
+      WHERE user_id=$2`, [newHash, match.user_id]);
     await pool.query('UPDATE password_reset_tokens SET used_at=NOW() WHERE token_id=$1', [match.token_id]);
     // Real, actual session invalidation, per explicit, confirmed
     // best-practice request — genuinely the simplest, real case here,
@@ -6046,9 +6071,11 @@ app.post('/api/admin/users/:id/set-password', requireSuperAdmin, async (req, res
     // else's"), not inferred here.
     const mustChange = !isSuperAdminSelf;
     const { rows } = await pool.query(
-      `UPDATE users SET password_hash=$1, must_change_password=$2, date_updated=NOW()
+      `UPDATE users SET password_hash=$1, must_change_password=$2, date_updated=NOW(),
+         admin_reset_at     = CASE WHEN $2 THEN NOW() ELSE NULL END,
+         admin_reset_status = CASE WHEN $2 THEN 'pending' ELSE NULL END
        WHERE user_id=$3
-       RETURNING user_id, email, first_name, last_name, must_change_password`,
+       RETURNING user_id, email, first_name, last_name, must_change_password, admin_reset_at, admin_reset_status`,
       [newHash, mustChange, req.params.id]
     );
     if (!rows.length) return res.status(404).json({ error: 'User not found' });
