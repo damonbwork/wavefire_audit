@@ -1625,6 +1625,7 @@ async function initDB() {
           attr_ref           TEXT NOT NULL DEFAULT '',
           attribute_index    INTEGER,
           sample_row_index   INTEGER,
+          cells              JSONB NOT NULL DEFAULT '[]',
           name               TEXT NOT NULL DEFAULT '',
           description        TEXT NOT NULL DEFAULT '',
           linked_files       JSONB NOT NULL DEFAULT '[]',
@@ -1645,7 +1646,7 @@ async function initDB() {
           status             TEXT NOT NULL DEFAULT 'Unassigned',
           created_at         TIMESTAMPTZ DEFAULT NOW(),
           updated_at         TIMESTAMPTZ DEFAULT NOW()`;
-      const WPEXC_COLUMN_NAMES = 'master_item, id, tenant_id, workpaper_id, position, num, type, type_num, ref, attr_ref, attribute_index, sample_row_index, name, description, linked_files, owner, mgmt_response, resolution_date, retested, retested_by, retested_date, disposition, disposition_type, disposition_status, extra, origin, audit_name, wp_name, wp_ref, status, created_at, updated_at';
+      const WPEXC_COLUMN_NAMES = 'master_item, id, tenant_id, workpaper_id, position, num, type, type_num, ref, attr_ref, attribute_index, sample_row_index, cells, name, description, linked_files, owner, mgmt_response, resolution_date, retested, retested_by, retested_date, disposition, disposition_type, disposition_status, extra, origin, audit_name, wp_name, wp_ref, status, created_at, updated_at';
       await pool.query(`
         CREATE TABLE IF NOT EXISTS workpaper_exceptions (${WPEXC_COLUMNS});
         -- Last master item handed out per tenant. Numbers only ever go up and
@@ -1678,6 +1679,8 @@ async function initDB() {
         ALTER TABLE workpaper_exceptions ADD COLUMN IF NOT EXISTS wp_name TEXT NOT NULL DEFAULT '';
         ALTER TABLE workpaper_exceptions ADD COLUMN IF NOT EXISTS wp_ref TEXT NOT NULL DEFAULT '';
         ALTER TABLE workpaper_exceptions ADD COLUMN IF NOT EXISTS status TEXT NOT NULL DEFAULT 'Unassigned';
+        ALTER TABLE workpaper_exceptions ADD COLUMN IF NOT EXISTS cells JSONB NOT NULL DEFAULT '[]';
+        ALTER TABLE sample_data_rows ADD COLUMN IF NOT EXISTS uid TEXT;
       `);
       if (!hadStatusCol) {
         await pool.query(`UPDATE workpaper_exceptions SET status = 'Assigned' WHERE owner <> '' AND status = 'Unassigned'`);
@@ -1750,6 +1753,44 @@ async function initDB() {
         CREATE INDEX IF NOT EXISTS idx_wpexc_ref    ON workpaper_exceptions(workpaper_id, ref);
         CREATE UNIQUE INDEX IF NOT EXISTS uq_wpexc_master ON workpaper_exceptions(tenant_id, master_item) WHERE master_item IS NOT NULL;
       `);
+      // Permanent ids + cell links (see design-documents/exception-finding-
+      // recommendation-cell-links-plan.md). Each step is idempotent and isolated
+      // so a failure in one never blocks startup or the others.
+      try {
+        await pool.query(`UPDATE sample_data_rows SET uid = 's_' || substr(md5(random()::text || id::text), 1, 12) WHERE uid IS NULL OR uid = ''`);
+        const aw = await pool.query(`SELECT id, test_attributes FROM workpapers WHERE jsonb_typeof(test_attributes) = 'array' AND jsonb_array_length(test_attributes) > 0`);
+        let attrFixed = 0;
+        for (const w of aw.rows) {
+          if (w.test_attributes.every(a => a && typeof a === 'object' && a.uid)) continue;
+          _excEnsureAttrUids(w.test_attributes, []);
+          await pool.query('UPDATE workpapers SET test_attributes=$1 WHERE id=$2', [JSON.stringify(w.test_attributes), w.id]);
+          attrFixed++;
+        }
+        await pool.query(`UPDATE workpaper_exceptions
+             SET cells = jsonb_build_array(jsonb_build_object('a', attribute_index, 's', sample_row_index,
+                                           'aid', NULL::text, 'sid', NULL::text, 'attrRef', attr_ref, 'sample', ''))
+           WHERE attribute_index IS NOT NULL AND sample_row_index IS NOT NULL AND cells = '[]'::jsonb`);
+        const need = await pool.query(`SELECT DISTINCT tenant_id, workpaper_id FROM workpaper_exceptions e
+           WHERE workpaper_id IS NOT NULL AND EXISTS (SELECT 1 FROM jsonb_array_elements(e.cells) c WHERE c ->> 'aid' IS NULL OR c ->> 'sid' IS NULL)`);
+        let linked = 0;
+        for (const w of need.rows) {
+          const cl = await pool.connect();
+          try {
+            await cl.query('BEGIN');
+            const ctx = await _excCellCtx(cl, w.workpaper_id);
+            const rs = await cl.query('SELECT id, cells FROM workpaper_exceptions WHERE tenant_id=$1 AND workpaper_id=$2', [w.tenant_id, w.workpaper_id]);
+            for (const r of rs.rows) {
+              const before = JSON.stringify(r.cells);
+              const holder = { cells: r.cells };
+              _excApplyCellCtx(ctx, holder);
+              if (JSON.stringify(holder.cells) !== before) { await cl.query('UPDATE workpaper_exceptions SET cells=$1 WHERE id=$2', [JSON.stringify(holder.cells), r.id]); linked++; }
+            }
+            await cl.query('COMMIT');
+          } catch (e) { await cl.query('ROLLBACK').catch(() => {}); console.warn('DB: cell id backfill skipped for a workpaper:', e.message); }
+          finally { cl.release(); }
+        }
+        console.log('DB: permanent ids ready (' + attrFixed + ' workpaper(s) got attribute ids; ' + linked + ' item(s) got cell ids)');
+      } catch (idErr) { console.warn('DB: permanent id / cell backfill skipped:', idErr.message); }
       console.log('DB: workpaper_exceptions ready; backfilled ' + bfItems + ' item(s) from ' + bf.rows.length + ' workpaper(s)');
       // Copy any data from a legacy "desc" column if it still exists
       const col = await pool.query(`
@@ -3463,7 +3504,7 @@ const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{
 const _EXC_META_KEYS = ['id', 'masterItem', 'origin', 'auditName', 'wpName', 'wpRef'];
 const _EXC_STATUSES = ['Unassigned', 'Assigned', 'In Progress', 'Completed'];
 function _excStatus(v, fallback) { return _EXC_STATUSES.includes(v) ? v : (fallback || 'Unassigned'); }
-const _EXC_MAPPED_KEYS = ['status', 'num','type','typeNum','ref','attrRef','attributeIndex','sampleRowIndex','name','desc',
+const _EXC_MAPPED_KEYS = ['status', 'num','type','typeNum','ref','attrRef','attributeIndex','sampleRowIndex','cells','name','desc',
   'linkedFiles','owner','mgmtResponse','resolutionDate','retested','retestedBy','retestedDate',
   'disposition','dispositionType','dispositionStatus'];
 
@@ -3471,6 +3512,78 @@ function _excIntOrNull(v) {
   return (v !== null && v !== undefined && v !== '' && Number.isInteger(Number(v))) ? Number(v) : null;
 }
 function _excText(v) { return (v === null || v === undefined) ? '' : String(v); }
+
+
+// ── Cell links (an item covers none, one or many Testwork Grid cells) ──────
+// A cell is { a, s, aid, sid, attrRef, sample }:
+//   a / s       current grid positions (attribute among titled attributes, sample row);
+//               null means "all" (every sample of attribute a / every attribute of sample s)
+//   aid / sid   permanent ids of the attribute / sample row (stable across reorder, delete, rename)
+//   attrRef / sample   labels captured when the link was made (display fallback only)
+// The legacy columns attribute_index / sample_row_index / attr_ref always mirror the first cell.
+function _excUid(prefix) { return prefix + '_' + crypto.randomBytes(6).toString('hex'); }
+function _excCleanCell(c) {
+  if (!c || typeof c !== 'object') return null;
+  const a = _excIntOrNull(c.a), s = _excIntOrNull(c.s);
+  if (a === null && s === null) return null;
+  const str = (v, n) => (typeof v === 'string' && v) ? v.slice(0, n) : null;
+  return { a, s, aid: str(c.aid, 64), sid: str(c.sid, 64), attrRef: _excText(c.attrRef).slice(0, 200), sample: _excText(c.sample).slice(0, 300) };
+}
+function _excNormCells(ex) {
+  const out = [], seen = new Set();
+  (Array.isArray(ex.cells) ? ex.cells : []).forEach(c => {
+    const k = _excCleanCell(c);
+    if (!k) return;
+    const key = (k.aid || ('a' + k.a)) + '|' + (k.sid || ('s' + k.s));
+    if (seen.has(key)) return;
+    seen.add(key); out.push(k);
+  });
+  if (!out.length) {
+    const a = _excIntOrNull(ex.attributeIndex), s = _excIntOrNull(ex.sampleRowIndex);
+    if (a !== null && s !== null) out.push({ a, s, aid: null, sid: null, attrRef: _excText(ex.attrRef), sample: '' });
+  }
+  return out;
+}
+// Gives every attribute object a permanent uid. An incoming attribute without
+// one keeps the uid of the stored attribute at the same position when the
+// title still matches (covers a client that rebuilt its rows and dropped the
+// field); otherwise it gets a new one. Mutates and returns the array.
+function _excEnsureAttrUids(attrs, prior) {
+  if (!Array.isArray(attrs)) return attrs;
+  const used = new Set();
+  attrs.forEach(a => { if (a && typeof a === 'object' && a.uid) { if (used.has(a.uid)) a.uid = ''; else used.add(a.uid); } });
+  attrs.forEach((a, i) => {
+    if (!a || typeof a !== 'object' || a.uid) return;
+    const p = Array.isArray(prior) ? prior[i] : null;
+    if (p && p.uid && !used.has(p.uid) && (p.title || '') === (a.title || '')) a.uid = p.uid;
+    else a.uid = _excUid('a');
+    used.add(a.uid);
+  });
+  return attrs;
+}
+// Current attribute uids (titled attributes, in grid order) and sample row uids for one workpaper.
+async function _excCellCtx(client, wpId) {
+  const w = await client.query('SELECT test_attributes FROM workpapers WHERE id=$1', [wpId]);
+  const all = Array.isArray(w.rows[0] && w.rows[0].test_attributes) ? w.rows[0].test_attributes : [];
+  const attrs = all.filter(a => a && a.title).map(a => ({ uid: a.uid || null, ref: _excText(a.attrRef || a.num) }));
+  const sr = await client.query('SELECT uid FROM sample_data_rows WHERE workpaper_id=$1 ORDER BY row_index', [wpId]);
+  return { attrs, samples: sr.rows.map(r => r.uid || null) };
+}
+// Fills in missing aid / sid (and the attribute label) on an item's cells from the current grid.
+function _excApplyCellCtx(ctx, ex) {
+  if (!ctx || !Array.isArray(ex.cells)) return ex;
+  ex.cells = ex.cells.map(c => {
+    if (!c) return c;
+    const out = Object.assign({}, c);
+    if (!out.aid && out.a !== null && out.a !== undefined && ctx.attrs[out.a]) {
+      out.aid = ctx.attrs[out.a].uid;
+      if (!out.attrRef && ctx.attrs[out.a].ref) out.attrRef = ctx.attrs[out.a].ref;
+    }
+    if (!out.sid && out.s !== null && out.s !== undefined && ctx.samples[out.s]) out.sid = ctx.samples[out.s];
+    return out;
+  });
+  return ex;
+}
 
 function _exceptionToRow(ex, position) {
   const extra = {};
@@ -3480,22 +3593,29 @@ function _exceptionToRow(ex, position) {
   ['num','typeNum','attributeIndex','sampleRowIndex'].forEach(k => {
     if (ex[k] !== undefined && ex[k] !== null && _excIntOrNull(ex[k]) === null) extra[k] = ex[k];
   });
+  // The first cell is mirrored into the legacy single-cell fields.
+  const cells = _excNormCells(ex);
+  const lead = cells[0];
+  const attrRefOut = lead ? (lead.attrRef || _excText(ex.attrRef)) : _excText(ex.attrRef);
+  const aIdx = lead ? lead.a : _excIntOrNull(ex.attributeIndex);
+  const sIdx = lead ? lead.s : _excIntOrNull(ex.sampleRowIndex);
   return [
     position, _excIntOrNull(ex.num), _excText(ex.type) || 'exception', _excIntOrNull(ex.typeNum), _excText(ex.ref),
-    _excText(ex.attrRef), _excIntOrNull(ex.attributeIndex), _excIntOrNull(ex.sampleRowIndex),
+    attrRefOut, aIdx, sIdx,
     _excText(ex.name), _excText(ex.desc), JSON.stringify(Array.isArray(ex.linkedFiles) ? ex.linkedFiles : []),
     _excText(ex.owner), _excText(ex.mgmtResponse), _excText(ex.resolutionDate), !!ex.retested,
     _excText(ex.retestedBy), _excText(ex.retestedDate), _excText(ex.disposition),
     _excText(ex.dispositionType), _excText(ex.dispositionStatus), JSON.stringify(extra),
     _excIntOrNull(ex.masterItem), _excText(ex.origin) || _excInferOrigin(ex),
     _excText(ex.auditName), _excText(ex.wpName), _excText(ex.wpRef), _excStatus(ex.status),
+    JSON.stringify(cells),
   ];
 }
 
 // An item tied to a test attribute/sample or an evidence file came from
 // Analyze; anything else was typed in by a person.
 function _excInferOrigin(ex) {
-  return (ex.attributeIndex !== null && ex.attributeIndex !== undefined) || ex.sourceFile ? 'analyze' : 'entered';
+  return (ex.attributeIndex !== null && ex.attributeIndex !== undefined) || (Array.isArray(ex.cells) && ex.cells.length) || ex.sourceFile ? 'analyze' : 'entered';
 }
 
 function _rowToException(r) {
@@ -3507,6 +3627,7 @@ function _rowToException(r) {
   o.owner = r.owner; o.mgmtResponse = r.mgmt_response; o.resolutionDate = r.resolution_date;
   o.retested = r.retested; o.retestedBy = r.retested_by; o.retestedDate = r.retested_date;
   o.disposition = r.disposition; o.dispositionType = r.disposition_type; o.dispositionStatus = r.disposition_status;
+  o.cells = _excNormCells({ cells: r.cells, attributeIndex: r.attribute_index, sampleRowIndex: r.sample_row_index, attrRef: r.attr_ref });
   o.status = _excStatus(r.status); o.id = r.id; set('masterItem', r.master_item); o.origin = r.origin || 'entered';
   if (r.workpaper_id === null) { o.auditName = r.audit_name; o.wpName = r.wp_name; o.wpRef = r.wp_ref; }
   return o;
@@ -3515,8 +3636,8 @@ function _rowToException(r) {
 const _EXC_INSERT_SQL = `INSERT INTO workpaper_exceptions
    (tenant_id, workpaper_id, position, num, type, type_num, ref, attr_ref, attribute_index, sample_row_index,
     name, description, linked_files, owner, mgmt_response, resolution_date, retested, retested_by, retested_date,
-    disposition, disposition_type, disposition_status, extra, master_item, origin, audit_name, wp_name, wp_ref, status)
- VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24,$25,$26,$27,$28,$29)`;
+    disposition, disposition_type, disposition_status, extra, master_item, origin, audit_name, wp_name, wp_ref, status, cells)
+ VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24,$25,$26,$27,$28,$29,$30)`;
 
 // Hands out `n` consecutive master items for a tenant and returns the first.
 // The counter row is locked by the upsert for the rest of the transaction, so
@@ -3581,11 +3702,9 @@ async function _excUpdateItem(tenantId, wpRef, itemRef, fields) {
     if (!rows.length) return null;
     const merged = Object.assign(_rowToException(rows[0]), _excEditableFields(fields));
     merged.status = _excStatus(merged.status);
+    if (_excNormCells(merged).some(c => !c.aid || !c.sid)) { merged.cells = _excNormCells(merged); _excApplyCellCtx(await _excCellCtx(client, wpId), merged); }
     await client.query(
-      `UPDATE workpaper_exceptions SET position=$1, num=$2, type=$3, type_num=$4, ref=$5, attr_ref=$6, attribute_index=$7,
-         sample_row_index=$8, name=$9, description=$10, linked_files=$11, owner=$12, mgmt_response=$13, resolution_date=$14,
-         retested=$15, retested_by=$16, retested_date=$17, disposition=$18, disposition_type=$19, disposition_status=$20,
-         extra=$21, master_item=$22, origin=$23, audit_name=$24, wp_name=$25, wp_ref=$26, status=$27, updated_at=NOW() WHERE id=$28`,
+      _EXC_UPDATE_SQL,
       [..._exceptionToRow(merged, rows[0].position), rows[0].id]);
     return merged;
   });
@@ -3607,6 +3726,7 @@ async function _excAddItem(tenantId, wpRef, item) {
       masterItem, origin: ['uploaded', 'analyze', 'entered'].includes(item.origin) ? item.origin : _excInferOrigin(item),
       status: _excStatus(item.status),
     });
+    if (_excNormCells(saved).some(c => !c.aid || !c.sid)) { saved.cells = _excNormCells(saved); _excApplyCellCtx(await _excCellCtx(client, wpId), saved); }
     await client.query(_EXC_INSERT_SQL, [tenantId, wpId, ..._exceptionToRow(saved, Number(rows[0].p) + 1)]);
     return saved;
   });
@@ -3623,7 +3743,7 @@ const _EXC_BULK_FIELDS = ['owner', 'resolutionDate', 'disposition', 'disposition
 const _EXC_UPDATE_SQL = `UPDATE workpaper_exceptions SET position=$1, num=$2, type=$3, type_num=$4, ref=$5, attr_ref=$6, attribute_index=$7,
    sample_row_index=$8, name=$9, description=$10, linked_files=$11, owner=$12, mgmt_response=$13, resolution_date=$14,
    retested=$15, retested_by=$16, retested_date=$17, disposition=$18, disposition_type=$19, disposition_status=$20,
-   extra=$21, master_item=$22, origin=$23, audit_name=$24, wp_name=$25, wp_ref=$26, status=$27, updated_at=NOW() WHERE id=$28`;
+   extra=$21, master_item=$22, origin=$23, audit_name=$24, wp_name=$25, wp_ref=$26, status=$27, cells=$28, updated_at=NOW() WHERE id=$29`;
 
 async function _excBulkUpdate(tenantId, targets, unassignedIds, fields) {
   const byWp = new Map();
@@ -3726,10 +3846,7 @@ async function _excUpdateUnassigned(tenantId, id, fields) {
     const merged = Object.assign(_rowToException(rows[0]), _excEditableFields(fields));
     merged.status = _excStatus(merged.status);
     await client.query(
-      `UPDATE workpaper_exceptions SET position=$1, num=$2, type=$3, type_num=$4, ref=$5, attr_ref=$6, attribute_index=$7,
-         sample_row_index=$8, name=$9, description=$10, linked_files=$11, owner=$12, mgmt_response=$13, resolution_date=$14,
-         retested=$15, retested_by=$16, retested_date=$17, disposition=$18, disposition_type=$19, disposition_status=$20,
-         extra=$21, master_item=$22, origin=$23, audit_name=$24, wp_name=$25, wp_ref=$26, status=$27, updated_at=NOW() WHERE id=$28`,
+      _EXC_UPDATE_SQL,
       [..._exceptionToRow(merged, rows[0].position), id]);
     await client.query('COMMIT');
     return merged;
@@ -3778,7 +3895,13 @@ async function _replaceWorkpaperExceptions(tenantId, workpaperId, exceptions) {
     let nextMaster = await _excAllocMasterItems(client, tenantId, unnumbered.length);
     unnumbered.forEach(x => { x.masterItem = nextMaster++; });
     await client.query('DELETE FROM workpaper_exceptions WHERE tenant_id=$1 AND workpaper_id=$2', [tenantId, workpaperId]);
+    let _cellCtx = null;
     for (let i = 0; i < prepared.length; i++) {
+      if (_excNormCells(prepared[i]).some(c => !c.aid || !c.sid)) {
+        if (!_cellCtx) _cellCtx = await _excCellCtx(client, workpaperId);
+        prepared[i].cells = _excNormCells(prepared[i]);
+        _excApplyCellCtx(_cellCtx, prepared[i]);
+      }
       await client.query(_EXC_INSERT_SQL, [tenantId, workpaperId, ..._exceptionToRow(prepared[i], i)]);
     }
     await client.query('COMMIT');
@@ -6779,6 +6902,7 @@ app.post('/api/workpapers', async (req, res) => {
     const auditRes = await pool.query('SELECT type FROM audits WHERE tenant_id=$1 AND name=$2', [req.currentTenantId, audit_name || '']);
     _resolvedAuditType = auditRes.rows[0]?.type || '';
   } catch (e) { /* real, genuinely, non-fatal — logging is best-effort; the actual save below still proceeds normally */ }
+  _excEnsureAttrUids(test_attributes, _priorAttrs); // permanent attribute ids, kept across edits and reorders
   try {
     await pool.query(`INSERT INTO workpapers
         (tenant_id,ref,audit_name,name,type,status,results,preparer,reviewer,secondary_reviewer,
@@ -7089,16 +7213,23 @@ app.post('/api/sample-data/:ref', async (req, res) => {
       );
       savedColumns.push({ id: colId, title: c.title||'', width: c.width||180, systemAdded: !!c.systemAdded });
     }
+    // Every row keeps a permanent uid (sent by the client, or created here) so
+    // links to a sample survive reordering and deletion of other rows.
+    const seenRowUids = new Set();
+    const savedRowUids = [];
     for (let i = 0; i < rows.length; i++) {
       const r = rows[i];
+      let rowUid = (typeof r.uid === 'string' && r.uid.trim() && r.uid.length <= 64) ? r.uid.trim() : '';
+      if (!rowUid || seenRowUids.has(rowUid)) rowUid = _excUid('s');
+      seenRowUids.add(rowUid); savedRowUids.push(rowUid);
       await pool.query(
-        `INSERT INTO sample_data_rows (workpaper_id,row_index,cells,row_height,updated_at)
-         VALUES ($1,$2,$3,$4,NOW())`,
-        [wpId, i, JSON.stringify(r.cells||{}), r.height!=null?r.height:null]
+        `INSERT INTO sample_data_rows (workpaper_id,row_index,cells,row_height,uid,updated_at)
+         VALUES ($1,$2,$3,$4,$5,NOW())`,
+        [wpId, i, JSON.stringify(r.cells||{}), r.height!=null?r.height:null, rowUid]
       );
     }
     await pool.query('COMMIT');
-    res.json({ ok: true, columns: savedColumns, rowCount: rows.length });
+    res.json({ ok: true, columns: savedColumns, rowCount: rows.length, rowUids: savedRowUids });
   } catch(err) {
     await pool.query('ROLLBACK');
     return fail(res, err, 'api');
@@ -7162,9 +7293,9 @@ app.post('/api/workpapers/:newRef/duplicate-from/:sourceRef', async (req, res) =
           if (newColId) remappedCells[newColId] = val; // genuinely, correctly, drops a real, orphaned cell with no matching column, rather than keeping a stale, old id
         }
         await pool.query(
-          `INSERT INTO sample_data_rows (workpaper_id, row_index, cells, row_height)
-           VALUES ($1,$2,$3,$4)`,
-          [newWpId, r.row_index, JSON.stringify(remappedCells), r.row_height]
+          `INSERT INTO sample_data_rows (workpaper_id, row_index, cells, row_height, uid)
+           VALUES ($1,$2,$3,$4,$5)`,
+          [newWpId, r.row_index, JSON.stringify(remappedCells), r.row_height, _excUid('s')]
         );
       }
       results.sampleDataColumnsCopied = srcCols.length;
