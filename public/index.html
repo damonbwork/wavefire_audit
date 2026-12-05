@@ -42365,8 +42365,20 @@ function _openAttrResultsModal(ref, attributeIndex, attrRefLabel, attrTitle, onl
       const _eye = body.querySelector('.attr-modal-sysexpl-eye');
       if (_eye) {
         const _pop = _eye.querySelector('.attr-modal-sysexpl-pop');
-        _eye.addEventListener('mouseenter', () => { _pop.style.display = 'block'; });
-        _eye.addEventListener('mouseleave', () => { _pop.style.display = 'none'; });
+        // Shown in the app's floating popover (above every window, never clipped by this modal's edges).
+        _eye.addEventListener('mouseenter', () => {
+          const t = _pop.querySelector('strong').textContent;
+          const txt = _pop.textContent.replace(t, '').trim();
+          const pop = _sampPopEl();
+          pop.querySelector('.sp-text').textContent = 'System Generated Explanation\n' + txt;
+          pop.querySelector('.sp-text').style.whiteSpace = 'pre-wrap';
+          pop.querySelector('.sp-copy').style.display = 'none';
+          pop.style.display = 'flex';
+          const r = _eye.getBoundingClientRect();
+          pop.style.left = Math.max(8, Math.min(window.innerWidth - pop.offsetWidth - 8, r.left)) + 'px';
+          pop.style.top = Math.max(8, Math.min(window.innerHeight - pop.offsetHeight - 8, r.bottom + 6)) + 'px';
+        });
+        _eye.addEventListener('mouseleave', () => _sampleEyeHide());
       }
       body.querySelector('.attr-modal-revert-note')?.addEventListener('click', () => setPending(selected || savedEffective || 'pass', ''));
       body.querySelector('.attr-modal-rationale')?.addEventListener('change', () => setPending(selected || savedEffective || 'pass', normNote(body.querySelector('.attr-modal-note').value)));
