@@ -13752,7 +13752,10 @@ function renderAnalysisResultsGrid(ref) {
       // nothing AI-placed to override, so it never shows this tag even
       // if it has its own override_result (a first manual answer, not
       // an override of anything).
-      const ovrTag = (overrideRow?.override_result && overrideRow?.ai_result) ? `<div style="font-size:8px;font-weight:700;color:#1e40af">Override</div>` : '';
+      // The word "Override" is replaced by a small solid-blue "dog-ear" triangle in the cell's upper-left corner,
+      // shown on every cell the user has modified (result or tick mark explanation).
+      const _modified = !!(overrideRow && (overrideRow.override_result || overrideRow.override_note));
+      const ovrTag = _modified ? `<svg width="11" height="11" viewBox="0 0 10 10" style="position:absolute;top:0;left:0;pointer-events:none" role="img" aria-label="Modified by a user"><title>Modified by a user</title><polygon points="0,0 10,0 0,10" fill="#2563eb"/></svg>` : '';
       // Each sample row is tested against every attached sample file
       // together (see analyzeOneFileFast's own comment on this), so
       // fileResult.fileName is deliberately the joined list of every
@@ -42215,11 +42218,7 @@ function _openAttrResultsModal(ref, attributeIndex, attrRefLabel, attrTitle, onl
       // cell — a saved override (named to whoever made it), the AI's
       // own untouched result, or nothing at all if this cell has never
       // been given an answer by either.
-      const sourceLabel = isPending
-        ? ''
-        : (saved?.override_result
-            ? `Selected by ${escHtml(saved.overridden_by || 'a user')}`
-            : '');
+      const sourceLabel = '';
       const explStatus = noteEdited
         ? (aiNote ? 'User edited explanation' : 'User-entered explanation')
         : (aiNote ? 'Tick Mark explanation is system generated' : '');
