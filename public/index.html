@@ -4207,7 +4207,7 @@ Testwork Grid" to build a blank grid and record each result yourself.
           <div style="padding:6px 14px;font-size:11px;color:var(--text-secondary);display:none;align-items:center;gap:6px;border-bottom:0.5px solid var(--border-light);background:var(--bg-secondary)" id="exceptions-uploaded-legend"><strong style="font-size:13px;line-height:1">*</strong> this item was uploaded from template</div>
           <div class="sect-body" id="exceptions-scroll" style="padding:0 16px 18px 0;overflow:auto;max-height:72vh">
             <!-- Table header (sticky, so it stays in view while the rows scroll) -->
-            <div style="position:sticky;top:0;z-index:3;display:grid;grid-template-columns:36px 80px 44px 60px 130px 120px 1fr 190px 1fr 2fr 1fr 2fr 130px 80px 130px 140px 130px;gap:0;border-bottom:0.5px solid var(--border-light);background:var(--bg-secondary);min-width:2000px">
+            <div style="position:sticky;top:0;z-index:3;display:grid;grid-template-columns:36px 80px 44px 60px 130px 120px 1fr 190px 1fr 2fr 1fr 2fr 130px 80px 130px 140px 130px;gap:0;border-bottom:0.5px solid var(--border-light);background:var(--bg-secondary);min-width:2130px">
               <div style="display:flex;align-items:center;justify-content:center;padding:7px 0">
                 <input type="checkbox" id="exceptions-select-all" onchange="toggleExceptionsSelectAll(this)" style="width:14px;height:14px;accent-color:var(--wf-navy);cursor:pointer" title="Select all">
               </div>
@@ -4217,7 +4217,7 @@ Testwork Grid" to build a blank grid and record each result yourself.
               <div style="font-size:10px;font-weight:600;text-transform:uppercase;letter-spacing:0.5px;color:var(--text-tertiary);padding:7px 10px">Type</div>
               <div style="font-size:10px;font-weight:600;text-transform:uppercase;letter-spacing:0.5px;color:var(--text-tertiary);padding:7px 10px" title="Unassigned, Assigned, In Progress or Completed">Status</div>
               <div style="font-size:10px;font-weight:600;text-transform:uppercase;letter-spacing:0.5px;color:var(--text-tertiary);padding:7px 10px">Owner</div>
-              <div style="font-size:10px;font-weight:600;text-transform:uppercase;letter-spacing:0.5px;color:var(--text-tertiary);padding:7px 10px" title="The Testwork Grid cells (attribute · sample) this item is linked to. An item can be linked to none, one or many cells.">Linked cells</div>
+              <div style="font-size:10px;font-weight:600;text-transform:uppercase;letter-spacing:0.5px;color:var(--text-tertiary);padding:7px 10px" title="The Testwork Grid cells (attribute · sample) this item is linked to. An item can be linked to none, one or many cells.">Samples</div>
               <div style="font-size:10px;font-weight:600;text-transform:uppercase;letter-spacing:0.5px;color:var(--text-tertiary);padding:7px 10px">Name</div>
               <div style="font-size:10px;font-weight:600;text-transform:uppercase;letter-spacing:0.5px;color:var(--text-tertiary);padding:7px 10px">Description</div>
               <div style="font-size:10px;font-weight:600;text-transform:uppercase;letter-spacing:0.5px;color:var(--text-tertiary);padding:7px 10px">Linked files</div>
@@ -12460,6 +12460,21 @@ function saveException(ref, idx, field, value) {
 // every change away, OK writes the changed fields through the same saveException / retest / reclassify paths the
 // inline grid cells use. Link changes are not part of this draft (they save as they are made), so the linked
 // cells and files are shown read-only here.
+// Row highlight in the Exceptions grid: a single click on any part of the row that isn't itself clickable
+// (input, select, link, chip, button…) highlights it; a double-click there opens the full-fields window.
+let _excHi = null;
+function _excRowInteractive(ev) {
+  const row = ev.currentTarget, el = ev.target.closest('input,textarea,select,button,a,label,[onclick],.wf-samp-eye');
+  return !!(el && el !== row && row.contains(el));
+}
+function _excRowClick(ev, rowEl) {
+  if (_excRowInteractive(ev)) return;
+  const rows = [...rowEl.parentNode.children];
+  const ex = ((wpExceptions[getWPRef()] || [])[rows.indexOf(rowEl)]) || null;
+  rows.forEach(r => { r.style.background = ''; });
+  rowEl.style.background = 'rgba(37,99,235,0.14)';
+  _excHi = ex;
+}
 function openExceptionModal(ref, idx, onDone) {
   const item = (wpExceptions[ref] || [])[idx];
   if (!item) return;
@@ -12688,7 +12703,7 @@ function _linkedCellsHtml(ref, ex, i) {
   const _si = _itemSampleIdxs(ref, ex);
   const sampleEyes = _si.idx.length ? `<div style="margin-top:3px;font-size:11px;color:var(--text-secondary)">${_si.idx.slice(0, 4).map(n => `<span style="display:inline-flex;align-items:center;gap:3px;margin-right:8px;white-space:nowrap">Sample ${n + 1}<span class="wf-samp-eye" role="button" tabindex="0" title="Show the full sample record" style="cursor:pointer;display:inline-flex" onmouseenter="_sampleEyeShow(this,'${escAttr(ref)}',${n},false)" onmouseleave="_sampleEyeHide(this)" onclick="_sampleEyePin(event,this,'${escAttr(ref)}',${n})"><i class="ti ti-eye" style="font-size:14px"></i></span></span>`).join('')}${_si.idx.length > 4 ? `<span style="color:var(--text-tertiary)">+${_si.idx.length - 4} more</span>` : ''}</div>` : '';
   const pass = _itemAllLinkedPass(ref, ex, lists) ? `<div style="font-size:10px;color:#b45309;margin-top:2px" title="Every cell this item is linked to has since been changed to Pass. The link was kept; check whether the item still applies."><i class="ti ti-alert-triangle" style="font-size:10px"></i> linked cells are now Pass</div>` : '';
-  return `<div style="display:flex;flex-direction:column;align-items:flex-start;width:100%"><div style="display:flex;flex-wrap:wrap;align-items:center">${chips}${more}${none}<span onclick="_openCellLinkPicker('${ref}',${i})" title="Choose the Testwork Grid cells this item is linked to" style="cursor:pointer;color:var(--text-tertiary);font-size:12px;margin-left:2px"><i class="ti ti-link"></i></span></div>${sampleEyes}${pass}</div>`;
+  return `<div style="display:flex;flex-direction:column;align-items:flex-start;width:100%"><div style="display:flex;flex-wrap:wrap;align-items:center">${chips}${more}${none}<span onclick="_openCellLinkPicker('${ref}',${i})" title="Choose the Testwork Grid cells this item is linked to" style="cursor:pointer;color:var(--text-tertiary);font-size:12px;margin-left:2px"><i class="ti ti-link"></i></span></div>${pass}</div>`;
 }
 
 // Cell chooser: a small grid (samples down, attributes across). Click toggles a cell, Shift+click selects a
@@ -12794,7 +12809,33 @@ function _addCellsToItem(ref, idx, cells) {
   _setItemCells(ref, idx, _cellsToRaw(_itemCells(ref, ex)).concat(cells));
 }
 // Modal list of the workpaper's existing items; resolves the chosen index, or null.
-function _chooseExistingItem(ref, title) {
+// Every field of an exception / finding / recommendation, as plain text (for the hover eye).
+function _itemFullText(ref, e) {
+  const L = [];
+  const add = (k, v) => { if (v !== undefined && v !== null && String(v).trim() !== '') L.push(k + ': ' + String(v).trim()); };
+  add(_ITEM_TYPE_LABEL[e.type || 'exception'], e.ref);
+  add('Name', e.name); add('Description', e.desc); add('Status', e.status);
+  add('Owner', e.owner); add('Expected resolution', e.resolutionDate);
+  add('Management response', e.mgmtResponse);
+  if (e.retested) add('Retested', 'Yes' + (e.retestedBy ? ' — ' + e.retestedBy : '') + (e.retestedDate ? ' ' + e.retestedDate : ''));
+  add('Disposition', e.disposition); add('Disposition type', e.dispositionType); add('Disposition status', e.dispositionStatus);
+  let cl = ''; try { cl = _linkedCellsText(ref, e); } catch (x) {}
+  add('Linked cells', cl || 'General (no cells)');
+  return L.join('\n');
+}
+function _itemEyeShow(eyeEl, ref, idx) {
+  const e = (wpExceptions[ref] || [])[idx]; if (!e) return;
+  const pop = _sampPopEl();
+  pop.querySelector('.sp-text').textContent = _itemFullText(ref, e);
+  pop.querySelector('.sp-text').style.whiteSpace = 'pre-wrap';
+  pop.querySelector('.sp-copy').style.display = 'none';
+  pop.style.display = 'flex';
+  const r = eyeEl.getBoundingClientRect();
+  pop.style.left = Math.max(8, Math.min(window.innerWidth - pop.offsetWidth - 8, r.right + 8)) + 'px';
+  pop.style.top = Math.max(8, Math.min(window.innerHeight - pop.offsetHeight - 8, r.top - 4)) + 'px';
+}
+function _chooseExistingItem(ref, title, opts) {
+  const multi = !!(opts && opts.multi);
   return new Promise(resolve => {
     const list = wpExceptions[ref] || [];
     if (!list.length) { alert('There are no exceptions, findings or recommendations on this workpaper yet.'); resolve(null); return; }
@@ -12802,13 +12843,25 @@ function _chooseExistingItem(ref, title) {
     const overlay = document.createElement('div');
     overlay.className = 'choose-item-overlay';
     overlay.style.cssText = 'position:fixed;inset:0;background:rgba(0,0,0,0.45);z-index:10060;display:flex;align-items:center;justify-content:center';
-    const rows = list.map((e, i) => `<div data-i="${i}" style="display:grid;grid-template-columns:54px 100px 1fr 150px;gap:8px;padding:7px 14px;border-bottom:0.5px solid var(--border-light);cursor:pointer;font-size:12px;align-items:center" onmouseover="this.style.background='var(--bg-secondary)'" onmouseout="this.style.background=''"><strong>${escHtml(e.ref || '')}</strong><span style="color:var(--text-tertiary)">${escHtml(_ITEM_TYPE_LABEL[e.type || 'exception'])}</span><span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${escHtml(e.name || e.desc || '(no name)')}</span><span style="font-size:11px;color:var(--text-tertiary);overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${escHtml(_cellsLabel(ref, e))}</span></div>`).join('');
-    overlay.innerHTML = `<div style="background:var(--bg-primary);border-radius:var(--radius-lg);width:min(680px,94vw);max-height:80vh;display:flex;flex-direction:column;box-shadow:0 20px 48px rgba(0,0,0,0.22)"><div style="background:var(--wf-navy);color:#fff;padding:14px 18px;border-radius:var(--radius-lg) var(--radius-lg) 0 0;font-size:13px;font-weight:600">${escHtml(title)}</div><div style="overflow-y:auto;flex:1">${rows}</div><div style="padding:12px 18px;border-top:0.5px solid var(--border-light);display:flex;justify-content:flex-end"><button class="btn-s ci-cancel">Cancel</button></div></div>`;
+    const rows = list.map((e, i) => `<div data-i="${i}" style="display:grid;grid-template-columns:${multi ? '20px ' : ''}26px 100px 1fr 150px;gap:8px;padding:7px 14px;border-bottom:0.5px solid var(--border-light);cursor:pointer;font-size:12px;align-items:center" onmouseover="this.style.background='var(--bg-secondary)'" onmouseout="this.style.background=''">${multi ? `<input type="checkbox" class="ci-chk" data-i="${i}" style="margin:0;cursor:pointer">` : ''}<span class="ci-eye" data-i="${i}" role="img" aria-label="Show all fields" style="display:inline-flex;align-items:center;justify-content:center;min-width:18px;min-height:18px;color:var(--text-secondary)"><i class="ti ti-eye" style="font-size:14px"></i></span><span style="color:var(--text-tertiary)">${escHtml(_ITEM_TYPE_LABEL[e.type || 'exception'])}</span><span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${escHtml(e.name || e.desc || '(no name)')}</span><span style="font-size:11px;color:var(--text-tertiary);overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${escHtml(_cellsLabel(ref, e))}</span></div>`).join('');
+    overlay.innerHTML = `<div style="background:var(--bg-primary);border-radius:var(--radius-lg);width:min(680px,94vw);max-height:80vh;display:flex;flex-direction:column;box-shadow:0 20px 48px rgba(0,0,0,0.22)"><div style="background:var(--wf-navy);color:#fff;padding:14px 18px;border-radius:var(--radius-lg) var(--radius-lg) 0 0;font-size:13px;font-weight:600">${escHtml(title)}</div><div style="overflow-y:auto;flex:1">${rows}</div><div style="padding:12px 18px;border-top:0.5px solid var(--border-light);display:flex;justify-content:flex-end"><button class="btn-s ci-cancel">Cancel</button>${multi ? '<button class="btn-p ci-ok" style="margin-left:8px" disabled>Link</button>' : ''}</div></div>`;
     document.body.appendChild(overlay);
-    const done = v => { overlay.remove(); resolve(v); };
+    const done = v => { _sampleEyeHide(); overlay.remove(); resolve(v); };
     overlay.querySelector('.ci-cancel').onclick = () => done(null);
     overlay.addEventListener('mousedown', e => { if (e.target === overlay) done(null); });
-    overlay.querySelectorAll('[data-i]').forEach(el => el.onclick = () => done(Number(el.dataset.i)));
+    if (multi) {
+      const ok = overlay.querySelector('.ci-ok');
+      const chks = [...overlay.querySelectorAll('.ci-chk')];
+      const upd = () => { const n = chks.filter(c => c.checked).length; ok.disabled = !n; ok.textContent = n ? `Link (${n})` : 'Link'; };
+      chks.forEach(c => { c.onclick = ev => { ev.stopPropagation(); upd(); }; });
+      overlay.querySelectorAll('div[data-i]').forEach(el => el.onclick = () => { const c = el.querySelector('.ci-chk'); c.checked = !c.checked; upd(); });
+      ok.onclick = () => done(chks.filter(c => c.checked).map(c => Number(c.dataset.i)));
+    } else
+    overlay.querySelectorAll('div[data-i]').forEach(el => el.onclick = () => done(Number(el.dataset.i)));
+    overlay.querySelectorAll('.ci-eye').forEach(el => {
+      el.addEventListener('mouseenter', () => _itemEyeShow(el, ref, Number(el.dataset.i)));
+      el.addEventListener('mouseleave', () => _sampleEyeHide());
+    });
   });
 }
 function _selectedCellList() {
@@ -12820,9 +12873,9 @@ function _selectedCellList() {
 // Picks an existing item and adds the given cells ([{a, s}]) to it.
 async function _linkCellsToExisting(ref, cells, onDone) {
   if (!_guardWpEdit(ref)) return;
-  const idx = await _chooseExistingItem(ref, `Add ${cells.length} cell${cells.length !== 1 ? 's' : ''} to which item?`);
-  if (idx === null) return;
-  _addCellsToItem(ref, idx, cells);
+  const idxs = await _chooseExistingItem(ref, `Link ${cells.length} cell${cells.length !== 1 ? 's' : ''} to which Exceptions, Findings or Recommendations?`, { multi: true });
+  if (!idxs || !idxs.length) return;
+  idxs.forEach(i => _addCellsToItem(ref, i, cells));
   renderExceptions(ref); renderAnalysisResultsGrid(ref);
   if (onDone) onDone();
 }
@@ -12881,7 +12934,10 @@ function _openLinkToItemModal(ovRef, ovCells, onDone, opts) {
 // whole description there as a stand-in when the AI result had no source file, so those entries are filtered out.
 function _realLinkedFiles(ref, ex) {
   const descs = new Set(((_wpAnalysisResults[ref] || [])).map(r => (r && r.sampleDesc) || '').filter(Boolean));
-  return (ex.linkedFiles || []).filter(f => f && !descs.has(f) && !/^Sample \d+$/i.test(String(f).trim()));
+  // Also drops, by shape, a stored sample description ("COID: 1706, Facility: …, Vendor Name: …") even when the
+  // workpaper's results aren't loaded (the audit-wide list) or the description has since changed.
+  const looksLikeSampleDesc = f => { const t = String(f); return (t.match(/(?:^|,\s*)[A-Za-z][^,:]{0,40}:\s/g) || []).length >= 2 && !/\.[A-Za-z][A-Za-z0-9]{1,4}\s*$/.test(t.trim()); };
+  return (ex.linkedFiles || []).filter(f => f && !descs.has(f) && !/^Sample \d+$/i.test(String(f).trim()) && !looksLikeSampleDesc(f));
 }
 function _itemSampleIdxs(ref, ex) {
   const all = []; let allSamples = false;
@@ -12995,14 +13051,14 @@ function renderExceptions(ref) {
   const dropStyle = `width:100%;font-size:12px;font-family:inherit;color:var(--text-primary);background:transparent;border:none;outline:none;cursor:pointer;`;
 
   container.innerHTML = list.map((ex, i) => `
-    <div style="display:grid;grid-template-columns:36px 80px 44px 60px 130px 120px 1fr 190px 1fr 2fr 1fr 2fr 130px 80px 130px 140px 130px;gap:0;border-bottom:0.5px solid var(--border-light)" class="exception-row" ondblclick="if(!event.target.closest('input,textarea,select,button,a'))openExceptionModal('${ref}',${i})">
-      <div style="${cellStyle}align-items:center;justify-content:center">
-        <input type="checkbox" ${_excSelected.has(i) ? 'checked' : ''} onchange="toggleExceptionSelected(${i},this)" style="width:14px;height:14px;accent-color:var(--wf-navy);cursor:pointer">
+    <div style="display:grid;grid-template-columns:36px 80px 44px 60px 130px 120px 1fr 190px 1fr 2fr 1fr 2fr 130px 80px 130px 140px 130px;gap:0;border-bottom:0.5px solid var(--border-light);cursor:default;${_excHi === ex ? 'background:rgba(37,99,235,0.14);' : ''}" class="exception-row" title="Click to highlight; double-click to open all fields" onclick="_excRowClick(event,this)" ondblclick="if(!_excRowInteractive(event))openExceptionModal('${ref}',${i})">
+      <div style="${cellStyle}align-items:flex-start;justify-content:center">
+        <input type="checkbox" ${_excSelected.has(i) ? 'checked' : ''} onchange="toggleExceptionSelected(${i},this)" style="width:14px;height:14px;margin-top:2px;accent-color:var(--wf-navy);cursor:pointer">
       </div>
-      <div style="${cellStyle}align-items:center;justify-content:center;font-size:12px;font-weight:600;color:var(--text-secondary)" title="Master #: a running number counted across every audit and workpaper. An asterisk (*) means this item was uploaded from an Audit Findings template.">${ex.masterItem != null ? ex.masterItem : '—'}${ex.origin === 'uploaded' ? '*' : ''}</div>
-      <div style="${cellStyle}align-items:center;justify-content:center;font-size:12px;font-weight:600;color:var(--text-tertiary)">${ex.num}</div>
-      <div style="${cellStyle}align-items:center;justify-content:center;font-size:11px;color:var(--text-tertiary)" title="Reference — assigned automatically, a separate sequence per type (E/F/R)">${ex.ref ? `<button type="button" class="btn-s" title="Open to review or edit all fields" onclick="openExceptionModal('${ref}',${i})" style="font-size:11px;padding:2px 6px;display:inline-flex;align-items:center;gap:3px">${escHtml(ex.ref)}<i class="ti ti-pencil" style="font-size:11px"></i></button>` : '—'}</div>
-      <div style="${cellStyle}align-items:center;justify-content:center;padding-top:6px">
+      <div style="${cellStyle}align-items:flex-start;justify-content:center;line-height:18px;font-size:12px;font-weight:600;color:var(--text-secondary)" title="Master #: a running number counted across every audit and workpaper. An asterisk (*) means this item was uploaded from an Audit Findings template.">${ex.masterItem != null ? ex.masterItem : '—'}${ex.origin === 'uploaded' ? '*' : ''}</div>
+      <div style="${cellStyle}align-items:flex-start;justify-content:center;line-height:18px;font-size:12px;font-weight:600;color:var(--text-tertiary)">${ex.num}</div>
+      <div style="${cellStyle}align-items:flex-start;justify-content:center;line-height:18px;font-size:11px;color:var(--text-tertiary)" title="Reference — assigned automatically, a separate sequence per type (E/F/R)">${ex.ref ? escHtml(ex.ref) : '—'}</div>
+      <div style="${cellStyle}align-items:flex-start;justify-content:center">
         <select style="${dropStyle}text-align:center;font-weight:600;color:${{exception:'#dc2626',finding:'#d97706',recommendation:'#1e40af'}[ex.type || 'exception']}"
           title="Change this item's classification"
           onchange="_reclassifyGridItem('${ref}',${i},this.value)"
@@ -13012,7 +13068,7 @@ function renderExceptions(ref) {
           <option value="recommendation" ${ex.type==='recommendation'?'selected':''}>Recommendation</option>
         </select>
       </div>
-      <div style="${cellStyle}padding-top:6px">
+      <div style="${cellStyle}">
         <select style="${dropStyle}" title="Status of this item"
           onchange="saveException('${ref}',${i},'status',this.value)"
           onfocus="this.style.background='var(--bg-secondary)'" onblur="this.style.background='transparent'">
@@ -13024,7 +13080,7 @@ function renderExceptions(ref) {
         oninput="saveException('${ref}',${i},'owner',this.value)"
         onfocus="this.style.background='var(--bg-secondary)'" onblur="this.style.background='transparent'"
       ></div>
-      <div style="${cellStyle}align-items:center;padding-top:6px">${_linkedCellsHtml(ref, ex, i)}</div>
+      <div style="${cellStyle}align-items:flex-start">${_linkedCellsHtml(ref, ex, i)}</div>
       <div style="${cellStyle}"><textarea rows="1" placeholder="Name…" style="${inputStyle}"
         oninput="autoResizeTA(this);saveException('${ref}',${i},'name',this.value)"
         onfocus="this.style.background='var(--bg-secondary)'" onblur="this.style.background='transparent'"
@@ -13060,7 +13116,7 @@ function renderExceptions(ref) {
         value="${escHtml(ex.resolutionDate)}"
         onchange="saveException('${ref}',${i},'resolutionDate',this.value)"
       ></div>
-      <div style="${cellStyle}align-items:flex-start;flex-direction:column;gap:3px;justify-content:flex-start;padding-top:8px">
+      <div style="${cellStyle}align-items:flex-start;flex-direction:column;gap:3px;justify-content:flex-start">
         <div style="display:flex;align-items:center;justify-content:center;width:100%">
           <input type="checkbox" ${ex.retested ? 'checked' : ''}
             onchange="onExceptionRetested('${ref}',${i},this)"
@@ -13072,7 +13128,7 @@ function renderExceptions(ref) {
         oninput="autoResizeTA(this);saveException('${ref}',${i},'disposition',this.value)"
         onfocus="this.style.background='var(--bg-secondary)'" onblur="this.style.background='transparent'"
       >${escHtml(ex.disposition||'')}</textarea></div>
-      <div style="${cellStyle}padding-top:6px">
+      <div style="${cellStyle}">
         <select style="${dropStyle}" onchange="saveException('${ref}',${i},'dispositionType',this.value)"
           onfocus="this.style.background='var(--bg-secondary)'" onblur="this.style.background='transparent'">
           <option value="">— Select —</option>
@@ -13082,7 +13138,7 @@ function renderExceptions(ref) {
           <option value="Material Weakness" ${ex.dispositionType==='Material Weakness'?'selected':''}>Material Weakness</option>
         </select>
       </div>
-      <div style="${cellStyle}padding-top:6px">
+      <div style="${cellStyle}">
         <select style="${dropStyle}" onchange="saveException('${ref}',${i},'dispositionStatus',this.value)"
           onfocus="this.style.background='var(--bg-secondary)'" onblur="this.style.background='transparent'">
           <option value="">— Select —</option>
@@ -13285,11 +13341,33 @@ function _openBulkResultModal() {
   overlay.className = 'bulk-result-overlay';
   overlay.style.cssText = 'position:fixed;inset:0;background:rgba(0,0,0,0.45);z-index:10030;display:flex;align-items:center;justify-content:center';
   const modal = document.createElement('div');
-  modal.style.cssText = 'background:var(--bg-primary);border-radius:var(--radius-lg);width:min(460px,92vw);max-height:86vh;display:flex;flex-direction:column;box-shadow:0 20px 48px rgba(0,0,0,0.22)';
+  modal.style.cssText = 'background:var(--bg-primary);border-radius:var(--radius-lg);width:min(460px,92vw);max-height:86vh;min-width:340px;min-height:200px;display:flex;flex-direction:column;box-shadow:0 20px 48px rgba(0,0,0,0.22);resize:both;overflow:hidden';
   overlay.appendChild(modal);
   document.body.appendChild(overlay);
   const close = () => overlay.remove();
-  const head = (t, s) => `<div style="background:var(--wf-navy);color:#fff;padding:14px 18px;border-radius:var(--radius-lg) var(--radius-lg) 0 0"><div style="font-size:13px;font-weight:600">${escHtml(t)}</div>${s ? `<div style="font-size:11px;opacity:0.8;margin-top:2px">${escHtml(s)}</div>` : ''}</div>`;
+  const _pinBulk = () => {
+    if (modal.dataset.pinned) return;
+    const r = modal.getBoundingClientRect();
+    modal.style.position = 'fixed'; modal.style.left = r.left + 'px'; modal.style.top = r.top + 'px';
+    modal.style.width = r.width + 'px'; modal.style.height = r.height + 'px'; modal.style.margin = '0';
+    modal.style.maxHeight = '96vh'; modal.style.maxWidth = '98vw'; modal.dataset.pinned = '1';
+  };
+  modal.addEventListener('mousedown', ev => {
+    if (ev.button !== 0) return;
+    const r = modal.getBoundingClientRect();
+    if (ev.clientX >= r.right - 22 && ev.clientY >= r.bottom - 22) { _pinBulk(); return; }
+    const hd = modal.firstElementChild;
+    if (!hd || !hd.contains(ev.target)) return;
+    ev.preventDefault(); _pinBulk();
+    const r0 = modal.getBoundingClientRect(), ox = ev.clientX - r0.left, oy = ev.clientY - r0.top;
+    const move = e => {
+      modal.style.left = Math.max(-(modal.offsetWidth - 80), Math.min(window.innerWidth - 80, e.clientX - ox)) + 'px';
+      modal.style.top = Math.max(0, Math.min(window.innerHeight - 40, e.clientY - oy)) + 'px';
+    };
+    const up = () => { document.removeEventListener('mousemove', move); document.removeEventListener('mouseup', up); };
+    document.addEventListener('mousemove', move); document.addEventListener('mouseup', up);
+  });
+  const head = (t, s) => `<div style="background:var(--wf-navy);color:#fff;padding:14px 18px;border-radius:var(--radius-lg) var(--radius-lg) 0 0;cursor:move;user-select:none;flex-shrink:0"><div style="font-size:13px;font-weight:600">${escHtml(t)}</div>${s ? `<div style="font-size:11px;opacity:0.8;margin-top:2px">${escHtml(s)}</div>` : ''}</div>`;
   const foot = html => `<div style="padding:12px 18px;border-top:0.5px solid var(--border-light);display:flex;justify-content:flex-end;gap:8px">${html}</div>`;
   const plural = (n, w) => `${n} ${w}${n !== 1 ? 's' : ''}`;
 
@@ -13305,6 +13383,15 @@ function _openBulkResultModal() {
     };
   };
 
+  const linkedItemsHtml = () => {
+    const idx = _buildCellItemIndex(ref), map = new Map();
+    cells.forEach(c => _itemsForCell(ref, c.ai, c.fi, null, idx).forEach(e => map.set(e, (map.get(e) || 0) + 1)));
+    const list = wpExceptions[ref] || [];
+    return [...map].map(([e, n]) => {
+      const i = list.indexOf(e);
+      return `<div style="display:flex;align-items:center;gap:6px;font-size:11.5px"><span class="bl-eye" data-i="${i}" role="img" aria-label="Show all fields" style="display:inline-flex;align-items:center;justify-content:center;min-width:18px;min-height:18px;color:var(--text-secondary)"><i class="ti ti-eye" style="font-size:14px"></i></span><strong>${escHtml(e.ref || '')}</strong><span style="color:var(--text-tertiary)">${escHtml(_ITEM_TYPE_LABEL[e.type || 'exception'])}</span><span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;flex:1">${escHtml(e.name || e.desc || '')}</span><span style="color:var(--text-tertiary);white-space:nowrap">${n === cells.length ? 'all cells' : n + ' of ' + cells.length}</span></div>`;
+    }).join('');
+  };
   const refreshCells = () => { cells.forEach((c, i) => { const n = _gmCellInfo(ref, c.ai, c.fi); if (n) cells[i] = n; }); stepChoose(); };
   // Step 1 — Pass / Fail + the one optional reason
   const stepChoose = () => {
@@ -13312,27 +13399,27 @@ function _openBulkResultModal() {
     const sel = r => chosen === r
       ? (r === 'pass' ? 'border:1px solid #16a34a;background:rgba(22,163,74,0.15)' : 'border:1px solid #dc2626;background:rgba(220,38,38,0.15)')
       : 'border:1px solid rgba(0,0,0,0.15);background:#fff';
-    modal.innerHTML = head(`Set result for ${plural(cells.length, 'cell')}`, blankNow ? `${blankNow} of these ${blankNow !== 1 ? 'are' : 'is'} currently blank` : '') + `
-      <div style="padding:16px 18px;overflow-y:auto">
+    modal.innerHTML = head(`Mass update:  modify the results for ${plural(cells.length, 'cell')}`, blankNow ? `${blankNow} of these ${blankNow !== 1 ? 'are' : 'is'} currently blank` : '') + `
+      <div style="padding:16px 18px;overflow-y:auto;flex:1;min-height:0">
         <div style="display:flex;gap:8px;margin-bottom:14px">
           <button class="bulk-pass" style="flex:1;padding:8px 0;border-radius:4px;cursor:pointer;font-weight:700;color:#16a34a;${sel('pass')}">Pass</button>
           <button class="bulk-fail" style="flex:1;padding:8px 0;border-radius:4px;cursor:pointer;font-weight:700;color:#dc2626;${sel('fail')}">Fail</button>
         </div>
         <div style="font-size:9.5px;color:var(--text-tertiary);text-transform:uppercase;letter-spacing:0.3px;margin-bottom:3px">Reason (optional) — why are you changing the AI's results?</div>
-        <textarea class="bulk-reason" placeholder="One reason, attached to every selected cell whose result differs from Wavefire AI's own" style="width:100%;min-height:60px;box-sizing:border-box;font-size:11px;font-family:inherit;border:1px solid rgba(0,0,0,0.15);border-radius:4px;padding:5px 7px;resize:vertical">${escHtml(rationale)}</textarea>
-        <div style="font-size:10.5px;color:var(--text-tertiary);margin-top:6px">Only the result changes. Each cell keeps its own tick mark explanation.</div>
-        <div style="border-top:0.5px solid var(--border-light);margin-top:12px;padding-top:10px;display:flex;align-items:center;gap:8px"><button class="btn-s bulk-link" style="font-size:11px">Add new E, F or R…</button><button class="btn-s bulk-link-existing" style="font-size:11px">Link existing…</button><span style="font-size:10.5px;color:var(--text-tertiary)">Links the selected cells to a new or existing exception, finding or recommendation. This doesn't change any result.</span></div>
+        <textarea class="bulk-reason" placeholder="Specify the rationale for changing the pass/fail designation for the selected cells" style="width:100%;min-height:60px;box-sizing:border-box;font-size:11px;font-family:inherit;border:1px solid rgba(0,0,0,0.15);border-radius:4px;padding:5px 7px;resize:none">${escHtml(rationale)}</textarea>
+        <div style="font-size:10.5px;color:var(--text-tertiary);margin-top:6px">This mass update process can modify the pass/fail designation for the selected testwork grid cells and modify the linked exceptions, finding and recommendations but cannot be used to modify tick mark explanations.</div>
+        <div style="border-top:0.5px solid var(--border-light);margin-top:12px;padding-top:10px"><div style="font-size:11.5px;color:var(--text-secondary);margin-bottom:6px">Link to one or more existing Exceptions, Findings or Recommendations</div><button class="btn-s bulk-link-existing" style="font-size:11px">Link</button><div class="bulk-linked" style="margin-top:8px;display:flex;flex-direction:column;gap:3px">${linkedItemsHtml()}</div></div>
       </div>` + foot(`<button class="btn-s bulk-cancel">Cancel</button><button class="btn-p bulk-ok" ${chosen ? '' : 'disabled style="opacity:0.5;cursor:not-allowed"'}>OK</button>`);
     modal.querySelector('.bulk-pass').onclick = () => { rationale = modal.querySelector('.bulk-reason').value; chosen = 'pass'; stepChoose(); };
     modal.querySelector('.bulk-fail').onclick = () => { rationale = modal.querySelector('.bulk-reason').value; chosen = 'fail'; stepChoose(); };
-    modal.querySelector('.bulk-link').onclick = () => {
-      rationale = modal.querySelector('.bulk-reason').value;
-      _openLinkToItemModal(ref, cells.map(c => ({ a: c.ai, s: c.fi })), refreshCells, { mode: 'new', desc: rationale });
-    };
     modal.querySelector('.bulk-link-existing').onclick = () => {
       rationale = modal.querySelector('.bulk-reason').value;
       _linkCellsToExisting(ref, cells.map(c => ({ a: c.ai, s: c.fi })), refreshCells);
     };
+    modal.querySelectorAll('.bl-eye').forEach(el => {
+      el.addEventListener('mouseenter', () => _itemEyeShow(el, ref, Number(el.dataset.i)));
+      el.addEventListener('mouseleave', () => _sampleEyeHide());
+    });
     modal.querySelector('.bulk-cancel').onclick = close;
     modal.querySelector('.bulk-ok').onclick = () => { if (!chosen) return; rationale = modal.querySelector('.bulk-reason').value.trim(); stepConfirm(); };
   };
@@ -13763,15 +13850,15 @@ function renderAnalysisResultsGrid(ref) {
     </div>`;
   }).join('');
 
+  const tipLine = `<div style="padding:8px 12px 0;font-size:11px;font-style:italic;color:var(--text-tertiary)">Tip: Ctrl/Cmd+click or Shift+click cells, or click a column header / sample number, to set several results at once.</div>`;
   const legend = `<div style="display:flex;flex-wrap:wrap;align-items:center;gap:16px;padding:10px 12px;font-size:11px;color:var(--text-secondary)">
     <span style="font-weight:600;color:var(--text-tertiary);text-transform:uppercase;letter-spacing:0.5px;font-size:10px">Legend</span>
     <span><span style="color:#16a34a;font-weight:700">✓</span>&nbsp;Pass</span>
     <span><span style="color:#dc2626;font-weight:700">✗</span>&nbsp;Fail — see Ref in the Exceptions section below for detail</span>
     <span><span style="color:#9ca3af;font-weight:700">–</span>&nbsp;Not evaluated for this sample</span>
-    <span style="font-style:italic;color:var(--text-tertiary)">Tip: Ctrl/Cmd+click or Shift+click cells, or click a column header / sample number, to set several results at once.</span>
   </div>`;
 
-  container.innerHTML = headRow + bodyRows + legend;
+  container.innerHTML = headRow + bodyRows + tipLine + legend;
   // Re-apply the keyboard-selection highlight (if any) after a full
   // re-render — the DOM node it was pointing at no longer exists.
   _refreshGridSelectionHighlight();
@@ -14135,6 +14222,13 @@ document.addEventListener('keydown', e => {
     // falls through to grid navigation below
   }
 
+  // Two or more cells selected (Ctrl/Cmd/Shift+click, or a column header / sample number): Enter always opens the
+  // mass-change window, whichever cell happens to be the "current" one.
+  if (e.key === 'Enter' && _gridMulti.keys.size > 1 && _gridMulti.ref) {
+    const ae = document.activeElement;
+    if (!(ae && (ae.tagName === 'TEXTAREA' || ae.tagName === 'INPUT'))) { e.preventDefault(); _openBulkResultModal(); }
+    return;
+  }
   if (!_selectedGridCell) return;
   // Never hijack a keystroke meant for an actual text field elsewhere on
   // the page (e.g. Test Attributes, Sample Data) — only act when the
@@ -19550,7 +19644,7 @@ function renderAuditResults() {
     (standaloneCount ? ` (+${standaloneCount} with no workpaper)` : '');
 
   const th = 'font-size:10px;font-weight:600;text-transform:uppercase;letter-spacing:0.5px;color:var(--text-tertiary);padding:7px 10px';
-  const heads = ['', 'Master #', 'Audit', 'Audit year', 'Audit period', 'Audit cycle', 'Workpaper name', 'Workpaper Ref', '#', 'Ref', 'Type', 'Status', 'Owner', 'Linked cells', 'Attribute name', 'Name', 'Description', 'Linked files', 'Management response', 'Resolution date', 'Retested', 'Disposition', 'Disposition type', 'Disposition status'];
+  const heads = ['', 'Master #', 'Audit', 'Audit year', 'Audit period', 'Audit cycle', 'Workpaper name', 'Workpaper Ref', '#', 'Ref', 'Type', 'Status', 'Owner', 'Samples', 'Attribute name', 'Name', 'Description', 'Linked files', 'Management response', 'Resolution date', 'Retested', 'Disposition', 'Disposition type', 'Disposition status'];
   // Column set mirrors renderExceptions: Name/Description/Linked files/Owner/
   // Mgmt response/Resolution date/Retested/Disposition/Type/Status.
   const colsFixed = '56px 80px 160px 70px 150px 100px 200px 150px 44px 60px 110px 120px 1fr 60px 1.2fr 1.2fr 2fr 1.2fr 2fr 110px 80px 1.2fr 140px 120px';
@@ -19592,7 +19686,7 @@ function renderAuditResults() {
         <div style="${cell};color:var(--text-secondary)" title="The test attribute this item was raised against">${escHtml(_audResAttrName(w, ex) || '—')}</div>
         <div style="${cell}">${ta('name', ex.name, 1)}</div>
         <div style="${cell}">${ta('desc', ex.desc, 2)}</div>
-        <div style="${cell};font-size:11px" title="Linked files are changed from the workpaper itself">${(ex.linkedFiles || []).map(f => escHtml(f)).join('<br>')}</div>
+        <div style="${cell};font-size:11px" title="Linked files are changed from the workpaper itself">${_realLinkedFiles(w ? w.ref : null, ex).map(f => escHtml(f)).join('<br>')}</div>
         <div style="${cell}">${ta('mgmtResponse', ex.mgmtResponse, 2)}</div>
         <div style="${cell}"><input type="date" value="${escAttr(ex.resolutionDate || '')}" style="${inp}cursor:pointer" onchange="_audResEdit(${idx},${ei},'resolutionDate',this.value)"></div>
         <div style="${cell};flex-direction:column;align-items:center"><input type="checkbox" ${ex.retested ? 'checked' : ''} onchange="_audResRetested(${idx},${ei},this)" style="width:15px;height:15px;accent-color:var(--wf-navy);cursor:pointer">${ex.retestedBy ? `<div style="font-size:9px;color:var(--text-tertiary);text-align:center">${escHtml(ex.retestedBy)}<br>${escHtml(ex.retestedDate || '')}</div>` : ''}</div>
@@ -19944,7 +20038,7 @@ function _audResFieldValue(r, key) {
     case 'attrRef': return ex.attrRef || '';
     case 'attrName': return _audResAttrName(w, ex);
     case 'status': return ex.status || 'Unassigned';
-    case 'linkedFiles': return (ex.linkedFiles || []).join('; ');
+    case 'linkedFiles': return _realLinkedFiles(w ? w.ref : null, ex).join('; ');
     case 'retested': return ex.retested ? 'Yes' : 'No';
     default: return ex[key] ?? '';
   }
@@ -41889,6 +41983,7 @@ function _openAttrResultsModal(ref, attributeIndex, attrRefLabel, attrTitle, onl
   function closeModal() {
     if (isDirty() && !confirm('You have unsaved override changes. Discard them?')) return false;
     overlay.remove();
+    if (typeof _sampleUnpin === 'function') _sampleUnpin();
     return true;
   }
 
@@ -42324,11 +42419,7 @@ function _openAttrResultsModal(ref, attributeIndex, attrRefLabel, attrTitle, onl
     ${onlySampleRowIndex != null ? `<div style="padding:10px 18px 0;flex-shrink:0">
       <div style="font-size:14px;font-weight:700;color:var(--text-primary);display:flex;align-items:center;gap:6px">
         <span>Sample ${onlySampleRowIndex + 1}</span>
-        <span class="sample-eye" role="button" tabindex="0" title="Show full sample description" style="cursor:pointer;display:inline-flex;color:var(--text-secondary)"><i class="ti ti-eye" style="font-size:15px"></i></span>
-      </div>
-      <div class="sample-full" style="display:none;margin-top:6px;font-size:11.5px;line-height:1.4;background:#f1f5f9;color:var(--text-primary);border-radius:4px;padding:6px 8px;align-items:flex-start;gap:8px">
-        <span class="sample-full-text" style="flex:1;word-break:break-word"></span>
-        <span class="sample-copy" role="button" tabindex="0" title="Copy to clipboard" style="cursor:pointer;display:none;color:var(--text-secondary)"><i class="ti ti-copy" style="font-size:14px"></i></span>
+        <span class="sample-eye" role="button" tabindex="0" title="Show full sample description" style="cursor:pointer;display:inline-flex;align-items:center;justify-content:center;min-width:18px;min-height:18px;color:var(--text-secondary)"><i class="ti ti-eye" style="font-size:15px"></i></span>
       </div>
     </div>` : ''}
     <div class="attr-results-modal-list" style="overflow-y:auto;flex:1;padding:4px 0;min-height:80px"></div>
@@ -42380,34 +42471,14 @@ function _openAttrResultsModal(ref, attributeIndex, attrRefLabel, attrTitle, onl
     });
   })();
   (function wireSampleEye() {
-    const eye = modal.querySelector('.sample-eye'), box = modal.querySelector('.sample-full');
-    if (!eye || !box) return;
-    const fullText = rowLabel(sampleRows[onlySampleRowIndex], onlySampleRowIndex);
-    box.querySelector('.sample-full-text').textContent = fullText;
-    const copyBtn = box.querySelector('.sample-copy');
-    let pinned = false;
-    const show = () => { box.style.display = 'flex'; };
-    const hide = () => { if (!pinned) box.style.display = 'none'; };
-    const unpin = () => { pinned = false; copyBtn.style.display = 'none'; box.style.display = 'none'; document.removeEventListener('mousedown', outside, true); };
-    const outside = ev => { if (!box.contains(ev.target) && !eye.contains(ev.target)) unpin(); };
-    eye.addEventListener('mouseenter', show);
-    eye.addEventListener('mouseleave', hide);
-    const pin = () => {
-      if (pinned) { unpin(); return; }
-      pinned = true; show(); copyBtn.style.display = 'inline-flex';
-      document.addEventListener('mousedown', outside, true);
-    };
-    eye.addEventListener('click', pin);
-    eye.addEventListener('keydown', ev => { if (ev.key === 'Enter' || ev.key === ' ') { ev.preventDefault(); pin(); } });
-    copyBtn.addEventListener('click', async () => {
-      try { await navigator.clipboard.writeText(fullText); }
-      catch (e) {
-        const ta = document.createElement('textarea'); ta.value = fullText; ta.style.cssText = 'position:fixed;opacity:0';
-        document.body.appendChild(ta); ta.select(); try { document.execCommand('copy'); } catch (e2) {} ta.remove();
-      }
-      const ic = copyBtn.querySelector('i'); ic.className = 'ti ti-check';
-      setTimeout(() => { ic.className = 'ti ti-copy'; }, 1200);
-    });
+    const eye = modal.querySelector('.sample-eye');
+    if (!eye) return;
+    // The record appears in the app's floating sample popover (hover to peek; click to keep it open with a copy
+    // button), so nothing is inserted into the modal and the modal never changes size under the cursor.
+    eye.addEventListener('mouseenter', () => _sampleEyeShow(eye, ref, onlySampleRowIndex, false));
+    eye.addEventListener('mouseleave', () => _sampleEyeHide());
+    eye.addEventListener('click', ev => _sampleEyePin(ev, eye, ref, onlySampleRowIndex));
+    eye.addEventListener('keydown', ev => { if (ev.key === 'Enter' || ev.key === ' ') { ev.preventDefault(); _sampleEyePin(ev, eye, ref, onlySampleRowIndex); } });
   })();
   modal.querySelector('.attr-results-modal-ok').onclick = async () => {
     const okBtn = modal.querySelector('.attr-results-modal-ok');
@@ -45287,4 +45358,4 @@ async function syncFoundationsFromDB() {
 </script>
 
 
-</body></html>
+</body></html>
