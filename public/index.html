@@ -4205,9 +4205,9 @@ Testwork Grid" to build a blank grid and record each result yourself.
             </div>
           </div>
           <div style="padding:6px 14px;font-size:11px;color:var(--text-secondary);display:none;align-items:center;gap:6px;border-bottom:0.5px solid var(--border-light);background:var(--bg-secondary)" id="exceptions-uploaded-legend"><strong style="font-size:13px;line-height:1">*</strong> this item was uploaded from template</div>
-          <div class="sect-body" style="padding:0 16px 18px 0;overflow-x:auto">
-            <!-- Table header -->
-            <div style="display:grid;grid-template-columns:36px 80px 44px 60px 130px 120px 1fr 190px 1fr 2fr 1fr 2fr 130px 80px 130px 140px 130px;gap:0;border-bottom:0.5px solid var(--border-light);background:var(--bg-secondary);min-width:2000px">
+          <div class="sect-body" id="exceptions-scroll" style="padding:0 16px 18px 0;overflow:auto;max-height:72vh">
+            <!-- Table header (sticky, so it stays in view while the rows scroll) -->
+            <div style="position:sticky;top:0;z-index:3;display:grid;grid-template-columns:36px 80px 44px 60px 130px 120px 1fr 190px 1fr 2fr 1fr 2fr 130px 80px 130px 140px 130px;gap:0;border-bottom:0.5px solid var(--border-light);background:var(--bg-secondary);min-width:2000px">
               <div style="display:flex;align-items:center;justify-content:center;padding:7px 0">
                 <input type="checkbox" id="exceptions-select-all" onchange="toggleExceptionsSelectAll(this)" style="width:14px;height:14px;accent-color:var(--wf-navy);cursor:pointer" title="Select all">
               </div>
@@ -7978,6 +7978,13 @@ async function handleInitialHash() {
         } catch (e) {
           console.error('[handleInitialHash] Could not open deep-linked PDF:', e.message);
         }
+        // The "open this PDF" request is one-shot: drop it from the address bar so a later refresh (or a reload
+        // after a new deploy) lands on the workpaper rather than re-opening the viewer.
+        try {
+          const keep = new URLSearchParams(hash.replace(/^([a-z]+)/, '').replace(/^&/, ''));
+          ['openSampleFile', 'openSamplePage', 'openSampleOriginal', 'openSampleAttr', 'openSampleRow'].forEach(k => keep.delete(k));
+          history.replaceState(history.state, '', window.location.pathname + '#' + page + '&' + keep.toString());
+        } catch (e) {}
       }
       return true; // a real hash was present and successfully handled
     }
@@ -12287,7 +12294,7 @@ async function exportExceptions() {
       _linkedAttrsText(ref, ex),
       ex.name          || '',
       ex.desc          || '',
-      (ex.linkedFiles  || []).join('; '),
+      _realLinkedFiles(ref, ex).join('; '),
       ex.mgmtResponse  || '',
       ex.resolutionDate|| '',
       ex.retested ? 'Yes' : 'No',
@@ -12463,7 +12470,7 @@ function openExceptionModal(ref, idx, onDone) {
   const lab = txt => `<div style="font-size:10px;font-weight:600;color:var(--text-tertiary);text-transform:uppercase;letter-spacing:0.3px;margin-bottom:3px">${txt}</div>`;
   const opt = (v, cur, text) => `<option value="${escAttr(v)}" ${cur === v ? 'selected' : ''}>${escHtml(text === undefined ? v : text)}</option>`;
   const linkedText = (() => { try { return _linkedCellsText(ref, item); } catch (e) { return ''; } })();
-  const files = item.linkedFiles || [];
+  const files = _realLinkedFiles(ref, item);
   const overlay = document.createElement('div');
   overlay.className = 'exc-edit-overlay';
   overlay.style.cssText = 'position:fixed;inset:0;background:rgba(0,0,0,0.45);z-index:10050;display:flex;align-items:center;justify-content:center';
@@ -12553,9 +12560,9 @@ function _cellsToRaw(cells) {
 function _cellChipText(lists, c) {
   if (c.stale) return 'removed';
   const aLab = c.a === null ? '' : (() => { const at = lists.attrs[c.a]; return (at && (at.attrRef || at.num)) || String(c.a + 1); })();
-  if (c.a === null) return 'S' + (c.s + 1) + '·all attrs';
-  if (c.s === null) return aLab + '·all samples';
-  return aLab + '·S' + (c.s + 1);
+  if (c.a === null) return 'Sample ' + (c.s + 1) + ' · All attributes';
+  if (c.s === null) return 'All samples · Attribute ' + aLab;
+  return 'Sample ' + (c.s + 1) + ' · Attribute ' + aLab;
 }
 function _cellFullLabel(ref, lists, c) {
   if (c.stale) return 'This link points to an attribute or sample that has been deleted';
@@ -12575,6 +12582,20 @@ function _wpdReveal(el) {
   if (card && card.classList.contains('sub-folded')) { const t = card.querySelector('[data-sub-toggle]'); if (t) toggleWpdSub(t); }
 }
 // Selects the grid cell(s) a chip stands for and scrolls to them.
+// A linked-cell link in the Exceptions grid: opens that cell's review/modify modal (the attribute's all-samples
+// modal for an "all samples" link). Falls back to showing the cell in the Testwork Grid when it can't open one.
+function _openLinkedCell(ref, i, k) {
+  const ex = (wpExceptions[ref] || [])[i]; if (!ex) return;
+  const lists = _cellListsFor(ref), c = _itemCells(ref, ex, lists)[k];
+  if (c && !c.stale && c.a !== null) {
+    const at = lists.attrs[c.a];
+    const lab = (at && (at.attrRef || at.num)) || String(c.a + 1);
+    if (c.s === null) { _openAttrResultsModal(ref, c.a, lab, at.title); return; }
+    const inf = _gmCellInfo(ref, c.a, c.s);
+    if (inf && inf.current) { _openAttrResultsModal(ref, c.a, lab, at.title, c.s); return; }
+  }
+  _chipSelectCell(ref, i, k);
+}
 function _chipSelectCell(ref, i, k) {
   const ex = (wpExceptions[ref] || [])[i]; if (!ex) return;
   const lists = _cellListsFor(ref), c = _itemCells(ref, ex, lists)[k]; if (!c) return;
@@ -12660,11 +12681,14 @@ function _linkedCellsHtml(ref, ex, i) {
   const chipStyle = 'display:inline-flex;align-items:center;font-size:10.5px;border-radius:9px;padding:1px 3px 1px 7px;margin:1px 3px 1px 0;white-space:nowrap;';
   const chips = cells.slice(0, 3).map((c, k) => c.stale
     ? `<span style="${chipStyle}background:#fef2f2;color:#b91c1c;border:0.5px solid #fecaca" title="${escAttr(_cellFullLabel(ref, lists, c))}">removed<span onclick="_removeItemCell('${ref}',${i},${k})" title="Remove this link" style="cursor:pointer;margin-left:4px;padding:0 3px">×</span></span>`
-    : `<span style="${chipStyle}background:#eff6ff;color:#1e40af;border:0.5px solid #bfdbfe"><span onclick="_chipSelectCell('${ref}',${i},${k})" style="cursor:pointer" title="${escAttr(_cellFullLabel(ref, lists, c))} — click to show in the Testwork Grid">${escHtml(_cellChipText(lists, c))}</span><span onclick="_removeItemCell('${ref}',${i},${k})" title="Remove this link" style="cursor:pointer;margin-left:4px;padding:0 3px">×</span></span>`).join('');
+    : `<span style="${chipStyle}background:#eff6ff;color:#1e40af;border:0.5px solid #bfdbfe"><span onclick="_openLinkedCell('${ref}',${i},${k})" style="cursor:pointer;text-decoration:underline" title="${escAttr(_cellFullLabel(ref, lists, c))} — click to review or modify this cell">${escHtml(_cellChipText(lists, c))}</span><span onclick="_removeItemCell('${ref}',${i},${k})" title="Remove this link" style="cursor:pointer;margin-left:4px;padding:0 3px">×</span></span>`).join('');
   const more = cells.length > 3 ? `<span style="font-size:10.5px;color:var(--text-tertiary);cursor:pointer" onclick="_openCellLinkPicker('${ref}',${i})" title="${escAttr(cells.map(c => _cellFullLabel(ref, lists, c)).join('\n'))}">+${cells.length - 3} more</span>` : '';
   const none = cells.length ? '' : `<span style="font-size:11px;color:var(--text-tertiary);font-style:italic" title="Not tied to any Testwork Grid cell">General</span>`;
+  // Hover (or click to keep open and copy) the eye to read the whole sample record for each linked sample.
+  const _si = _itemSampleIdxs(ref, ex);
+  const sampleEyes = _si.idx.length ? `<div style="margin-top:3px;font-size:11px;color:var(--text-secondary)">${_si.idx.slice(0, 4).map(n => `<span style="display:inline-flex;align-items:center;gap:3px;margin-right:8px;white-space:nowrap">Sample ${n + 1}<span class="wf-samp-eye" role="button" tabindex="0" title="Show the full sample record" style="cursor:pointer;display:inline-flex" onmouseenter="_sampleEyeShow(this,'${escAttr(ref)}',${n},false)" onmouseleave="_sampleEyeHide(this)" onclick="_sampleEyePin(event,this,'${escAttr(ref)}',${n})"><i class="ti ti-eye" style="font-size:14px"></i></span></span>`).join('')}${_si.idx.length > 4 ? `<span style="color:var(--text-tertiary)">+${_si.idx.length - 4} more</span>` : ''}</div>` : '';
   const pass = _itemAllLinkedPass(ref, ex, lists) ? `<div style="font-size:10px;color:#b45309;margin-top:2px" title="Every cell this item is linked to has since been changed to Pass. The link was kept; check whether the item still applies."><i class="ti ti-alert-triangle" style="font-size:10px"></i> linked cells are now Pass</div>` : '';
-  return `<div style="display:flex;flex-direction:column;align-items:flex-start;width:100%"><div style="display:flex;flex-wrap:wrap;align-items:center">${chips}${more}${none}<span onclick="_openCellLinkPicker('${ref}',${i})" title="Choose the Testwork Grid cells this item is linked to" style="cursor:pointer;color:var(--text-tertiary);font-size:12px;margin-left:2px"><i class="ti ti-link"></i></span></div>${pass}</div>`;
+  return `<div style="display:flex;flex-direction:column;align-items:flex-start;width:100%"><div style="display:flex;flex-wrap:wrap;align-items:center">${chips}${more}${none}<span onclick="_openCellLinkPicker('${ref}',${i})" title="Choose the Testwork Grid cells this item is linked to" style="cursor:pointer;color:var(--text-tertiary);font-size:12px;margin-left:2px"><i class="ti ti-link"></i></span></div>${sampleEyes}${pass}</div>`;
 }
 
 // Cell chooser: a small grid (samples down, attributes across). Click toggles a cell, Shift+click selects a
@@ -12852,6 +12876,69 @@ function _openLinkToItemModal(ovRef, ovCells, onDone, opts) {
   return finished;
 }
 
+// ── Linked sample(s) of an Exception / Finding / Recommendation ──────────────
+// Samples come from the item's linked cells. Linked files hold only real file names: older items stored the sample's
+// whole description there as a stand-in when the AI result had no source file, so those entries are filtered out.
+function _realLinkedFiles(ref, ex) {
+  const descs = new Set(((_wpAnalysisResults[ref] || [])).map(r => (r && r.sampleDesc) || '').filter(Boolean));
+  return (ex.linkedFiles || []).filter(f => f && !descs.has(f) && !/^Sample \d+$/i.test(String(f).trim()));
+}
+function _itemSampleIdxs(ref, ex) {
+  const all = []; let allSamples = false;
+  _itemCells(ref, ex, _cellListsFor(ref)).forEach(c => { if (c.stale) return; if (c.s === null) allSamples = true; else if (!all.includes(c.s)) all.push(c.s); });
+  return { allSamples, idx: all.sort((a, b) => a - b) };
+}
+function _sampleFullText(ref, s) {
+  const d = (((_wpAnalysisResults[ref] || [])[s]) || {}).sampleDesc || '';
+  return 'Sample ' + (s + 1) + (d && !/^Sample \d+$/i.test(d) ? ' — ' + d : '');
+}
+function _linkedSamplesHtml(ref, ex) {
+  const { allSamples, idx } = _itemSampleIdxs(ref, ex);
+  if (!idx.length && !allSamples) return '<span style="font-size:11px;color:var(--text-tertiary)">—</span>';
+  const eye = s => `<span class="wf-samp-eye" role="button" tabindex="0" title="Show the full sample record" style="cursor:pointer;display:inline-flex;color:var(--text-secondary)" onmouseenter="_sampleEyeShow(this,'${escAttr(ref)}',${s},false)" onmouseleave="_sampleEyeHide(this)" onclick="_sampleEyePin(event,this,'${escAttr(ref)}',${s})"><i class="ti ti-eye" style="font-size:14px"></i></span>`;
+  return `<div style="display:flex;flex-direction:column;gap:2px;font-size:12px">${allSamples ? '<span>All samples</span>' : ''}${idx.map(s => `<span style="display:inline-flex;align-items:center;gap:5px;white-space:nowrap">Sample ${s + 1}${eye(s)}</span>`).join('')}</div>`;
+}
+let _sampPinnedEl = null;
+function _sampPopEl() {
+  let el = document.getElementById('wf-sample-pop');
+  if (!el) {
+    el = document.createElement('div');
+    el.id = 'wf-sample-pop';
+    el.style.cssText = 'display:none;position:fixed;z-index:10070;width:min(480px,92vw);background:#fff;color:var(--text-primary);border:1px solid rgba(0,0,0,0.18);border-radius:8px;box-shadow:0 8px 24px rgba(0,0,0,0.2);padding:9px 11px;font-size:12px;line-height:1.45;align-items:flex-start;gap:8px';
+    el.innerHTML = '<span class="sp-text" style="flex:1;word-break:break-word"></span><span class="sp-copy" role="button" tabindex="0" title="Copy the whole sample record" style="display:none;cursor:pointer;color:var(--text-secondary)"><i class="ti ti-copy" style="font-size:15px"></i></span>';
+    document.body.appendChild(el);
+    el.querySelector('.sp-copy').addEventListener('click', async () => {
+      const txt = el.querySelector('.sp-text').textContent;
+      try { await navigator.clipboard.writeText(txt); }
+      catch (e) { const ta = document.createElement('textarea'); ta.value = txt; ta.style.cssText = 'position:fixed;opacity:0'; document.body.appendChild(ta); ta.select(); try { document.execCommand('copy'); } catch (e2) {} ta.remove(); }
+      const ic = el.querySelector('.sp-copy i'); ic.className = 'ti ti-check';
+      setTimeout(() => { ic.className = 'ti ti-copy'; }, 1200);
+    });
+  }
+  return el;
+}
+function _sampleEyeShow(eyeEl, ref, s, pinned) {
+  if (_sampPinnedEl && !pinned) return; // a pinned record stays put while hovering other eyes
+  const pop = _sampPopEl();
+  pop.querySelector('.sp-text').textContent = _sampleFullText(ref, s);
+  pop.querySelector('.sp-copy').style.display = pinned ? 'inline-flex' : 'none';
+  pop.style.display = 'flex';
+  const r = eyeEl.getBoundingClientRect();
+  pop.style.left = Math.max(8, Math.min(window.innerWidth - pop.offsetWidth - 8, r.left)) + 'px';
+  pop.style.top = Math.min(window.innerHeight - pop.offsetHeight - 8, r.bottom + 6) + 'px';
+}
+function _sampleEyeHide() { if (!_sampPinnedEl) _sampPopEl().style.display = 'none'; }
+function _sampleEyePin(ev, eyeEl, ref, s) {
+  ev.stopPropagation();
+  if (_sampPinnedEl === eyeEl) { _sampleUnpin(); return; }
+  _sampPinnedEl = null; // allow _sampleEyeShow to run for the new eye
+  _sampleEyeShow(eyeEl, ref, s, true);
+  _sampPinnedEl = eyeEl;
+  document.addEventListener('mousedown', _sampleOutside, true);
+}
+function _sampleUnpin() { _sampPinnedEl = null; _sampPopEl().style.display = 'none'; document.removeEventListener('mousedown', _sampleOutside, true); }
+function _sampleOutside(e) { const pop = document.getElementById('wf-sample-pop'); if (pop && pop.contains(e.target)) return; if (_sampPinnedEl && _sampPinnedEl.contains(e.target)) return; _sampleUnpin(); }
+
 // Text for the Linked cells column of exports and the audit-wide list.
 function _linkedCellsText(ref, ex) {
   if (ref && (wpTestAttributes[ref] || []).length) {
@@ -12951,7 +13038,7 @@ function renderExceptions(ref) {
           <svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21.44 11.05l-9.19 9.19a6 6 0 0 1-8.49-8.49l9.19-9.19a4 4 0 0 1 5.66 5.66l-9.2 9.19a2 2 0 0 1-2.83-2.83l8.49-8.48"/></svg>Link files
         </button>
         <div id="exc-files-${ref.replace(/[^a-z0-9]/gi,'_')}_${i}" style="display:flex;flex-direction:column;gap:2px">
-          ${(ex.linkedFiles||[]).map(f => {
+          ${_realLinkedFiles(ref, ex).map(f => {
             // A legacy exception's linkedFiles entry can be a single
             // comma-joined string naming every file its sample was
             // tested against (see promptDelete's own matching fix for
@@ -13719,7 +13806,8 @@ function _refreshGridSelectionHighlight() {
   // Real, new, per explicit request — a slight, light gray border
   // instead of the previous bold blue outline, so the selected cell is
   // still clearly marked without dominating the grid visually.
-  if (el && !el.dataset.msel) { el.style.outline = '1.5px solid #cbd5e1'; el.style.outlineOffset = '-1.5px'; }
+  // A single selected cell looks exactly like a multi-selected one: the same blue tint and outline.
+  if (el && !el.dataset.msel) { el.style.background = 'rgba(37,99,235,0.14)'; el.style.outline = '1.5px solid #3b82f6'; el.style.outlineOffset = '-1.5px'; }
 }
 
 // Real, new, per Part 1 — an untested cell immediately records Pass (a
@@ -34949,7 +35037,7 @@ function _doExportWorkpaperXLSX() {
     exceptions.forEach(ex => {
       const typeLabel = ((ex.type || 'exception')).replace(/^./, c => c.toUpperCase());
       rows.push([ex.num||'', ex.ref||'', typeLabel, _linkedCellsText(ref, ex), ex.name||'', ex.desc||'', ex.owner||'', ex.mgmtResponse||'', ex.resolutionDate||'', ex.retested||'']);
-      if (ex.linkedFiles?.length) rows.push(['', '', '', '', 'Linked Files:', ex.linkedFiles.join(', ')]);
+      if (_realLinkedFiles(ref, ex).length) rows.push(['', '', '', '', 'Linked Files:', _realLinkedFiles(ref, ex).join(', ')]);
     });
   } else { rows.push(['No exceptions noted']); }
   rows.push(blank());
@@ -44468,6 +44556,19 @@ function makeColumnsResizable(tableId) {
 // "#audits" — and without this fix, that self-inflicted hash would be
 // wrongly treated as a genuine deep-link request on their very next
 // visit, permanently skipping the real landing page from then on.
+// A NEW browser session (new tab / reopened browser, i.e. no sessionStorage marker yet) starts at the audits list
+// even when the address carries "#wpdetail&audit=…&wp=…" left over from earlier. A refresh in the same tab keeps
+// the marker, so it still returns to where you were; explicit "open this PDF" links always go through.
+(function() {
+  try {
+    const h = window.location.hash.replace(/^#/, '');
+    const explicitDeepLink = /(^|&)openSampleFile=/.test(h);
+    if (!sessionStorage.getItem('wfTabSession') && !explicitDeepLink && /(^|[?&])(audit|wp)=/.test(h)) {
+      history.replaceState({ page: 'audits' }, '', window.location.pathname);
+    }
+    sessionStorage.setItem('wfTabSession', '1');
+  } catch (e) {}
+})();
 (function() {
   const rawHash = window.location.hash.replace(/^#/, '');
   const hasRealMeaningfulHash = /[?&]?(audit|wp)=/.test(rawHash);
