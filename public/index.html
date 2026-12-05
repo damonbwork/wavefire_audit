@@ -44563,10 +44563,16 @@ function makeColumnsResizable(tableId) {
   try {
     const h = window.location.hash.replace(/^#/, '');
     const explicitDeepLink = /(^|&)openSampleFile=/.test(h);
-    if (!sessionStorage.getItem('wfTabSession') && !explicitDeepLink && /(^|[?&])(audit|wp)=/.test(h)) {
+    // Which build of the app is the server running? A refresh after a new deploy is a new session too.
+    let buildId = '';
+    try { const x = new XMLHttpRequest(); x.open('GET', '/build-id.json?_=' + Date.now(), false); x.send(); if (x.status === 200) buildId = (JSON.parse(x.responseText).id || ''); } catch (e) {}
+    const lastBuild = sessionStorage.getItem('wfBuildId');
+    const newBuild = !!(buildId && lastBuild && buildId !== lastBuild);
+    if ((!sessionStorage.getItem('wfTabSession') || newBuild) && !explicitDeepLink && /(^|[?&])(audit|wp)=/.test(h)) {
       history.replaceState({ page: 'audits' }, '', window.location.pathname);
     }
     sessionStorage.setItem('wfTabSession', '1');
+    if (buildId) sessionStorage.setItem('wfBuildId', buildId);
   } catch (e) {}
 })();
 (function() {

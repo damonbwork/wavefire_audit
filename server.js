@@ -9288,6 +9288,10 @@ app.get('/set-password', (req, res) => {
   res.sendFile(path.join(__dirname, 'public', 'index.html'));
 });
 
+// Identifies the running deploy so the browser can tell a refresh after a new release from a plain refresh.
+const _BUILD_ID = process.env.RAILWAY_DEPLOYMENT_ID || process.env.RAILWAY_GIT_COMMIT_SHA || String(Date.now());
+app.get('/build-id.json', (req, res) => { res.set('Cache-Control', 'no-store'); res.json({ id: _BUILD_ID }); });
+
 // ── Serve the frontend HTML (after all /api routes) ──────────────────────────
 app.use(express.static(path.join(__dirname, 'public')));
 
