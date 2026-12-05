@@ -12512,6 +12512,50 @@ function _removeItemCell(ref, i, k) {
   _setItemCells(ref, i, raw);
   renderExceptions(ref); renderAnalysisResultsGrid(ref);
 }
+// Removes ONE grid cell (attribute ai, sample fi) from an Exception/Finding/Recommendation's links. A link that
+// covers the cell through "all samples" / "all attributes" is expanded to its explicit remaining cells first. When
+// that leaves the item with no links at all, asks whether to remove the item too (otherwise it stays as General).
+// Resolves true when anything changed.
+async function _unlinkItemFromCell(ref, ai, fi, itemRef) {
+  if (!_guardWpEdit(ref)) return false;
+  const list = wpExceptions[ref] || [];
+  const i = list.findIndex(e => e.ref === itemRef);
+  const ex = list[i]; if (!ex) return false;
+  const lists = _cellListsFor(ref);
+  const nA = lists.attrs.length, nS = Math.max(lists.rows.length, (_wpAnalysisResults[ref] || []).length);
+  const next = [];
+  _itemCells(ref, ex, lists).forEach(c => {
+    if (c.stale || !((c.a === null || c.a === ai) && (c.s === null || c.s === fi))) { next.push(..._cellsToRaw([c])); return; }
+    if (c.a !== null && c.s !== null) return; // exactly this cell: drop it
+    if (c.s === null) for (let s = 0; s < nS; s++) { if (s !== fi) next.push({ a: c.a, s }); }
+    else for (let a = 0; a < nA; a++) { if (a !== ai) next.push({ a, s: c.s }); }
+  });
+  _setItemCells(ref, i, next);
+  renderExceptions(ref); renderAnalysisResultsGrid(ref);
+  if (!next.length) {
+    const remove = await _askRemoveOrphanItem(ref, ex);
+    if (remove) { const j = (wpExceptions[ref] || []).indexOf(ex); if (j >= 0) await _deleteGridItem(ref, j); }
+  }
+  return true;
+}
+function _askRemoveOrphanItem(ref, ex) {
+  const kind = ex.type === 'finding' ? 'Finding' : ex.type === 'recommendation' ? 'Recommendation' : 'Exception';
+  return new Promise(resolve => {
+    document.querySelectorAll('.orphan-item-overlay').forEach(el => el.remove());
+    const overlay = document.createElement('div');
+    overlay.className = 'orphan-item-overlay';
+    overlay.style.cssText = 'position:fixed;inset:0;background:rgba(0,0,0,0.45);z-index:10060;display:flex;align-items:center;justify-content:center';
+    overlay.innerHTML = `<div style="background:var(--bg-primary);border-radius:var(--radius-lg);width:min(460px,92vw);box-shadow:0 20px 48px rgba(0,0,0,0.22)">
+      <div style="background:var(--wf-navy);color:#fff;padding:14px 18px;border-radius:var(--radius-lg) var(--radius-lg) 0 0;font-size:13px;font-weight:600">Remove ${escHtml(kind)} ${escHtml(ex.ref || '')}?</div>
+      <div style="padding:16px 18px;font-size:12.5px;line-height:1.5"><strong>${escHtml(ex.ref || kind)}${ex.name ? ' — ' + escHtml(ex.name) : ''}</strong> is no longer linked to any sample or attribute. Do you want to remove it?<div style="margin-top:6px;color:var(--text-tertiary);font-size:11.5px">If you keep it, it stays in the list as a General item that isn't tied to any Testwork Grid cell.</div></div>
+      <div style="padding:12px 18px;border-top:0.5px solid var(--border-light);display:flex;justify-content:flex-end;gap:8px"><button class="btn-s orphan-keep">Keep as General</button><button class="btn-p orphan-remove" style="background:#b91c1c;border-color:#b91c1c">Remove ${escHtml(ex.ref || kind)}</button></div></div>`;
+    document.body.appendChild(overlay);
+    const done = v => { overlay.remove(); resolve(v); };
+    overlay.querySelector('.orphan-keep').onclick = () => done(false);
+    overlay.querySelector('.orphan-remove').onclick = () => done(true);
+    overlay.addEventListener('mousedown', e => { if (e.target === overlay) done(false); });
+  });
+}
 // True when the item has links and every one of them currently reads Pass.
 function _itemAllLinkedPass(ref, ex, lists) {
   const cells = _itemCells(ref, ex, lists).filter(c => !c.stale && c.a !== null && c.s !== null);
@@ -12656,8 +12700,17 @@ function _selectedCellList() {
   return { ref, cells: keys.map(k => { const [a, f] = k.split(':').map(Number); return { a, s: f }; }).sort((x, y) => x.a - y.a || x.s - y.s) };
 }
 // Action bar "Link to item…": add the selected cells to an existing item, or create a new one.
-function _openLinkToItemModal() {
-  const { ref, cells } = _selectedCellList();
+// Picks an existing item and adds the given cells ([{a, s}]) to it.
+async function _linkCellsToExisting(ref, cells, onDone) {
+  if (!_guardWpEdit(ref)) return;
+  const idx = await _chooseExistingItem(ref, `Add ${cells.length} cell${cells.length !== 1 ? 's' : ''} to which item?`);
+  if (idx === null) return;
+  _addCellsToItem(ref, idx, cells);
+  renderExceptions(ref); renderAnalysisResultsGrid(ref);
+  if (onDone) onDone();
+}
+function _openLinkToItemModal(ovRef, ovCells, onDone, opts) {
+  const { ref, cells } = ovRef ? { ref: ovRef, cells: ovCells || [] } : _selectedCellList();
   if (!ref || !cells.length) return;
   if (!_guardWpEdit(ref)) return;
   const attrs = (wpTestAttributes[ref] || []).filter(a => a.title);
@@ -12668,35 +12721,42 @@ function _openLinkToItemModal() {
   overlay.className = 'link-item-overlay';
   overlay.style.cssText = 'position:fixed;inset:0;background:rgba(0,0,0,0.45);z-index:10040;display:flex;align-items:center;justify-content:center';
   overlay.innerHTML = `<div style="background:var(--bg-primary);border-radius:var(--radius-lg);width:min(500px,94vw);max-height:88vh;display:flex;flex-direction:column;box-shadow:0 20px 48px rgba(0,0,0,0.22)">
-    <div style="background:var(--wf-navy);color:#fff;padding:14px 18px;border-radius:var(--radius-lg) var(--radius-lg) 0 0"><div style="font-size:13px;font-weight:600">Link ${cells.length} cell${cells.length !== 1 ? 's' : ''} to an item</div></div>
+    <div style="background:var(--wf-navy);color:#fff;padding:14px 18px;border-radius:var(--radius-lg) var(--radius-lg) 0 0"><div style="font-size:13px;font-weight:600">${opts && opts.mode === 'new' ? 'Add a new exception, finding or recommendation' : `Link ${cells.length} cell${cells.length !== 1 ? 's' : ''} to an item`}</div></div>
     <div style="padding:14px 18px;overflow-y:auto;font-size:12.5px;display:flex;flex-direction:column;gap:8px">
-      <div style="font-weight:600">Create a new item</div>
+      <div style="font-weight:600">${opts && opts.mode === 'new' ? `New item, linked to ${cells.length} cell${cells.length !== 1 ? 's' : ''}` : 'Create a new item'}</div>
       <input class="li-name" type="text" placeholder="Name…" value="${escAttr(defName)}" style="font-size:12px;padding:6px 8px;border:1px solid var(--border);border-radius:6px;font-family:inherit">
-      <textarea class="li-desc" rows="3" placeholder="Description…" style="font-size:12px;padding:6px 8px;border:1px solid var(--border);border-radius:6px;font-family:inherit;resize:vertical"></textarea>
+      <textarea class="li-desc" rows="3" placeholder="Description…" style="font-size:12px;padding:6px 8px;border:1px solid var(--border);border-radius:6px;font-family:inherit;resize:vertical">${escHtml((opts && opts.desc) || '')}</textarea>
       <div style="display:flex;gap:8px;flex-wrap:wrap">
         <button class="btn-p li-new" data-t="exception" style="font-size:11px">New Exception</button>
         <button class="btn-s li-new" data-t="finding" style="font-size:11px">New Finding</button>
         <button class="btn-s li-new" data-t="recommendation" style="font-size:11px">New Recommendation</button></div>
-      <div style="border-top:0.5px solid var(--border-light);margin-top:6px;padding-top:10px"><button class="btn-s li-existing" style="font-size:11px">Add to an existing item…</button></div>
+      ${opts && opts.mode === 'new' ? '' : '<div style="border-top:0.5px solid var(--border-light);margin-top:6px;padding-top:10px"><button class="btn-s li-existing" style="font-size:11px">Add to an existing item…</button></div>'}
     </div>
     <div style="padding:12px 18px;border-top:0.5px solid var(--border-light);display:flex;justify-content:flex-end"><button class="btn-s li-cancel">Cancel</button></div></div>`;
   document.body.appendChild(overlay);
+  let _finish; const finished = new Promise(r => { _finish = r; });
   const close = () => overlay.remove();
-  overlay.querySelector('.li-cancel').onclick = close;
-  overlay.addEventListener('mousedown', e => { if (e.target === overlay) close(); });
+  overlay.querySelector('.li-cancel').onclick = () => { close(); _finish(); };
+  overlay.addEventListener('mousedown', e => { if (e.target === overlay) { close(); _finish(); } });
   overlay.querySelectorAll('.li-new').forEach(b => b.onclick = async () => {
     const fields = { name: overlay.querySelector('.li-name').value.trim(), desc: overlay.querySelector('.li-desc').value.trim() };
     close();
     await _createLinkedItem(ref, b.dataset.t, fields, cells);
-    renderExceptions(ref); renderAnalysisResultsGrid(ref); _gmClear();
+    renderExceptions(ref); renderAnalysisResultsGrid(ref); if (!ovRef) _gmClear();
+    if (onDone) onDone();
+    _finish();
   });
-  overlay.querySelector('.li-existing').onclick = async () => {
+  const _liEx = overlay.querySelector('.li-existing');
+  if (_liEx) _liEx.onclick = async () => {
     close();
     const idx = await _chooseExistingItem(ref, `Add ${cells.length} cell${cells.length !== 1 ? 's' : ''} to which item?`);
-    if (idx === null) return;
+    if (idx === null) { _finish(); return; }
     _addCellsToItem(ref, idx, cells);
-    renderExceptions(ref); renderAnalysisResultsGrid(ref); _gmClear();
+    renderExceptions(ref); renderAnalysisResultsGrid(ref); if (!ovRef) _gmClear();
+    if (onDone) onDone();
+    _finish();
   };
+  return finished;
 }
 
 // Text for the Linked cells column of exports and the audit-wide list.
@@ -13039,7 +13099,7 @@ function _openBulkResultModal() {
   if (!cells.length) return;
   const label = r => r === 'pass' ? 'Pass' : 'Fail';
   let chosen = null, rationale = '';
-  let failMode = 'all', failName = null, failDesc = null; // what to do about Fail cells that have no linked item
+  let failMode = 'all', failName = null, failDesc = null, failExisting = null; // failExisting: index of an existing item to attach the Fail cells to // what to do about Fail cells that have no linked item
 
   const overlay = document.createElement('div');
   overlay.className = 'bulk-result-overlay';
@@ -13065,6 +13125,7 @@ function _openBulkResultModal() {
     };
   };
 
+  const refreshCells = () => { cells.forEach((c, i) => { const n = _gmCellInfo(ref, c.ai, c.fi); if (n) cells[i] = n; }); stepChoose(); };
   // Step 1 — Pass / Fail + the one optional reason
   const stepChoose = () => {
     const blankNow = cells.filter(c => !c.current).length;
@@ -13080,9 +13141,18 @@ function _openBulkResultModal() {
         <div style="font-size:9.5px;color:var(--text-tertiary);text-transform:uppercase;letter-spacing:0.3px;margin-bottom:3px">Reason (optional) — why are you changing the AI's results?</div>
         <textarea class="bulk-reason" placeholder="One reason, attached to every selected cell whose result differs from Wavefire AI's own" style="width:100%;min-height:60px;box-sizing:border-box;font-size:11px;font-family:inherit;border:1px solid rgba(0,0,0,0.15);border-radius:4px;padding:5px 7px;resize:vertical">${escHtml(rationale)}</textarea>
         <div style="font-size:10.5px;color:var(--text-tertiary);margin-top:6px">Only the result changes. Each cell keeps its own tick mark explanation.</div>
+        <div style="border-top:0.5px solid var(--border-light);margin-top:12px;padding-top:10px;display:flex;align-items:center;gap:8px"><button class="btn-s bulk-link" style="font-size:11px">Add new E, F or R…</button><button class="btn-s bulk-link-existing" style="font-size:11px">Link existing…</button><span style="font-size:10.5px;color:var(--text-tertiary)">Links the selected cells to a new or existing exception, finding or recommendation. This doesn't change any result.</span></div>
       </div>` + foot(`<button class="btn-s bulk-cancel">Cancel</button><button class="btn-p bulk-ok" ${chosen ? '' : 'disabled style="opacity:0.5;cursor:not-allowed"'}>OK</button>`);
     modal.querySelector('.bulk-pass').onclick = () => { rationale = modal.querySelector('.bulk-reason').value; chosen = 'pass'; stepChoose(); };
     modal.querySelector('.bulk-fail').onclick = () => { rationale = modal.querySelector('.bulk-reason').value; chosen = 'fail'; stepChoose(); };
+    modal.querySelector('.bulk-link').onclick = () => {
+      rationale = modal.querySelector('.bulk-reason').value;
+      _openLinkToItemModal(ref, cells.map(c => ({ a: c.ai, s: c.fi })), refreshCells, { mode: 'new', desc: rationale });
+    };
+    modal.querySelector('.bulk-link-existing').onclick = () => {
+      rationale = modal.querySelector('.bulk-reason').value;
+      _linkCellsToExisting(ref, cells.map(c => ({ a: c.ai, s: c.fi })), refreshCells);
+    };
     modal.querySelector('.bulk-cancel').onclick = close;
     modal.querySelector('.bulk-ok').onclick = () => { if (!chosen) return; rationale = modal.querySelector('.bulk-reason').value.trim(); stepConfirm(); };
   };
@@ -13110,6 +13180,7 @@ function _openBulkResultModal() {
       lines.push(`<div style="border:0.5px solid #fcd34d;background:#fffbeb;border-radius:6px;padding:8px 10px"><div style="color:#b45309;margin-bottom:6px"><strong>${plural(p.noExc, 'of these cell')} ${p.noExc !== 1 ? 'have' : 'has'} no linked exception.</strong> What should happen?</div>
         <label style="display:block;margin-bottom:3px"><input type="radio" name="fm" value="all" ${failMode === 'all' ? 'checked' : ''}> One exception for all ${p.noExc} cell${p.noExc !== 1 ? 's' : ''} <span style="color:var(--text-tertiary)">(recommended)</span></label>
         <label style="display:block;margin-bottom:3px"><input type="radio" name="fm" value="each" ${failMode === 'each' ? 'checked' : ''}> One exception per cell</label>
+        <label style="display:block;margin-bottom:3px"><input type="radio" name="fm" value="existing" ${failMode === 'existing' ? 'checked' : ''}> Link all ${p.noExc} to an existing exception, finding or recommendation <button type="button" class="btn-s fm-pick" style="font-size:10px;padding:1px 7px;margin-left:4px" ${failMode !== 'existing' ? 'disabled' : ''}>${failExisting !== null && (wpExceptions[ref] || [])[failExisting] ? escHtml((wpExceptions[ref][failExisting].ref || 'item') + ' — change…') : 'Choose item…'}</button></label>
         <label style="display:block;margin-bottom:6px"><input type="radio" name="fm" value="none" ${failMode === 'none' ? 'checked' : ''}> Do not create exceptions now <span style="color:var(--text-tertiary)">(they stay flagged)</span></label>
         <input class="fm-name" type="text" value="${escAttr(failName)}" placeholder="Name…" ${failMode !== 'all' ? 'disabled' : ''} style="width:100%;box-sizing:border-box;font-size:12px;padding:5px 7px;border:1px solid var(--border);border-radius:5px;margin-bottom:5px;font-family:inherit">
         <textarea class="fm-desc" rows="2" placeholder="Description…" ${failMode === 'none' ? 'disabled' : ''} style="width:100%;box-sizing:border-box;font-size:12px;padding:5px 7px;border:1px solid var(--border);border-radius:5px;font-family:inherit;resize:vertical">${escHtml(failDesc)}</textarea></div>`);
@@ -13124,8 +13195,16 @@ function _openBulkResultModal() {
       const syncFail = () => {
         failMode = (modal.querySelector('input[name="fm"]:checked') || {}).value || 'all';
         failName = modal.querySelector('.fm-name').value; failDesc = modal.querySelector('.fm-desc').value;
-        modal.querySelector('.fm-name').disabled = failMode !== 'all'; modal.querySelector('.fm-desc').disabled = failMode === 'none';
+        modal.querySelector('.fm-name').disabled = failMode !== 'all'; modal.querySelector('.fm-desc').disabled = failMode === 'none' || failMode === 'existing';
+        modal.querySelector('.fm-pick').disabled = failMode !== 'existing';
+        modal.querySelector('.bulk-go').disabled = failMode === 'existing' && failExisting === null;
       };
+      modal.querySelector('.fm-pick').onclick = async () => {
+        const idx = await _chooseExistingItem(ref, `Add ${p.noExc} cell${p.noExc !== 1 ? 's' : ''} to which item?`);
+        if (idx === null) return;
+        failExisting = idx; stepConfirm();
+      };
+      syncFail();
       modal.querySelectorAll('input[name="fm"]').forEach(r => r.onchange = syncFail);
       modal.querySelector('.fm-name').oninput = syncFail; modal.querySelector('.fm-desc').oninput = syncFail;
     }
@@ -13155,13 +13234,16 @@ function _openBulkResultModal() {
       done++; paint();
     }
     try { logEvent(ref, `Bulk update: ${total - failed.length} of ${total} grid cells set to ${label(chosen)}${rationale ? ' — ' + rationale : ''}`); } catch (e) {}
-    let createdItems = 0;
+    let createdItems = 0, linkedExisting = 0;
     if (chosen === 'fail' && failMode !== 'none') {
       const targets = p.change.filter(c => !c.hasExc && !failed.includes(`Attribute ${attrLabel(c.ai)}, sample ${c.fi + 1}`));
       try {
         if (failMode === 'all' && targets.length) {
           await _createLinkedItem(ref, 'exception', { name: (failName || '').trim(), desc: (failDesc || '').trim() }, targets.map(c => ({ a: c.ai, s: c.fi })));
           createdItems = 1;
+        } else if (failMode === 'existing' && failExisting !== null && targets.length) {
+          _addCellsToItem(ref, failExisting, targets.map(c => ({ a: c.ai, s: c.fi })));
+          createdItems = 0; linkedExisting = targets.length;
         } else if (failMode === 'each') {
           for (const c of targets) {
             await _createLinkedItem(ref, 'exception', { name: (((wpTestAttributes[ref] || []).filter(a => a.title)[c.ai]) || {}).title || '', desc: (failDesc || '').trim() }, [{ a: c.ai, s: c.fi }]);
@@ -13169,7 +13251,7 @@ function _openBulkResultModal() {
           }
         }
       } catch (e) { console.error('[BulkResult] creating exceptions failed:', e.message); }
-      if (createdItems) renderExceptions(ref);
+      if (createdItems || linkedExisting) renderExceptions(ref);
     }
     _gmClear();
     renderAnalysisResultsGrid(ref);
@@ -13177,6 +13259,7 @@ function _openBulkResultModal() {
     const list = arr => `<ul style="margin:6px 0 0 18px;padding:0;font-size:11.5px">${arr.slice(0, 12).map(x => `<li>${escHtml(x)}</li>`).join('')}${arr.length > 12 ? `<li>…and ${arr.length - 12} more</li>` : ''}</ul>`;
     modal.innerHTML = head(failed.length ? 'Finished with problems' : 'Done') + `<div style="padding:16px 18px;font-size:12.5px;line-height:1.5;overflow-y:auto">
       <div>${ok} of ${plural(total, 'cell')} set to <strong>${label(chosen)}</strong>.</div>
+      ${linkedExisting ? `<div style="margin-top:6px">${plural(linkedExisting, 'cell')} linked to ${escHtml(((wpExceptions[ref] || [])[failExisting] || {}).ref || 'the chosen item')}.</div>` : ''}
       ${createdItems ? `<div style="margin-top:6px">${plural(createdItems, 'exception')} created and linked to ${createdItems === 1 && failMode === 'all' ? 'these cells' : 'their cells'}. Review ${createdItems !== 1 ? 'them' : 'it'} under Exceptions, Findings and Recommendations.</div>` : ''}
       ${failed.length ? `<div style="margin-top:8px;color:#b91c1c"><strong>${plural(failed.length, 'cell')} could not be saved</strong> and ${failed.length !== 1 ? 'were' : 'was'} left unchanged:${list(failed)}</div>` : ''}
       ${syncFailed.length ? `<div style="margin-top:8px;color:#b45309"><strong>Saved, but the annotated PDF was not updated</strong> for ${plural(syncFailed.length, 'cell')}:${list(syncFailed)}</div>` : ''}
@@ -27012,17 +27095,11 @@ async function _maybeOfferLinkedException(ref, ai, fi, note) {
   const attr = attributes[ai];
   if (!attr) return;
 
-  const accept = await _promptCreateLinkedException(attr, note, (wpExceptions[ref] || []).length > 0);
-  if (!accept) return;
-
-  if (accept === '__existing__') {
-    const idx = await _chooseExistingItem(ref, `Add "${attr.title}" (sample ${fi + 1}) to which item?`);
-    if (idx === null) return;
-    _addCellsToItem(ref, idx, [{ a: ai, s: fi }]);
-    renderExceptions(ref); renderAnalysisResultsGrid(ref);
-    return;
-  }
-  const item = await _createLinkedItem(ref, 'exception', { name: attr.title, desc: accept }, [{ a: ai, s: fi }]);
+  // Same "What kind of item is this?" chooser the Exceptions section's Add button uses; the new item is linked
+  // to this cell, named for the attribute, and starts with the Fail's explanation as its description.
+  const type = await _promptGridItemType();
+  if (!type) return;
+  const item = await _createLinkedItem(ref, type, { name: attr.title, desc: note || '' }, [{ a: ai, s: fi }]);
   logEvent(ref, `#${item.num} (Ref ${item.ref}) created from a manual Fail on "${attr.title}"`);
   renderExceptions(ref); renderAnalysisResultsGrid(ref);
 }
@@ -41608,6 +41685,18 @@ function _openAttrResultsModal(ref, attributeIndex, attrRefLabel, attrTitle, onl
   const modal = document.createElement('div');
   modal.style.cssText = 'background:var(--bg-primary);border-radius:var(--radius-lg);width:min(520px,95vw);' +
     'max-height:80vh;display:flex;flex-direction:column;box-shadow:0 20px 48px rgba(0,0,0,0.22)';
+  if (onlySampleRowIndex != null) {
+    modal.style.cssText += ';resize:both;overflow:hidden;min-width:380px;min-height:300px';
+    if (!document.getElementById('wf-cell-modal-css')) {
+      const st = document.createElement('style'); st.id = 'wf-cell-modal-css';
+      st.textContent = '.wf-fill .attr-results-modal-list{display:flex;flex-direction:column}'
+        + '.wf-fill .attr-results-modal-list>.wf-row{flex:1;display:flex;flex-direction:column;min-height:0}'
+        + '.wf-fill .wf-row-body{flex:1;display:flex;flex-direction:column;min-height:0}'
+        + '.wf-fill .wf-note-wrap{flex:1;min-height:60px}'
+        + '.wf-fill .attr-modal-note{height:100%!important;max-height:none!important}';
+      document.head.appendChild(st);
+    }
+  }
   overlay.appendChild(modal);
 
   function isDirty() { return Object.keys(pending).length > 0; }
@@ -41719,15 +41808,16 @@ function _openAttrResultsModal(ref, attributeIndex, attrRefLabel, attrTitle, onl
 
     const rowEl = document.createElement('div');
     rowEl.style.cssText = 'border-bottom:0.5px solid var(--border-light)';
+    rowEl.className = 'wf-row';
 
     const header = document.createElement('div');
     header.style.cssText = 'padding:8px 14px;display:flex;align-items:center;gap:8px;cursor:pointer;user-select:none';
     header.innerHTML = `
-      <span style="font-size:15px;font-weight:900;color:${col};width:16px;text-align:center">${sym}</span>
+      ${onlySampleRowIndex != null ? '' : `<span style="font-size:15px;font-weight:900;color:${col};width:16px;text-align:center">${sym}</span>`}
       <span style="font-size:10px;font-weight:700;color:${col};text-transform:uppercase;letter-spacing:0.3px;white-space:nowrap">${escHtml(resultWord)}</span>
-      <span style="flex:1;font-size:12px;color:#1e293b">${escHtml(rowLabel(row, fi))}</span>
-      ${statusBadge}
-      <span style="font-size:10px;color:var(--text-tertiary)">${isExpanded ? '▲' : '▼'}</span>
+      <span style="flex:1;font-size:12px;color:#1e293b">${onlySampleRowIndex != null ? '' : escHtml(rowLabel(row, fi))}</span>
+      ${onlySampleRowIndex != null ? '' : statusBadge}
+      ${onlySampleRowIndex != null ? '' : `<span style="font-size:10px;color:var(--text-tertiary)">${isExpanded ? '▲' : '▼'}</span>`}
     `;
     header.onclick = () => {
       if (isExpanded) expanded.delete(fi); else expanded.add(fi);
@@ -41759,6 +41849,7 @@ function _openAttrResultsModal(ref, attributeIndex, attrRefLabel, attrTitle, onl
     if (isExpanded) {
       const body = document.createElement('div');
       body.style.cssText = 'padding:0 14px 12px 38px';
+      body.className = 'wf-row-body';
       const selected = effective;
       // Stored/pending note form: '' means "system generated" (the AI's own
       // explanation is shown, never copied into the override). Any
@@ -41849,7 +41940,7 @@ function _openAttrResultsModal(ref, attributeIndex, attrRefLabel, attrTitle, onl
       // own untouched result, or nothing at all if this cell has never
       // been given an answer by either.
       const sourceLabel = isPending
-        ? 'Selected by you (not yet saved)'
+        ? ''
         : (saved?.override_result
             ? `Selected by ${escHtml(saved.overridden_by || 'a user')}`
             : '');
@@ -41858,6 +41949,8 @@ function _openAttrResultsModal(ref, attributeIndex, attrRefLabel, attrTitle, onl
         : (aiNote ? 'Tick Mark explanation is system generated' : '');
       const revertBtnHtml = (noteEdited && aiNote)
         ? `<button type="button" class="attr-modal-revert-note" title="Revert to system generated explanation" style="display:inline-flex;align-items:center;gap:4px;font-size:10px;padding:2px 7px;margin-left:8px;border:1px solid rgba(0,0,0,0.15);border-radius:4px;background:#fff;color:var(--text-secondary);cursor:pointer;vertical-align:middle"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 12a9 9 0 1 0 3-6.7"/><polyline points="3 3 3 9 9 9"/></svg>Revert to system generated explanation</button>`
+        + `<span class="attr-modal-sysexpl-eye" style="position:relative;display:inline-flex;vertical-align:middle;margin-left:6px;cursor:help;color:var(--text-secondary)"><i class="ti ti-eye" style="font-size:14px"></i>
+             <span class="attr-modal-sysexpl-pop" style="display:none;position:absolute;left:0;top:20px;z-index:50;width:340px;max-width:70vw;background:#fff;color:var(--text-primary);border:1px solid rgba(0,0,0,0.18);border-radius:6px;box-shadow:0 6px 18px rgba(0,0,0,0.18);padding:8px 10px;font-size:11px;line-height:1.4;white-space:normal"><strong style="display:block;font-size:10px;text-transform:uppercase;letter-spacing:0.3px;margin-bottom:3px">System Generated Explanation</strong>${escHtml(aiNote)}</span></span>`
         : '';
       const sourceLabelHtml = (sourceLabel || explStatus)
         ? `<div style="font-size:10px;color:var(--text-tertiary);margin-bottom:6px">${[sourceLabel, explStatus].filter(Boolean).join(' · ')}${revertBtnHtml}</div>`
@@ -41875,9 +41968,12 @@ function _openAttrResultsModal(ref, attributeIndex, attrRefLabel, attrTitle, onl
       // directly above Evidence, regardless of whether an override is
       // in effect — this is the AI's finding, distinct from a person's
       // own tick mark explanation textarea above.
-      const aiNoteHtml = (noteEdited && aiNote)
-        ? `<div style="font-size:10px;color:var(--text-primary);margin-bottom:6px"><strong>Tick mark explanation:</strong><br>${escHtml(aiNote)}</div>`
-        : '';
+      const aiNoteHtml = '';
+      const _linkedItems = onlySampleRowIndex != null ? _itemsForCell(ref, attributeIndex, fi, null, _buildCellItemIndex(ref)).filter(e => e.ref) : [];
+      const _typeCol = { exception: ['#fef2f2', '#b91c1c', '#fecaca'], finding: ['#fffbeb', '#b45309', '#fde68a'], recommendation: ['#eff6ff', '#1e40af', '#bfdbfe'] };
+      const linkedItemsHtml = onlySampleRowIndex != null ? `<div style="margin:2px 0 8px">
+        <div style="font-size:9.5px;color:var(--text-tertiary);text-transform:uppercase;letter-spacing:0.3px;margin-bottom:3px">Linked exceptions, findings and recommendations</div>
+        <div style="display:flex;flex-wrap:wrap;gap:4px">${_linkedItems.map(e => { const c = _typeCol[e.type || 'exception'] || _typeCol.exception; const nm = e.name || e.desc || ''; return `<span title="${escAttr(nm)}" style="display:inline-flex;align-items:center;gap:4px;font-size:11px;background:${c[0]};color:${c[1]};border:0.5px solid ${c[2]};border-radius:10px;padding:2px 4px 2px 8px;max-width:100%"><strong>${escHtml(e.ref)}</strong>${nm ? `<span style="color:var(--text-primary);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:240px">${escHtml(nm.length > 48 ? nm.slice(0, 48) + '…' : nm)}</span>` : ''}<button type="button" class="wf-unlink" data-ref="${escAttr(e.ref)}" title="Unlink ${escAttr(e.ref)} from this cell" style="border:none;background:transparent;cursor:pointer;color:inherit;padding:0 3px;font-size:13px;line-height:1">&times;</button></span>`; }).join('')}<button type="button" class="wf-link-item" title="Create a new Exception, Finding or Recommendation linked to this cell" style="font-size:11px;border:1px dashed rgba(0,0,0,0.3);background:transparent;border-radius:10px;padding:2px 9px;cursor:pointer;color:var(--text-secondary)">+ Add new E, F or R…</button><button type="button" class="wf-link-existing" title="Link this cell to an existing Exception, Finding or Recommendation" style="font-size:11px;border:1px dashed rgba(0,0,0,0.3);background:transparent;border-radius:10px;padding:2px 9px;cursor:pointer;color:var(--text-secondary)">+ Link existing…</button></div></div>` : '';
 
       // Real, new, per explicit request (reverses the earlier fold) —
       // the tick mark explanation itself is now ALWAYS visible and
@@ -41891,10 +41987,15 @@ function _openAttrResultsModal(ref, attributeIndex, attrRefLabel, attrTitle, onl
       // already evidence on file (a prior manual entry, or an override
       // that already recorded some) — existing content is never hidden
       // from view without the user's own action.
+      const _resultChanged = !!(isPending && change.result !== savedEffective);
+      const _noteChanged = !!(isPending && change.note !== (savedNoteClean === aiNote ? '' : savedNoteClean));
       const noteFieldHtml = `
-        <textarea class="attr-modal-note" placeholder="Tick mark explanation" style="width:100%;min-height:44px;
-          box-sizing:border-box;font-size:11px;font-family:inherit;border:1px solid rgba(0,0,0,0.15);
-          border-radius:4px;padding:5px 7px;resize:vertical;margin-bottom:6px">${escHtml(noteShown)}</textarea>`;
+        <div class="wf-note-wrap" style="position:relative;margin-bottom:6px">
+        <textarea class="attr-modal-note" placeholder="Tick mark explanation" style="width:100%;min-height:44px;max-height:220px;
+          box-sizing:border-box;font-size:11px;font-family:inherit;border:${_noteChanged ? '2px solid #f97316' : '1px solid rgba(0,0,0,0.15)'};
+          border-radius:4px;padding:5px 26px 5px 7px;resize:none;display:block">${escHtml(noteShown)}</textarea>
+        <button type="button" class="attr-modal-copy-note" title="Copy explanation" style="position:absolute;top:3px;right:4px;border:none;background:transparent;cursor:pointer;color:var(--text-tertiary);padding:1px 2px;line-height:1"><i class="ti ti-copy" style="font-size:13px"></i></button>
+        </div>`;
       const hasExistingEvidence = !!(evidenceDefaults.sourceFile || evidenceDefaults.page || evidenceDefaults.paragraph);
       const placeFoldedByDefault = !hasExistingEvidence;
       const placeFieldsHtml = `
@@ -41918,24 +42019,25 @@ function _openAttrResultsModal(ref, attributeIndex, attrRefLabel, attrTitle, onl
         ${overrideCopy ? `<div style="font-size:10.5px;color:var(--text-tertiary);margin-bottom:5px">${overrideCopy}</div>` : ''}
         <div style="display:flex;gap:6px;margin-bottom:6px">
           <button class="attr-modal-pass" style="flex:1;padding:4px 0;border-radius:4px;cursor:pointer;font-weight:700;
-            border:1px solid ${selected === 'pass' ? '#16a34a' : 'rgba(0,0,0,0.15)'};
+            border:${_resultChanged && selected === 'pass' ? '2px solid #f97316' : '1px solid ' + (selected === 'pass' ? '#16a34a' : 'rgba(0,0,0,0.15)')};
             background:${selected === 'pass' ? 'rgba(22,163,74,0.15)' : '#fff'};color:#16a34a">Pass</button>
           <button class="attr-modal-fail" style="flex:1;padding:4px 0;border-radius:4px;cursor:pointer;font-weight:700;
-            border:1px solid ${selected === 'fail' ? '#dc2626' : 'rgba(0,0,0,0.15)'};
+            border:${_resultChanged && selected === 'fail' ? '2px solid #f97316' : '1px solid ' + (selected === 'fail' ? '#dc2626' : 'rgba(0,0,0,0.15)')};
             background:${selected === 'fail' ? 'rgba(220,38,38,0.15)' : '#fff'};color:#dc2626">Fail</button>
         </div>
         ${sourceLabelHtml}
         ${noteFieldHtml}
+        ${linkedItemsHtml}
         ${rationaleHtml}
         ${aiNoteHtml}
-        ${placeHtml}
+        ${onlySampleRowIndex != null ? '' : placeHtml}
       `;
       body.querySelector('.attr-modal-place-toggle')?.addEventListener('click', function() {
         const wrap = body.querySelector('.attr-modal-place-wrap');
         wrap.style.display = '';
         this.remove();
       });
-      const readEvidence = () => ({
+      const readEvidence = () => !body.querySelector('.attr-modal-evidence-file') ? { ...evidenceDefaults } : ({
         sourceFile: body.querySelector('.attr-modal-evidence-file')?.value || '',
         page: body.querySelector('.attr-modal-evidence-page')?.value || '',
         section: body.querySelector('.attr-modal-evidence-section')?.value || '',
@@ -41962,17 +42064,41 @@ function _openAttrResultsModal(ref, attributeIndex, attrRefLabel, attrTitle, onl
       // Text equal to the system explanation is stored as '' (not edited).
       const normNote = v => (String(v || '').trim() === aiNote ? '' : String(v || '').trim());
       body.querySelector('.attr-modal-note').addEventListener('change', ev => setPending(selected || savedEffective || 'pass', normNote(ev.target.value)));
+      body.querySelector('.wf-link-item')?.addEventListener('click', () => _openLinkToItemModal(ref, [{ a: attributeIndex, s: Number(fi) }], () => renderList(), { mode: 'new', desc: (body.querySelector('.attr-modal-note')?.value || '').trim() }));
+      body.querySelector('.wf-link-existing')?.addEventListener('click', () => _linkCellsToExisting(ref, [{ a: attributeIndex, s: Number(fi) }], () => renderList()));
+      body.querySelectorAll('.wf-unlink').forEach(btn => btn.addEventListener('click', async () => {
+        btn.disabled = true;
+        await _unlinkItemFromCell(ref, attributeIndex, Number(fi), btn.dataset.ref);
+        renderList();
+      }));
+      const _noteTa = body.querySelector('.attr-modal-note');
+      const _fitNote = () => { if (modal.classList.contains('wf-fill')) return; _noteTa.style.height = 'auto'; _noteTa.style.height = Math.min(_noteTa.scrollHeight + 2, 220) + 'px'; };
+      _noteTa.addEventListener('input', _fitNote);
+      setTimeout(_fitNote, 0); requestAnimationFrame(_fitNote);
+      body.querySelector('.attr-modal-copy-note').addEventListener('click', async ev => {
+        const btn = ev.currentTarget, txt = _noteTa.value;
+        try { await navigator.clipboard.writeText(txt); }
+        catch (e) { _noteTa.select(); try { document.execCommand('copy'); } catch (e2) {} }
+        const ic = btn.querySelector('i'); ic.className = 'ti ti-check';
+        setTimeout(() => { ic.className = 'ti ti-copy'; }, 1200);
+      });
+      const _eye = body.querySelector('.attr-modal-sysexpl-eye');
+      if (_eye) {
+        const _pop = _eye.querySelector('.attr-modal-sysexpl-pop');
+        _eye.addEventListener('mouseenter', () => { _pop.style.display = 'block'; });
+        _eye.addEventListener('mouseleave', () => { _pop.style.display = 'none'; });
+      }
       body.querySelector('.attr-modal-revert-note')?.addEventListener('click', () => setPending(selected || savedEffective || 'pass', ''));
       body.querySelector('.attr-modal-rationale')?.addEventListener('change', () => setPending(selected || savedEffective || 'pass', normNote(body.querySelector('.attr-modal-note').value)));
       ['attr-modal-evidence-file', 'attr-modal-evidence-page', 'attr-modal-evidence-section', 'attr-modal-evidence-para'].forEach(cls => {
         body.querySelector('.' + cls)?.addEventListener('change', () => setPending(selected || savedEffective || 'pass', noteVal));
       });
-      body.querySelector('.attr-modal-open-pdf').onclick = () => {
+      if (body.querySelector('.attr-modal-open-pdf')) body.querySelector('.attr-modal-open-pdf').onclick = () => {
         const file = body.querySelector('.attr-modal-evidence-file')?.value;
         const page = body.querySelector('.attr-modal-evidence-page')?.value;
         _openPdfInNewTab(ref, file, Number(page) || 1, true, attributeIndex, fi);
       };
-      body.querySelector('.attr-modal-place-tick').onclick = async () => {
+      if (body.querySelector('.attr-modal-place-tick')) body.querySelector('.attr-modal-place-tick').onclick = async () => {
         const btn = body.querySelector('.attr-modal-place-tick');
         const r = selected || savedEffective || 'pass';
         const evidence = readEvidence();
@@ -42007,7 +42133,14 @@ function _openAttrResultsModal(ref, attributeIndex, attrRefLabel, attrTitle, onl
   modal.innerHTML = `
     <div style="background:var(--wf-navy);color:#fff;padding:14px 18px;border-radius:var(--radius-lg) var(--radius-lg) 0 0;flex-shrink:0">
       <div style="font-size:14px;font-weight:600">${escHtml(attrRefLabel)}. ${escHtml(attrTitle)}</div>
-      <div style="font-size:11px;opacity:0.75;margin-top:2px">${onlySampleRowIndex != null ? escHtml(rowLabel(sampleRows[onlySampleRowIndex], onlySampleRowIndex)) : 'Results across all samples'}</div>
+      ${onlySampleRowIndex != null ? `<div style="font-size:14px;font-weight:700;margin-top:3px;display:flex;align-items:center;gap:6px">
+          <span>Sample ${onlySampleRowIndex + 1}</span>
+          <span class="sample-eye" role="button" tabindex="0" title="Show full sample description" style="cursor:pointer;display:inline-flex"><i class="ti ti-eye" style="font-size:14px"></i></span>
+        </div>
+        <div class="sample-full" style="display:none;margin-top:6px;font-size:11px;line-height:1.4;background:rgba(255,255,255,0.12);border-radius:4px;padding:6px 8px;align-items:flex-start;gap:8px">
+          <span class="sample-full-text" style="flex:1;word-break:break-word"></span>
+          <span class="sample-copy" role="button" tabindex="0" title="Copy to clipboard" style="cursor:pointer;display:none"><i class="ti ti-copy" style="font-size:14px"></i></span>
+        </div>` : `<div style="font-size:11px;opacity:0.75;margin-top:2px">Results across all samples</div>`}
     </div>
     <div class="attr-results-modal-list" style="overflow-y:auto;flex:1;padding:4px 0;min-height:80px"></div>
     <div style="padding:12px 18px;border-top:0.5px solid var(--border-light);display:flex;justify-content:flex-end;gap:8px;flex-shrink:0">
@@ -42016,6 +42149,77 @@ function _openAttrResultsModal(ref, attributeIndex, attrRefLabel, attrTitle, onl
     </div>
   `;
   modal.querySelector('.attr-results-modal-cancel').onclick = closeModal;
+  (function wireDragResize() {
+    if (onlySampleRowIndex == null) return;
+    const head = modal.firstElementChild;
+    head.style.cursor = 'move'; head.style.userSelect = 'none';
+    // First grab or resize pins the modal at its current spot (position:fixed) so later size changes grow from
+    // the top-left corner instead of the flex-centred layout shifting it under the cursor.
+    const pin = () => {
+      if (modal.dataset.pinned) return;
+      const r = modal.getBoundingClientRect();
+      modal.style.position = 'fixed'; modal.style.left = r.left + 'px'; modal.style.top = r.top + 'px';
+      modal.style.width = r.width + 'px'; modal.style.margin = '0';
+      modal.dataset.pinned = '1';
+    };
+    head.addEventListener('mousedown', ev => {
+      if (ev.button !== 0 || ev.target.closest('.sample-eye, .sample-full, .sample-copy')) return;
+      ev.preventDefault();
+      pin();
+      const r0 = modal.getBoundingClientRect();
+      const ox = ev.clientX - r0.left, oy = ev.clientY - r0.top;
+      const move = e => {
+        const w = modal.offsetWidth;
+        modal.style.left = Math.max(-(w - 80), Math.min(window.innerWidth - 80, e.clientX - ox)) + 'px';
+        modal.style.top = Math.max(0, Math.min(window.innerHeight - 40, e.clientY - oy)) + 'px';
+      };
+      const up = () => { document.removeEventListener('mousemove', move); document.removeEventListener('mouseup', up); };
+      document.addEventListener('mousemove', move); document.addEventListener('mouseup', up);
+    });
+    // Corner resize: the browser's own resize handle sets an explicit width/height; once the user has used it, the
+    // explanation box stretches with the modal (and stops auto-fitting its text).
+    modal.addEventListener('mousedown', ev => {
+      const r = modal.getBoundingClientRect();
+      if (ev.clientX < r.right - 22 || ev.clientY < r.bottom - 22) return;
+      pin(); modal.style.height = r.height + 'px';
+      modal.style.maxHeight = '96vh'; modal.style.maxWidth = '98vw';
+      const up = () => {
+        document.removeEventListener('mouseup', up);
+        if (modal.style.height || modal.style.width) { modal.classList.add('wf-fill'); const ta = modal.querySelector('.attr-modal-note'); if (ta) ta.style.height = ''; }
+      };
+      document.addEventListener('mouseup', up);
+    });
+  })();
+  (function wireSampleEye() {
+    const eye = modal.querySelector('.sample-eye'), box = modal.querySelector('.sample-full');
+    if (!eye || !box) return;
+    const fullText = rowLabel(sampleRows[onlySampleRowIndex], onlySampleRowIndex);
+    box.querySelector('.sample-full-text').textContent = fullText;
+    const copyBtn = box.querySelector('.sample-copy');
+    let pinned = false;
+    const show = () => { box.style.display = 'flex'; };
+    const hide = () => { if (!pinned) box.style.display = 'none'; };
+    const unpin = () => { pinned = false; copyBtn.style.display = 'none'; box.style.display = 'none'; document.removeEventListener('mousedown', outside, true); };
+    const outside = ev => { if (!box.contains(ev.target) && !eye.contains(ev.target)) unpin(); };
+    eye.addEventListener('mouseenter', show);
+    eye.addEventListener('mouseleave', hide);
+    const pin = () => {
+      if (pinned) { unpin(); return; }
+      pinned = true; show(); copyBtn.style.display = 'inline-flex';
+      document.addEventListener('mousedown', outside, true);
+    };
+    eye.addEventListener('click', pin);
+    eye.addEventListener('keydown', ev => { if (ev.key === 'Enter' || ev.key === ' ') { ev.preventDefault(); pin(); } });
+    copyBtn.addEventListener('click', async () => {
+      try { await navigator.clipboard.writeText(fullText); }
+      catch (e) {
+        const ta = document.createElement('textarea'); ta.value = fullText; ta.style.cssText = 'position:fixed;opacity:0';
+        document.body.appendChild(ta); ta.select(); try { document.execCommand('copy'); } catch (e2) {} ta.remove();
+      }
+      const ic = copyBtn.querySelector('i'); ic.className = 'ti ti-check';
+      setTimeout(() => { ic.className = 'ti ti-copy'; }, 1200);
+    });
+  })();
   modal.querySelector('.attr-results-modal-ok').onclick = async () => {
     const okBtn = modal.querySelector('.attr-results-modal-ok');
     const entries = Object.entries(pending);
