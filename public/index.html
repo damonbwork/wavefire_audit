@@ -12845,17 +12845,23 @@ function _openCellPicker(ref, initial, title, onOk, opts) {
   const modal = document.createElement('div');
   modal.style.cssText = 'background:var(--bg-primary);border-radius:var(--radius-lg);width:min(760px,94vw);max-height:88vh;display:flex;flex-direction:column;box-shadow:0 20px 48px rgba(0,0,0,0.22)';
   overlay.appendChild(modal); document.body.appendChild(overlay);
-  const close = () => overlay.remove();
+  const onKey = ev => {
+    if (ev.key === 'Escape') { ev.preventDefault(); ev.stopPropagation(); close(); return; }
+    if (ev.key === 'Enter' && !(ev.target && ev.target.closest && ev.target.closest('button'))) { ev.preventDefault(); ev.stopPropagation(); const ok = modal.querySelector('.cp-ok'); if (ok) ok.click(); }
+  };
+  const close = () => { overlay.remove(); document.removeEventListener('keydown', onKey, true); };
+  document.addEventListener('keydown', onKey, true); // Enter = OK, Esc = Cancel
   const attrLab = a => { const at = lists.attrs[a]; return (at && (at.attrRef || at.num)) || String(a + 1); };
   const paint = () => {
     const nR = flip ? nA : nS, nC = flip ? nS : nA;
     const aOf = (r, c) => flip ? r : c, fOf = (r, c) => flip ? c : r;           // attribute / sample index of a grid position
     const lineKeys = (r, c) => c === null ? Array.from({ length: nC }, (_, cc) => _gmKey(aOf(r, cc), fOf(r, cc))) : Array.from({ length: nR }, (_, rr) => _gmKey(aOf(rr, c), fOf(rr, c)));
     const sampDesc = f => ((_wpAnalysisResults[ref] || [])[f] || {}).sampleDesc || '';
-    const sampName = f => 'S' + (f + 1) + (sampDesc(f) && !/^Sample \d+$/i.test(sampDesc(f)) ? ' · ' + sampDesc(f) : '');
+    // "Sample 3" plus an eye: hover it to read the whole sample record, click it to keep the record open.
+    const sampEye = f => `<span class="wf-samp-eye" role="button" tabindex="0" title="Show the full sample record" style="cursor:pointer;display:inline-flex;margin-left:4px;flex-shrink:0" onmouseenter="_sampleEyeShow(this,'${escAttr(ref)}',${f},false)" onmouseleave="_sampleEyeHide(this)" onclick="_sampleEyePin(event,this,'${escAttr(ref)}',${f})"><i class="ti ti-eye" style="font-size:14px;display:inline-block;min-width:14px;min-height:14px"></i></span>`;
     const head = Array.from({ length: nC }, (_, c) => {
-      const lab = flip ? 'S' + (c + 1) : attrLab(c), tip = flip ? sampName(c) + ' — click to toggle every attribute' : ((lists.attrs[c] || {}).title || '') + ' — click to toggle every sample';
-      return `<div data-line="${lineKeys(0, c).join(',')}" style="width:46px;min-width:46px;text-align:center;font-size:10px;font-weight:600;color:var(--text-tertiary);cursor:pointer;padding:5px 0;border-right:0.5px solid var(--border-light)" title="${escAttr(tip)}">${escHtml(lab)}</div>`;
+      const lab = flip ? 'S' + (c + 1) : attrLab(c), tip = flip ? 'Sample ' + (c + 1) + ' — click to toggle every attribute' : ((lists.attrs[c] || {}).title || '') + ' — click to toggle every sample';
+      return `<div data-line="${lineKeys(0, c).join(',')}" style="width:46px;min-width:46px;display:flex;align-items:center;justify-content:center;font-size:10px;font-weight:600;color:var(--text-tertiary);cursor:pointer;padding:5px 0;border-right:0.5px solid var(--border-light)" title="${escAttr(tip)}">${escHtml(lab)}${flip ? sampEye(c) : ''}</div>`;
     }).join('');
     const rows = Array.from({ length: nR }, (_, r) => {
       const cellsHtml = Array.from({ length: nC }, (_, c) => {
@@ -12863,13 +12869,13 @@ function _openCellPicker(ref, initial, title, onOk, opts) {
         const inf = _gmCellInfo(ref, a, f), res = inf ? inf.current : null, on = sel.has(_gmKey(a, f));
         return `<div data-k="${a}:${f}" style="width:46px;min-width:46px;text-align:center;font-size:12px;font-weight:700;padding:4px 0;cursor:pointer;border-right:0.5px solid var(--border-light);color:${res === 'fail' ? '#dc2626' : res === 'pass' ? '#16a34a' : '#9ca3af'};background:${on ? 'rgba(37,99,235,0.22)' : ''};outline:${on ? '1.5px solid #3b82f6' : 'none'};outline-offset:-1.5px">${res === 'fail' ? '✗' : res === 'pass' ? '✓' : '–'}</div>`;
       }).join('');
-      const rl = flip ? 'Attr ' + attrLab(r) : sampName(r), rt = flip ? ((lists.attrs[r] || {}).title || '') + ' — click to toggle every sample' : sampDesc(r) + ' — click to toggle every attribute';
-      return `<div style="display:flex;border-bottom:0.5px solid var(--border-light)"><div data-line="${lineKeys(r, null).join(',')}" style="width:150px;min-width:150px;font-size:11px;padding:4px 8px;cursor:pointer;border-right:0.5px solid var(--border-light);white-space:nowrap;overflow:hidden;text-overflow:ellipsis" title="${escAttr(rt)}">${escHtml(rl)}</div>${cellsHtml}</div>`;
+      const rl = flip ? 'Attr ' + attrLab(r) : 'Sample ' + (r + 1), rt = flip ? ((lists.attrs[r] || {}).title || '') + ' — click to toggle every sample' : 'Sample ' + (r + 1) + ' — click to toggle every attribute';
+      return `<div style="display:flex;border-bottom:0.5px solid var(--border-light)"><div data-line="${lineKeys(r, null).join(',')}" style="width:150px;min-width:150px;font-size:11px;padding:4px 8px;cursor:pointer;border-right:0.5px solid var(--border-light);white-space:nowrap;overflow:hidden;display:flex;align-items:center" title="${escAttr(rt)}"><span>${escHtml(rl)}</span>${flip ? '' : sampEye(r)}</div>${cellsHtml}</div>`;
     }).join('');
     modal.innerHTML = `<div style="background:var(--wf-navy);color:#fff;padding:14px 18px;border-radius:var(--radius-lg) var(--radius-lg) 0 0"><div style="font-size:13px;font-weight:600">${escHtml(title)}</div><div style="font-size:11px;opacity:0.8;margin-top:2px">${sel.size} cell${sel.size !== 1 ? 's' : ''} selected${keep.length ? ` · ${keep.length} other link${keep.length !== 1 ? 's' : ''} kept as they are` : ''}</div></div>
       <div style="padding:8px 18px;display:flex;gap:8px;flex-wrap:wrap;border-bottom:0.5px solid var(--border-light)">
-        <button class="btn-s cp-grid" style="font-size:11px">Use current grid selection</button>
         <button class="btn-s cp-fail" style="font-size:11px">Select all Fail cells</button>
+        <button class="btn-s cp-pass" style="font-size:11px">Select all Pass cells</button>
         <button class="btn-s cp-clear" style="font-size:11px">Clear (no cells)</button>
         <span style="font-size:10.5px;color:var(--text-tertiary);align-self:center">Click a cell to toggle it; Shift+click for a block; click a row or column label for the whole line.</span></div>
       <div style="overflow:auto;flex:1;user-select:none"><div style="display:flex;position:sticky;top:0;background:var(--bg-secondary);border-bottom:1px solid var(--border-light);z-index:1"><div style="width:150px;min-width:150px;border-right:0.5px solid var(--border-light)"></div>${head}</div>${rows}</div>
@@ -12877,16 +12883,15 @@ function _openCellPicker(ref, initial, title, onOk, opts) {
     modal.querySelector('.cp-cancel').onclick = close;
     modal.querySelector('.cp-ok').onclick = () => {
       const chosen = [...sel].map(k => { const [a, f] = k.split(':').map(Number); return { a, s: f }; }).sort((x, y) => x.a - y.a || x.s - y.s);
-      close(); onOk(chosen.concat(keep.map(c => ({ a: c.stale ? c.a0 : c.a, s: c.stale ? c.s0 : c.s, aid: c.aid, sid: c.sid, attrRef: c.attrRef, sample: c.sample }))));
+      close(); onOk(chosen.concat(keep.map(c => ({ a: c.stale ? c.a0 : c.a, s: c.stale ? c.s0 : c.s, aid: c.aid, sid: c.sid, attrRef: c.attrRef, sample: c.sample }))), chosen);
     };
     modal.querySelector('.cp-clear').onclick = () => { sel.clear(); keep = []; paint(); };
-    modal.querySelector('.cp-grid').onclick = () => {
-      const keys = (_gridMulti.ref === ref && _gridMulti.keys.size) ? [..._gridMulti.keys] : (_selectedGridCell && _selectedGridCell.ref === ref ? [_gmKey(_selectedGridCell.attributeIndex, _selectedGridCell.sampleRowIndex)] : []);
-      if (!keys.length) { alert('No cells are selected in the Testwork Grid.'); return; }
-      keys.forEach(k => sel.add(k)); paint();
-    };
     modal.querySelector('.cp-fail').onclick = () => {
       for (let a = 0; a < nA; a++) for (let f = 0; f < nS; f++) { const inf = _gmCellInfo(ref, a, f); if (inf && inf.current === 'fail') sel.add(_gmKey(a, f)); }
+      paint();
+    };
+    modal.querySelector('.cp-pass').onclick = () => {
+      for (let a = 0; a < nA; a++) for (let f = 0; f < nS; f++) { const inf = _gmCellInfo(ref, a, f); if (inf && inf.current === 'pass') sel.add(_gmKey(a, f)); }
       paint();
     };
     const toggleLine = keys => { const all = keys.every(k => sel.has(k)); keys.forEach(k => all ? sel.delete(k) : sel.add(k)); paint(); };
@@ -12904,10 +12909,15 @@ function _openCellPicker(ref, initial, title, onOk, opts) {
 function _openCellLinkPicker(ref, i) {
   if (!_guardWpEdit(ref)) return;
   const ex = (wpExceptions[ref] || [])[i]; if (!ex) return;
-  _openCellPicker(ref, _itemCells(ref, ex), `Linked cells — ${ex.ref || 'item'}${ex.name ? ': ' + ex.name : ''}`, cells => {
+  _openCellPicker(ref, _itemCells(ref, ex), `Linked cells — ${ex.ref || 'item'}${ex.name ? ': ' + ex.name : ''}`, (cells, selected) => {
     pushUndo();
     _setItemCells(ref, i, cells);
     renderExceptions(ref); renderAnalysisResultsGrid(ref);
+    // The cells picked here then open in the Testwork Grid's cell window: the single-cell window for one cell,
+    // the mass update window for several. The picker has closed, so the new window is the top one.
+    const sel = (selected || []).filter(c => c.a !== null && c.s !== null);
+    if (sel.length === 1) { _gmClear(); _openPopoverForCell(ref, sel[0].a, sel[0].s); }
+    else if (sel.length > 1) { _gmSet(ref, sel.map(c => _gmKey(c.a, c.s))); _openBulkResultModal(); }
   }, { flip: _excAttrFirst });
 }
 
