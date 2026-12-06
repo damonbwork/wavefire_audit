@@ -1328,6 +1328,12 @@
               <input type="checkbox" id="adm-fi-show-archived" onchange="_adminFileInventoryReloadFromFilterChange()" style="cursor:pointer">
               Show archived
             </label>
+            <select id="adm-fi-versions" onchange="_adminFileInventoryReloadFromFilterChange()" title="Earlier versions of generated files that were replaced after being downloaded, reviewed, signed off or saved" style="padding:6px 10px;border:0.5px solid var(--border-light);border-radius:var(--radius-md);font-size:12px;background:var(--bg-primary);color:var(--text-primary)">
+              <option value="current">Current versions</option>
+              <option value="historical">Historical versions only</option>
+              <option value="all">All versions</option>
+            </select>
+            <span id="adm-fi-chip" style="display:none;align-items:center;gap:6px;font-size:11px;background:#eff6ff;color:#1e40af;border:0.5px solid #bfdbfe;border-radius:999px;padding:3px 10px"></span>
           </div>
 
           <div style="flex:1;overflow-y:auto;border:0.5px solid var(--border-light);border-radius:var(--radius-md)">
@@ -4125,6 +4131,8 @@ to the facility name.  If not found return an empty cell</textarea>
             <button class="btn-s" style="font-size:12px;background:#1e40af;color:#fff;border-color:#1e40af" onclick="_exportAnalysisGridXlsx(getWPRef(), true)">
               <i class="ti ti-paperclip"></i>Attach to Workpaper Files
             </button>
+            <span id="testwork-xlsx-stale" style="display:none;align-items:center;gap:4px;font-size:11px;color:#b45309" title="Something in this workpaper changed after the attached results file was generated."><i class="ti ti-alert-triangle"></i>The attached workpaper file is out of date — <a onclick="_annRegenNow(getWPRef())" style="cursor:pointer;text-decoration:underline">update it</a></span>
+            <label style="display:inline-flex;align-items:center;gap:4px;font-size:11px;color:var(--text-secondary);cursor:pointer" title="When on, the attached results file and the annotated sample PDFs are rebuilt in the background as soon as something they are built from changes. Files you downloaded, reviewed or saved as a version are kept as earlier versions."><input type="checkbox" class="auto-regen-toggle" checked onchange="_setAutoRegen(this.checked)" style="cursor:pointer;accent-color:var(--wf-navy)">Auto-update generated files</label>
             <button class="btn-s" id="testwork-clear-all-btn" onclick="clearTestworkGrid()" style="font-size:12px;padding:3px 10px" title="Clear the entire Testwork Grid for this workpaper — every tested result and pass/fail override. Exceptions, Findings, Recommendations, and attached/annotated files are not affected.">
               <svg xmlns="http://www.w3.org/2000/svg" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/><path d="M10 11v6"/><path d="M14 11v6"/><path d="M9 6V4a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2"/></svg>
               Clear Testwork Grid
@@ -7667,6 +7675,8 @@ function openWP(i) {
   // click time, well after both loads had long since finished.
   loadSampleDataFromDB(w.ref);
   loadReviewNotesFromDB(w.ref);
+  loadExportStateFromDB(w.ref);
+  _annOnOpen(w.ref);
   loadExtractedDataFromDB(w.ref).then(function(){ return loadExtractedDataRecordsFromDB(w.ref); });
   initAttrGridPaste();
   initSFGridPaste();
@@ -8245,6 +8255,7 @@ function addWPReview() {
 
   const wpName = WORKPAPERS[currentWPIndex]?.name || ref;
   logEvent(ref, `REVIEWED - <strong>${wpName}</strong> · ${reviewer} ${date} ${time}`);
+  _releaseAllForSignOff(ref);
 
   renderWPReviewLog(ref);
   updateWPDateReviewed(ref);
@@ -9406,7 +9417,7 @@ function _lookupFindingsAndRecommendationsForFile(ref, fileName) {
   );
 }
 
-async function _formFieldAnnotationsForFileFromResults(PDFLib, fileBytes, fileName, wpResults, attributes, ref) {
+async function _formFieldAnnotationsForFileFromResults_core(PDFLib, fileBytes, fileName, wpResults, attributes, ref) {
   const { PDFDocument, rgb, StandardFonts } = PDFLib;
   const pdfDoc   = await PDFDocument.load(fileBytes, { ignoreEncryption: true });
   const pages    = pdfDoc.getPages();
@@ -9670,7 +9681,7 @@ async function _formFieldAnnotationsForFileFromResults(PDFLib, fileBytes, fileNa
   return pdfDoc.save();
 }
 
-async function _burnAnnotationsForFileFromResults(PDFLib, fileBytes, fileName, wpResults, attributes, ref) {
+async function _burnAnnotationsForFileFromResults_core(PDFLib, fileBytes, fileName, wpResults, attributes, ref) {
   const { PDFDocument, rgb, StandardFonts } = PDFLib;
   const pdfDoc   = await PDFDocument.load(fileBytes, { ignoreEncryption: true });
   const pages    = pdfDoc.getPages();
@@ -10024,7 +10035,7 @@ async function _burnAnnotationsForFileFromResults(PDFLib, fileBytes, fileName, w
 // so this is the same fix in kind as switching from "_annotated_bi" to a
 // genuine annotation-based mechanism, just with this mark's own drawn
 // appearance instead of Acrobat's built-in comment icon.
-async function _burnAnnotationsForFileFromResultsGrouped(PDFLib, fileBytes, fileName, wpResults, attributes, ref) {
+async function _burnAnnotationsForFileFromResultsGrouped_core(PDFLib, fileBytes, fileName, wpResults, attributes, ref) {
   const { PDFDocument, rgb, StandardFonts, PDFName, PDFDict, PDFString, PDFNumber } = PDFLib;
   const pdfDoc  = await PDFDocument.load(fileBytes, { ignoreEncryption: true });
   const pages   = pdfDoc.getPages();
@@ -10691,7 +10702,7 @@ async function _makeAcrobatAnnotatedCopyForEntries(ref, originalEntries, wpResul
         const staleEntry = bucketArr[existingIdx];
         if (staleEntry.fileId) {
           try {
-            await fetch('/api/sample-files/' + encodeURIComponent(ref) + '/' + encodeURIComponent(staleEntry.fileId), { method: 'DELETE' });
+            await _deleteStaleDerivative(ref, staleEntry);
           } catch (delErr) {
             console.error('[AcrobatAnnotate] Could not delete stale copy for', origEntry.name, ':', delErr.message);
           }
@@ -10942,6 +10953,7 @@ async function _makeAcrobatAnnotatedCopyForEntries(ref, originalEntries, wpResul
       const now = new Date();
       const nowStr = now.toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' })
                    + ' at ' + now.toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit', hour12: true });
+      outBytes = await _appendEfrSummaryPage(null, outBytes, ref, origEntry.name, wpResults);
       const acrobatFile = new File([outBytes], acrobatName, { type: 'application/pdf' });
       const acrobatEntry = {
         file: acrobatFile,
@@ -10975,15 +10987,15 @@ async function _makeAcrobatAnnotatedCopyForEntries(ref, originalEntries, wpResul
 // the comments on top of those already-modified bytes. Two genuinely
 // separate libraries operating in sequence on the same bytes, not
 // simultaneously.
-async function _autoTickCommentFilesAfterAnalyze(ref) {
-  const wpResults = _wpAnalysisResults[ref];
+async function _autoTickCommentFilesAfterAnalyze(ref, wpResultsOverride, onlyEntries) {
+  const wpResults = wpResultsOverride || _wpAnalysisResults[ref];
   if (!wpResults || !wpResults.length) return;
   const attributes = (wpTestAttributes[ref] || []).filter(a => a.title);
   const bucketArr = inMemoryFiles[ref]?.sample;
   if (!bucketArr || !bucketArr.length) return;
 
   const looksTickCommentByName = (name) => /_annotated_mn\.pdf$/i.test(name || '');
-  const originalEntries = bucketArr.filter(f =>
+  const originalEntries = onlyEntries || bucketArr.filter(f =>
     f.file && !f._annotatedFrom && !_isPristineCopyFile(f) && !looksTickCommentByName(f.name)
   );
   if (!originalEntries.length) return;
@@ -11030,7 +11042,7 @@ async function _autoTickCommentFilesAfterAnalyze(ref) {
         const staleEntry = bucketArr[existingIdx];
         if (staleEntry.fileId) {
           try {
-            await fetch('/api/sample-files/' + encodeURIComponent(ref) + '/' + encodeURIComponent(staleEntry.fileId), { method: 'DELETE' });
+            await _deleteStaleDerivative(ref, staleEntry);
           } catch (delErr) {
             console.error('[TickComment] Could not delete stale copy for', origEntry.name, ':', delErr.message);
           }
@@ -11175,6 +11187,7 @@ async function _autoTickCommentFilesAfterAnalyze(ref) {
       const now = new Date();
       const nowStr = now.toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' })
                    + ' at ' + now.toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit', hour12: true });
+      outBytes = await _appendEfrSummaryPage(PDFLib, outBytes, ref, origEntry.name, wpResults);
       const tickCommentFile = new File([outBytes], tickCommentName, { type: 'application/pdf' });
       const tickCommentEntry = {
         file: tickCommentFile,
@@ -11304,7 +11317,7 @@ async function _autoBurnAnnotatedFilesAfterAnalyze(ref) {
         const staleEntry = bucketArr[existingIdx];
         if (staleEntry.fileId) {
           try {
-            await fetch('/api/sample-files/' + encodeURIComponent(ref) + '/' + encodeURIComponent(staleEntry.fileId), { method: 'DELETE' });
+            await _deleteStaleDerivative(ref, staleEntry);
           } catch (delErr) {
             console.error('[AutoAnnotate] Could not delete stale annotated copy for', origEntry.name, ':', delErr.message);
             // Continue anyway — the upload below still uses the same
@@ -11474,7 +11487,7 @@ async function _autoBurnGroupedAnnotatedFilesAfterAnalyze(ref) {
         const staleEntry = bucketArr[existingIdx];
         if (staleEntry.fileId) {
           try {
-            await fetch('/api/sample-files/' + encodeURIComponent(ref) + '/' + encodeURIComponent(staleEntry.fileId), { method: 'DELETE' });
+            await _deleteStaleDerivative(ref, staleEntry);
           } catch (delErr) {
             console.error('[AutoAnnotateGrouped] Could not delete stale annotated copy for', origEntry.name, ':', delErr.message);
           }
@@ -11605,7 +11618,7 @@ async function _autoFormFieldFilesAfterAnalyze(ref) {
         const staleEntry = bucketArr[existingIdx];
         if (staleEntry.fileId) {
           try {
-            await fetch('/api/sample-files/' + encodeURIComponent(ref) + '/' + encodeURIComponent(staleEntry.fileId), { method: 'DELETE' });
+            await _deleteStaleDerivative(ref, staleEntry);
           } catch (delErr) {
             console.error('[AutoFormField] Could not delete stale copy for', origEntry.name, ':', delErr.message);
           }
@@ -13160,6 +13173,8 @@ function _linkedAttrsText(ref, ex) {
 
 function renderExceptions(ref) {
   _syncExcAttrFirstUi();
+  _xlsxStaleRefresh(ref);
+  try { _annKick(ref); } catch (e) {}
   const container  = document.getElementById('exceptions-rows');
   const emptyEl    = document.getElementById('exceptions-empty');
   if (!container) return;
@@ -13816,6 +13831,7 @@ function _setItemCells(ref, idx, cells) {
 }
 
 function renderAnalysisResultsGrid(ref) {
+  try { _annKick(ref); } catch (e) {}
   const card = document.getElementById('sect-analysis-grid');
   const container = document.getElementById('analysis-grid-rows');
   if (!card || !container) return;
@@ -21349,6 +21365,10 @@ const _ADMIN_FI_PAGE_SIZE = 50;
 // page number from a previous filter set.
 function renderAdminFileInventory() {
   _adminFileInventoryPageNum = 1;
+  if (window._admFiPrefilter) { // arrived from a file's "N earlier versions" link
+    window._admFiScope = window._admFiPrefilter; window._admFiPrefilter = null;
+    const vs = document.getElementById('adm-fi-versions'); if (vs) vs.value = 'historical';
+  }
   _adminFileInventoryReload();
 }
 
@@ -21384,6 +21404,12 @@ async function _adminFileInventoryReload() {
   if (updatedTo) params.set('updatedTo', updatedTo);
   const showArchived = document.getElementById('adm-fi-show-archived')?.checked;
   if (!showArchived) params.set('showArchived', 'false');
+  const versions = document.getElementById('adm-fi-versions')?.value || 'current';
+  if (versions !== 'all') params.set('versions', versions);
+  const scope = window._admFiScope;
+  if (scope) { params.set('workpaperExact', scope.workpaperExact); params.set('versionOf', scope.versionOf); if (scope.category) params.set('category', scope.category); }
+  const chip = document.getElementById('adm-fi-chip');
+  if (chip) { chip.style.display = scope ? 'inline-flex' : 'none'; chip.innerHTML = scope ? `Versions of ${escHtml(scope.versionOf)} <a onclick="_adminFiClearScope()" style="cursor:pointer;text-decoration:underline">clear</a>` : ''; }
 
   try {
     const res = await fetch('/api/admin/file-inventory?' + params.toString());
@@ -21404,7 +21430,9 @@ async function _adminFileInventoryReload() {
         const created = fmtDateTime(f.date_created);
         const updated = fmtDateTime(f.date_updated);
         return `<tr style="border-bottom:0.5px solid var(--border-light)">
-          <td style="padding:7px 10px">${escAttr(f.filename)}</td>
+          <td style="padding:7px 10px">${escAttr(f.filename)}${f.version_of
+            ? `<div style="font-size:10px;color:var(--text-tertiary)">Version ${f.version_no} of ${escHtml(f.version_of)} · replaced ${fmtDateTime(f.superseded_at)}${f.superseded_reason ? ' · was ' + escHtml(f.superseded_reason) : ''}</div>`
+            : (f.history_count > 0 ? `<div style="font-size:10px"><a onclick="_adminFiShowHistoryOf('${escHtml(escJs(f.workpaper_ref || ''))}','${escHtml(escJs(f.file_category || 'sample'))}','${escHtml(escJs(f.filename))}')" style="cursor:pointer;color:var(--wf-blue);text-decoration:underline">${f.history_count} earlier version${f.history_count !== 1 ? 's' : ''}</a></div>` : '')}</td>
           <td style="padding:7px 10px">${categoryLabel}</td>
           <td style="padding:7px 10px">${escAttr(f.audit_name || '')}</td>
           <td style="padding:7px 10px">${escAttr(f.workpaper_ref || '')}</td>
@@ -28985,9 +29013,11 @@ async function _placeManualTickMark(ref, ai, fi, result, note, evidence, rationa
 // deleted item, only the absence of what used to be drawn). If a file
 // ends up with nothing left to annotate at all, it's removed entirely
 // rather than left behind as a stale, now-blank "_annotated" copy.
-async function _reburnCandidatesForFile(ref, candidates) {
+async function _reburnCandidatesForFile(ref, candidates, opts) {
+  opts = opts || {};
   const bucketArr = inMemoryFiles[ref]?.sample || [];
-  const wpResults = _wpAnalysisResults[ref] || [];
+  // Reviewer overrides are part of what these files show, so they are rebuilt with them applied.
+  const wpResults = opts.effective || _effectiveWpResultsAll(ref);
   const attributes = (wpTestAttributes[ref] || []).filter(a => a.title);
   const PDFLib = await loadPdfLib();
   const nowStamp = () => {
@@ -29011,9 +29041,13 @@ async function _reburnCandidatesForFile(ref, candidates) {
       } else if (/_annotated_sn\.pdf$/i.test(derivEntry.name)) {
         await _makeAcrobatAnnotatedCopyAfterAnalyze(ref, [origEntry], wpResults);
         continue;
+      } else if (/_annotated_mn\.pdf$/i.test(derivEntry.name)) {
+        await _autoTickCommentFilesAfterAnalyze(ref, wpResults, [origEntry]);
+        continue;
       } else {
         continue; // unrecognized naming convention — skip rather than guess which mechanism produced it
       }
+      if (!outBytes && opts.keepIfEmpty) continue; // an automatic update never removes a file; it just has nothing more to draw
       if (!outBytes) {
         // Nothing left to annotate on this file at all (it only ever had
         // this one item's own marker) — a genuinely successful removal,
@@ -35821,6 +35855,7 @@ function promptIncludeFileNamesInExport(wp) {
 }
 
 async function exportMTemplateShortXlsx(ref, wp, attachOnly) {
+  const _exportFp = _xlsxContentFingerprint(ref);
   const sdGrid = _daSampleDataFor(ref);
   const sampleRows = sdGrid.rows || [];
   const attributes = (wpTestAttributes[ref] || []).filter(a => a.title);
@@ -35931,20 +35966,21 @@ async function exportMTemplateShortXlsx(ref, wp, attachOnly) {
     });
     const fileResult = analysisResultsForRef[sIdx];
     const notesForRow = [];
-    attributes.forEach(function(attr) {
+    attributes.forEach(function(attr, aIdx) {
       let result = 'error';
       if (fileResult && fileResult.results) {
         const match = fileResult.results.find(r => r.title === attr.title);
         if (match) {
-          result = match.result;
+          const _ec = _expCell(ref, aIdx, sIdx, match);
+          result = _ec.result || match.result;
           // Per explicit instruction: include every real note the model
           // provided, not just ones tied to a fail/exception result —
           // matching the app's own established convention (see the
           // real, proven legend/summary logic, which includes any note
           // present with no pass/fail restriction).
-          if (match.note) {
+          if (_ec.note) {
             const attrTag = attr.attrRef || attr.num || attr.title;
-            notesForRow.push('[' + attrTag + '] ' + match.note);
+            notesForRow.push('[' + attrTag + '] ' + _ec.note);
           }
         }
       }
@@ -36065,6 +36101,8 @@ async function exportMTemplateShortXlsx(ref, wp, attachOnly) {
 
   const wb = XLSX.utils.book_new();
   XLSX.utils.book_append_sheet(wb, ws, 'ITGC Testing');
+  const _itemsAoaS = _expItemsRows(ref);
+  if (_itemsAoaS.length > 1) XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(_itemsAoaS), 'Exceptions & Findings');
 
   // Per explicit request: a genuine, real second tab replicating the
   // "Detailed Notes" tab from the standard, long-form workpaper export —
@@ -36075,7 +36113,7 @@ async function exportMTemplateShortXlsx(ref, wp, attachOnly) {
   // from that function's own scope.
   if (wp && wp.includeTestSummaryTabInXlsx) {
     const TICK_LABEL_SUMMARY = { pass: '✓  Pass', pass_exception: '⚠  Pass with Exception', fail: '✗  Fail', error: '–  Error / Not evaluated' };
-    const summaryRows = [['Sample', 'File', 'Attr #', 'Attribute', 'Result', 'Notes', 'Sample File Page #', 'Sample File Section', 'Paragraph #']];
+    const summaryRows = [['Sample', 'File', 'Attr #', 'Attribute', 'Result', 'Notes', 'Sample File Page #', 'Sample File Section', 'Paragraph #', 'Changed from (original AI result)']];
     for (const fileResult of analysisResultsForRef) {
       for (const r of (fileResult.results || [])) {
         const attrMatch = attributes.find(a => a.title === r.title) ||
@@ -36085,16 +36123,18 @@ async function exportMTemplateShortXlsx(ref, wp, attachOnly) {
         // that evidenced this attribute (r.sourceFile) — fileResult's own
         // fileName is the joined list of every file the whole row was
         // tested against, not this attribute's actual source.
+        const _e = _expCell(ref, attributes.indexOf(attrMatch), analysisResultsForRef.indexOf(fileResult), r);
         summaryRows.push([
           fileResult.sampleDesc || '',
           r.sourceFile || '',
           attrRef,
           r.title,
-          TICK_LABEL_SUMMARY[r.result] || r.result,
-          r.note || '',
+          TICK_LABEL_SUMMARY[_e.result] || _e.result,
+          _e.note,
           r.page || '',
           r.section || '',
           r.paragraph || '',
+          _e.changed ? (TICK_LABEL_SUMMARY[r.result] || r.result) : '',
         ]);
       }
     }
@@ -36118,7 +36158,7 @@ async function exportMTemplateShortXlsx(ref, wp, attachOnly) {
   if (attachOnly) {
     const xlsxFile = new File([blob], fileName, { type: blob.type });
     ensureFileStore(ref);
-    inMemoryFiles[ref].workpaper.push({
+    const _shortEntry = {
       file: xlsxFile,
       name: fileName,
       size: formatFileSize(blob.size),
@@ -36130,12 +36170,17 @@ async function exportMTemplateShortXlsx(ref, wp, attachOnly) {
         const time = now.toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit', hour12: true });
         return `${date} at ${time}`;
       })(),
-    });
+    };
+    const _shortIdx = inMemoryFiles[ref].workpaper.findIndex(f => f.name === fileName);
+    if (_shortIdx >= 0) { _shortEntry.fileId = inMemoryFiles[ref].workpaper[_shortIdx].fileId; inMemoryFiles[ref].workpaper.splice(_shortIdx, 1, _shortEntry); } else inMemoryFiles[ref].workpaper.push(_shortEntry);
     // The real, confirmed function the long-form export itself calls —
     // not a guessed name. Attached Workpaper Files has no backend
     // persistence anywhere in this app (confirmed directly, not
     // assumed), so nothing further is called here beyond refreshing the
     // in-memory list view, matching the app's real, existing behavior.
+    _xlsxRecordExport(ref, fileName, _exportFp);
+    refreshFileList(ref, 'workpaper');
+    await _persistSampleFileToBackend(ref, _shortEntry, 'Wavefire', 'workpaper');
     refreshFileList(ref, 'workpaper');
     return;
   }
@@ -36146,6 +36191,7 @@ async function exportMTemplateShortXlsx(ref, wp, attachOnly) {
   document.body.appendChild(link);
   link.click();
   document.body.removeChild(link);
+  _xlsxReleaseAttachedIfCurrent(ref);
 }
 
 // Prompts before attaching a newly generated workpaper .xlsx when prior
@@ -36199,6 +36245,473 @@ async function _exportAnalysisGridXlsx(ref, attachOnly) {
   await exportToXlsx(attachOnly);
 }
 
+/* ══════════════════════════════════════
+   TESTWORK RESULTS .XLSX — what goes in it, and noticing when it is out of date
+══════════════════════════════════════ */
+// The same attribute match the exports have always used (exact title, then a loose title match).
+function _expMatch(fileResult, attr) {
+  const rs = (fileResult && fileResult.results) || [];
+  let m = rs.find(r => r.title === attr.title);
+  if (!m) {
+    const al = attr.title.toLowerCase();
+    m = rs.find(r => r.title.toLowerCase().startsWith(al) || al.startsWith(r.title.toLowerCase()) || r.title.toLowerCase().includes(al) || al.includes(r.title.toLowerCase()));
+  }
+  return m || null;
+}
+// A cell as the Testwork Grid shows it now: a reviewer's change (pass/fail, tick mark explanation) wins over the
+// original AI output. `ai` is the index among the attributes that have a title; -1 when unknown.
+function _expCell(ref, ai, fi, match) {
+  const row = ai >= 0 ? (typeof _findOverrideFor === 'function' ? _findOverrideFor(ref, ai, fi) : null) : null;
+  const result = (row && row.override_result) || (match && match.result) || null;
+  const note = (row && row.override_note) ? row.override_note : ((match && match.note) || '');
+  return { result, note, changed: !!(row && row.override_result && match && row.override_result !== match.result), aiResult: match ? match.result : null };
+}
+// One exception, finding or recommendation as a row of export cells.
+function _expItemRow(ref, e) {
+  const T = { exception: 'Exception', finding: 'Finding', recommendation: 'Recommendation' };
+  let cells = ''; try { cells = _linkedCellsText(ref, e); } catch (x) {}
+  let files = []; try { files = _realLinkedFiles(ref, e); } catch (x) {}
+  return [e.ref || '', T[e.type || 'exception'] || '', e.name || '', e.desc || '', e.status || '', e.owner || '', e.resolutionDate || '', e.remediationDate || '', e.mgmtResponse || '', e.retested ? 'Yes' : '', e.disposition || '', e.dispositionType || '', e.dispositionStatus || '', cells, files.join('; ')];
+}
+// Every exception, finding and recommendation on the workpaper, with all of its fields, for the export.
+function _expItemsRows(ref) {
+  const items = (wpExceptions[ref] || []).slice().sort((x, y) => (x.num || 0) - (y.num || 0));
+  const T = { exception: 'Exception', finding: 'Finding', recommendation: 'Recommendation' };
+  const out = [['Ref', 'Type', 'Name', 'Description', 'Status', 'Owner', 'Expected resolution', 'Remediation effective date', 'Management response', 'Retested', 'Disposition', 'Disposition type', 'Disposition status', 'Linked cells', 'Linked files']];
+  items.forEach(e => out.push(_expItemRow(ref, e)));
+  return out;
+}
+// Fingerprint of everything the results file is built from. When it differs from the one saved when the file was
+// generated, the file no longer matches the workpaper.
+function _xlsxContentFingerprint(ref) {
+  const attrs = (wpTestAttributes[ref] || []).filter(a => a.title);
+  let sd = { columns: [], rows: [] }; try { sd = _daSampleDataFor(ref) || sd; } catch (e) {}
+  const cols = sd.columns || [];
+  const results = _wpAnalysisResults[ref] || [];
+  const meta = (typeof getWPRef === 'function' && getWPRef() === ref && WORKPAPERS[currentWPIndex]) ? [WORKPAPERS[currentWPIndex].name || '', WORKPAPERS[currentWPIndex].auditName || ''] : [];
+  const grid = results.map((fr, fi) => [fr.sampleDesc || '', fr.fileName || '', cols.map(c => { const v = (fr.sampleRowCells || {})[c.id]; return v === undefined || v === null ? '' : v; }),
+    attrs.map((a, ai) => { const m = _expMatch(fr, a), e = _expCell(ref, ai, fi, m); return [e.result || '', e.note || '', (m && m.sourceFile) || '']; })]);
+  const sample = (sd.rows || []).map(r => cols.map(c => { const v = r.cells ? r.cells[c.id] : ''; return v === undefined || v === null ? '' : v; }));
+  const payload = JSON.stringify([meta, attrs.map(a => [a.attrRef || a.num || '', a.title, a.desc || '']), cols.map(c => [c.id, c.title]), sample, grid, _expItemsRows(ref)]);
+  const fnv = seed => { let h = seed >>> 0; for (let i = 0; i < payload.length; i++) { h ^= payload.charCodeAt(i); h = Math.imul(h, 16777619) >>> 0; } return h.toString(16).padStart(8, '0'); };
+  return fnv(2166136261) + fnv(84696351) + '-' + payload.length;
+}
+const _xlsxExportState = {}; // ref -> { fileName, fingerprint, generatedAt, generatedBy } for the last generated results file
+async function loadExportStateFromDB(ref) {
+  if (!ref) return;
+  try {
+    const res = await fetch('/api/workpapers/' + encodeURIComponent(ref) + '/export-state');
+    if (!res.ok) return;
+    const d = await res.json();
+    if (d && d.fingerprint) _xlsxExportState[ref] = d; else delete _xlsxExportState[ref];
+    _xlsxStaleRefresh(ref);
+  } catch (e) { console.warn('[Export state] load failed:', e.message); }
+}
+// Called when a results file is generated and attached: remembers which file it was and what it was built from.
+function _xlsxRecordExport(ref, fileName, fingerprint) {
+  _xlsxExportState[ref] = { fileName, fingerprint, generatedAt: new Date().toISOString(), generatedBy: _admCurrentUserName() };
+  _xlsxStaleRefresh(ref);
+  fetch('/api/workpapers/' + encodeURIComponent(ref) + '/export-state', { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ fileName, fingerprint }) })
+    .catch(e => console.warn('[Export state] save failed:', e.message));
+}
+function _xlsxIsStale(ref) {
+  const st = _xlsxExportState[ref];
+  return !!(st && st.fingerprint && _xlsxContentFingerprint(ref) !== st.fingerprint);
+}
+function _xlsxStaleRefresh(ref) {
+  if (!ref || (typeof getWPRef === 'function' && getWPRef() !== ref)) return;
+  const st = _xlsxExportState[ref], stale = _xlsxIsStale(ref);
+  document.querySelectorAll('.xlsx-stale-badge').forEach(b => { b.style.display = (stale && st && b.dataset.fname === st.fileName) ? 'inline' : 'none'; });
+  const t = document.getElementById('testwork-xlsx-stale');
+  if (t) t.style.display = stale ? 'inline-flex' : 'none';
+}
+// The workpaper can change in many places, so re-check every few seconds while a tracked file exists.
+setInterval(() => { try { if (document.hidden || typeof getWPRef !== 'function') return; const r = getWPRef(); if (r) { if (_xlsxExportState[r]) _xlsxStaleRefresh(r); _annKick(r); } } catch (e) {} }, 5000);
+
+/* ══════════════════════════════════════
+   GENERATED FILES — keeping annotated PDFs and the results workbook current,
+   and keeping earlier versions of any that were released
+══════════════════════════════════════ */
+const _fileVersionInfo = {};   // ref -> { history: {'cat|name': n}, released: {'cat|name': reason} }
+const _annFpState   = {};      // ref -> { 'sample|name': fingerprint } — what each generated annotated PDF was last built from
+const _annFpLoaded  = {};      // ref -> true once the saved fingerprints are loaded
+const _annFilesLoaded = {};    // ref -> true once the attached files are loaded from the server
+const _annEng       = {};      // ref -> { busy, again, lastCheck, timer, sig }
+const _annOpenedAt  = {};      // ref -> when the workpaper was opened this session
+const _annBuildFp   = {};      // 'ref|source' -> fingerprint taken just before a rebuild started
+const _annFailAt    = {};      // 'ref|source' or 'x|ref' -> when an automatic rebuild last failed
+let _annFpQueue = [], _annFpTimer = null;
+
+function _fnvHex(payload) {
+  const f = seed => { let h = seed >>> 0; for (let i = 0; i < payload.length; i++) { h ^= payload.charCodeAt(i); h = Math.imul(h, 16777619) >>> 0; } return h.toString(16).padStart(8, '0'); };
+  return f(2166136261) + f(84696351) + '-' + payload.length;
+}
+function _autoRegenOn() { try { return localStorage.getItem('wf_auto_regen') !== '0'; } catch (e) { return true; } }
+function _setAutoRegen(on) {
+  try { localStorage.setItem('wf_auto_regen', on ? '1' : '0'); } catch (e) {}
+  _autoRegenUi();
+  const ref = (typeof getWPRef === 'function') ? getWPRef() : null;
+  if (ref) _annKick(ref, true);
+}
+function _autoRegenUi() { document.querySelectorAll('.auto-regen-toggle').forEach(cb => { cb.checked = _autoRegenOn(); }); }
+
+// The Testwork results as the grid shows them now: every reviewer override applied the same way the single-cell
+// "sync to annotated files" step applies one (the override becomes the cell's one mark, noting what the AI found).
+function _effectiveWpResultsAll(ref) {
+  const wpResults = _wpAnalysisResults[ref] || [];
+  const attributes = (wpTestAttributes[ref] || []).filter(a => a.title);
+  return wpResults.map((fr, fi) => {
+    let touched = false;
+    const results = (fr.results || []).map(r => {
+      let ai = attributes.findIndex(a => a.title === r.title);
+      if (ai < 0) { const rl = (r.title || '').toLowerCase(); ai = attributes.findIndex(a => { const al = a.title.toLowerCase(); return rl.includes(al) || al.includes(rl); }); }
+      const row = ai >= 0 ? _findOverrideFor(ref, ai, fi) : null;
+      if (!row || !row.override_result) return r;
+      touched = true;
+      const orig = (r.marks && r.marks.length) ? r.marks : null;
+      const aiSummary = orig ? orig.map(m => `${m.result}${m.note ? ' - ' + m.note : ''}`).join('; ') : `${r.result || 'error'}${r.note ? ' - ' + r.note : ''}`;
+      const first = (orig && orig[0]) || {};
+      const syn = { result: row.override_result, note: `[Overridden by ${row.overridden_by || 'a reviewer'}]${row.override_note ? ' ' + row.override_note : ''} — AI originally found: ${aiSummary}`,
+        sourceFile: first.sourceFile || r.sourceFile || '', page: first.page || r.page || 1, paragraph: first.paragraph || r.paragraph || (ai + 1), overridden: true };
+      return { ...r, marks: [syn] };
+    });
+    return touched ? { ...fr, results } : fr;
+  });
+}
+function _annMarksOf(r) { return (r.marks && r.marks.length) ? r.marks : [r]; }
+// The samples whose results cite this sample file, and the E/F/R items tied to those samples or to the file itself.
+function _annSourceSamples(eff, src) {
+  const idx = [];
+  eff.forEach((fr, fi) => { if ((fr.results || []).some(r => _annMarksOf(r).some(m => m && m.sourceFile === src))) idx.push(fi); });
+  return idx;
+}
+function _annItemsFor(ref, src, sampleIdx) {
+  return (wpExceptions[ref] || []).filter(e => {
+    let cells = []; try { cells = _itemCells(ref, e) || []; } catch (x) {}
+    return cells.some(c => sampleIdx.includes(c.s)) || e.sourceFile === src || (e.linkedFiles || []).includes(src);
+  });
+}
+// What one annotated PDF is built from: its samples' results (overrides included), the attribute list, and the
+// E/F/R items linked to those samples (wording, links, status — and an item that was removed simply drops out).
+function _annFpForSource(ref, src, effOpt) {
+  const eff = effOpt || _effectiveWpResultsAll(ref);
+  const attrs = (wpTestAttributes[ref] || []).filter(a => a.title);
+  const idx = _annSourceSamples(eff, src);
+  const part = idx.map(fi => { const fr = eff[fi]; return [fi, fr.sampleDesc || '', (fr.results || []).map(r => [r.title, _annMarksOf(r).map(m => [m.result || '', m.note || '', m.sourceFile || '', m.page || 0, m.paragraph || 0, m.nx == null ? '' : m.nx, m.ny == null ? '' : m.ny])])]; });
+  const items = _annItemsFor(ref, src, idx).map(e => _expItemRow(ref, e));
+  return _fnvHex(JSON.stringify([src, attrs.map(a => [a.attrRef || a.num || '', a.title]), part, items]));
+}
+
+// ── The summary page added to the end of an annotated PDF ──
+const _pdfSafe = s => String(s == null ? '' : s).replace(/[‘’]/g, "'").replace(/[“”]/g, '"').replace(/[–—]/g, '-').replace(/…/g, '...').replace(/·/g, '-').replace(/[^\x20-\x7E\xA0-\xFF\n]/g, '?');
+async function _appendEfrSummaryPage(PDFLib, bytes, ref, src, wpResults) {
+  try {
+    const eff = wpResults || _wpAnalysisResults[ref] || [];
+    const idx = _annSourceSamples(eff, src);
+    const items = _annItemsFor(ref, src, idx).slice().sort((a, b) => (a.num || 0) - (b.num || 0));
+    if (!items.length) return bytes;
+    PDFLib = PDFLib || await loadPdfLib();
+    const { PDFDocument, StandardFonts, rgb } = PDFLib;
+    const doc = await PDFDocument.load(bytes, { ignoreEncryption: true });
+    const font = await doc.embedFont(StandardFonts.Helvetica), bold = await doc.embedFont(StandardFonts.HelveticaBold);
+    const W = 612, H = 792, M = 46, maxW = W - 2 * M;
+    let page = doc.addPage([W, H]), y = H - M;
+    const wrap = (text, f, size, width) => {
+      const out = [];
+      _pdfSafe(text).split('\n').forEach(par => {
+        let line = '';
+        par.split(/\s+/).filter(Boolean).forEach(w => {
+          const t = line ? line + ' ' + w : w;
+          if (f.widthOfTextAtSize(t, size) <= width) { line = t; return; }
+          if (line) out.push(line);
+          let word = w;
+          while (f.widthOfTextAtSize(word, size) > width && word.length > 1) { let k = word.length; while (k > 1 && f.widthOfTextAtSize(word.slice(0, k), size) > width) k--; out.push(word.slice(0, k)); word = word.slice(k); }
+          line = word;
+        });
+        out.push(line);
+      });
+      return out;
+    };
+    const line = (text, o) => {
+      o = o || {}; const f = o.bold ? bold : font, size = o.size || 9, ind = o.indent || 0;
+      wrap(text, f, size, maxW - ind).forEach(l => {
+        if (y < M + size) { page = doc.addPage([W, H]); y = H - M; }
+        page.drawText(l, { x: M + ind, y, size, font: f, color: o.color || rgb(0.12, 0.14, 0.18) }); y -= size + 3.2;
+      });
+    };
+    const T = { exception: 'Exception', finding: 'Finding', recommendation: 'Recommendation' };
+    line('Exceptions, Findings & Recommendations', { bold: true, size: 14 }); y -= 2;
+    line('Generated by WaveFire from the items linked to this sample file. This page is rebuilt whenever they change; the original file is unchanged.', { size: 8, color: rgb(0.4, 0.44, 0.5) }); y -= 8;
+    items.forEach(e => {
+      let cells = ''; try { cells = _linkedCellsText(ref, e); } catch (x) {}
+      y -= 4;
+      line(`${e.ref || ''} - ${T[e.type || 'exception'] || ''}${e.name ? ' - ' + e.name : ''}`, { bold: true, size: 10.5 });
+      const meta = [e.status && 'Status: ' + e.status, e.owner && 'Owner: ' + e.owner, e.resolutionDate && 'Expected resolution: ' + e.resolutionDate, e.remediationDate && 'Remediation effective: ' + e.remediationDate, e.retested && 'Retested'].filter(Boolean).join('   ');
+      if (meta) line(meta, { indent: 8, size: 8.5, color: rgb(0.3, 0.34, 0.4) });
+      if (cells) line('Linked cells: ' + cells, { indent: 8, size: 8.5, color: rgb(0.3, 0.34, 0.4) });
+      if (e.desc) line(e.desc, { indent: 8 });
+      if (e.mgmtResponse) line('Management response: ' + e.mgmtResponse, { indent: 8 });
+    });
+    return await doc.save();
+  } catch (err) {
+    console.error('[EFR summary page] Could not add the summary page:', err.message);
+    return bytes;
+  }
+}
+
+// ── Versions: what is kept, what the file lists show, and where to find it ──
+async function _loadFileVersionInfo(ref) {
+  try {
+    const res = await fetch('/api/sample-files/' + encodeURIComponent(ref) + '/version-info');
+    if (!res.ok) return;
+    const d = await res.json();
+    _fileVersionInfo[ref] = { history: d.history || {}, released: d.released || {} };
+    refreshFileList(ref, 'sample'); refreshFileList(ref, 'workpaper');
+  } catch (e) { console.warn('[Versions] could not load version info:', e.message); }
+}
+async function _loadAnnRegenState(ref) {
+  try {
+    const res = await fetch('/api/sample-files/' + encodeURIComponent(ref) + '/regen-state');
+    const rows = res.ok ? await res.json() : [];
+    const m = {}; (Array.isArray(rows) ? rows : []).forEach(r => { m[r.file_category + '|' + r.filename] = r.fingerprint; });
+    _annFpState[ref] = m;
+  } catch (e) { _annFpState[ref] = _annFpState[ref] || {}; }
+  _annFpLoaded[ref] = true;
+}
+function _annQueueFp(ref, name, fp) {
+  (_annFpState[ref] || (_annFpState[ref] = {}))['sample|' + name] = fp;
+  _annFpQueue.push({ ref, category: 'sample', filename: name, fingerprint: fp });
+  if (_annFpTimer) return;
+  _annFpTimer = setTimeout(() => {
+    const q = _annFpQueue; _annFpQueue = []; _annFpTimer = null;
+    const byRef = {}; q.forEach(e => { (byRef[e.ref] = byRef[e.ref] || []).push(e); });
+    Object.keys(byRef).forEach(r => fetch('/api/sample-files/' + encodeURIComponent(r) + '/regen-state', { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ entries: byRef[r] }) }).catch(e => console.warn('[Regen state] save failed:', e.message)));
+  }, 250);
+}
+// Called whenever the app writes an annotated PDF: remembers what it was built from.
+function _annRecordFpAfterPersist(ref, entry) {
+  if (!entry || !entry._annotatedFrom || !/_annotated_(bi2|bi|ff|sn|mn)\.pdf$/i.test(entry.name || '')) return;
+  const fp = _annBuildFp[ref + '|' + entry._annotatedFrom] || _annFpForSource(ref, entry._annotatedFrom);
+  _annQueueFp(ref, entry.name, fp);
+}
+// An annotated copy that was already released is kept (the regenerated file will take its place and the older one
+// becomes a version); any other is removed first, as before.
+async function _deleteStaleDerivative(ref, staleEntry) {
+  const rel = (_fileVersionInfo[ref] && _fileVersionInfo[ref].released) || {};
+  if (rel['sample|' + staleEntry.name]) return;
+  await fetch('/api/sample-files/' + encodeURIComponent(ref) + '/' + encodeURIComponent(staleEntry.fileId), { method: 'DELETE' });
+}
+async function _markFileReleased(ref, entry, reason, cat) {
+  try {
+    if (!entry || !entry.fileId || entry.uploadedBy !== 'Wavefire') return;
+    const info = _fileVersionInfo[ref] || (_fileVersionInfo[ref] = { history: {}, released: {} });
+    const key = (cat || 'sample') + '|' + entry.name;
+    if (info.released[key]) return; // already kept; the first reason stands
+    info.released[key] = reason;
+    const res = await fetch('/api/sample-files/' + encodeURIComponent(ref) + '/' + encodeURIComponent(entry.fileId) + '/released', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ reason, by: _admCurrentUserName() }) });
+    if (!res.ok) delete info.released[key];
+    refreshFileList(ref, cat === 'workpaper' ? 'workpaper' : 'sample');
+  } catch (e) { console.warn('[Versions] could not mark released:', e.message); }
+}
+function _saveFileVersion(ref, cat, name) {
+  const f = (inMemoryFiles[ref] && inMemoryFiles[ref][cat === 'workpaper' ? 'workpaper' : 'sample'] || []).find(x => x.name === name);
+  _markFileReleased(ref, f, 'saved as a version', cat);
+}
+async function _releaseAllForSignOff(ref) {
+  try {
+    await fetch('/api/sample-files/' + encodeURIComponent(ref) + '/release-all', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ reason: 'signed off', by: _admCurrentUserName() }) });
+    _loadFileVersionInfo(ref);
+  } catch (e) { console.warn('[Versions] could not release files at sign-off:', e.message); }
+}
+function _xlsxReleaseAttachedIfCurrent(ref) {
+  const st = _xlsxExportState[ref]; if (!st || _xlsxIsStale(ref)) return;
+  const f = (inMemoryFiles[ref] && inMemoryFiles[ref].workpaper || []).find(x => x.name === st.fileName);
+  if (f) _markFileReleased(ref, f, 'downloaded', 'workpaper');
+}
+function _versionLinksHtml(ref, cat, f) {
+  if (f.uploadedBy !== 'Wavefire' || !f.fileId) return '';
+  const info = _fileVersionInfo[ref] || { history: {}, released: {} };
+  const key = cat + '|' + f.name, n = info.history[key] || 0, rel = info.released[key];
+  const a = (js, txt, style, title) => `<a onclick="${js}" style="cursor:pointer;text-decoration:underline;${style}" title="${escAttr(title)}">${txt}</a>`;
+  const q = `'${escHtml(escJs(ref))}','${cat}','${escHtml(escJs(f.name))}'`;
+  let h = '';
+  if (n) h += ' · ' + a(`_openFileHistory(${q})`, `${n} earlier version${n !== 1 ? 's' : ''}`, 'color:var(--wf-blue)', 'Open the earlier versions of this file in the File Inventory');
+  h += rel ? ` · <span style="color:#0f766e" title="Kept as a version if this file is regenerated — ${escAttr(rel)}">✓ version saved</span>`
+           : ' · ' + a(`_saveFileVersion(${q})`, 'Save version', 'color:var(--text-tertiary)', 'Keep this exact file as a version if it is regenerated later');
+  return h;
+}
+function _annIsStaleEntry(ref, f, memo) {
+  if (!f._annotatedFrom || f._autoGenerated === false || f.uploadedBy !== 'Wavefire') return false;
+  const fp = (_annFpState[ref] || {})['sample|' + f.name]; if (!fp) return false;
+  let cur = memo && memo.get(f._annotatedFrom);
+  if (cur === undefined) { cur = _annFpForSource(ref, f._annotatedFrom); if (memo) memo.set(f._annotatedFrom, cur); }
+  return fp !== cur;
+}
+function _nameBadgesHtml(ref, f, stale) {
+  if (f._regen) return ' <span class="regen-hourglass" title="Updating this file…" style="color:#b45309"><i class="ti ti-hourglass-high"></i></span>';
+  if (stale) return ` <span class="ann-stale-badge" style="color:#b45309;font-weight:600;font-size:11px" title="Something this file is built from changed — results, explanations, or exceptions, findings and recommendations${f._regenError ? ' (the last automatic update failed: ' + escAttr(f._regenError) + ')' : ''}."><i class="ti ti-alert-triangle" style="font-size:11px"></i> Out of date — <a onclick="_annRegenNow('${escHtml(escJs(ref))}')" style="cursor:pointer;text-decoration:underline">update</a></span>`;
+  return '';
+}
+
+// ── Rebuilding ──
+function _annAutoDerivs(ref) {
+  return (inMemoryFiles[ref] && inMemoryFiles[ref].sample || []).filter(f => f.fileId && f._annotatedFrom && f._autoGenerated !== false && f.uploadedBy === 'Wavefire' && /_annotated_(bi2|bi|ff|sn|mn)\.pdf$/i.test(f.name || ''));
+}
+function _annReady(ref) {
+  if (!_annFpLoaded[ref] || !_annFilesLoaded[ref] || !(_wpAnalysisResults[ref] || []).length) return false;
+  if (!Array.isArray(_attrSampleResultsCache[ref])) { _loadAttrSampleResults(ref).then(() => _annKick(ref)); return false; }
+  return true;
+}
+function _annStaleJobs(ref, force) {
+  const jobs = new Map(), memo = new Map();
+  _annAutoDerivs(ref).forEach(f => {
+    if (!force && !_annIsStaleEntry(ref, f, memo)) return;
+    if (!force && _annFailAt[ref + '|' + f._annotatedFrom] && Date.now() - _annFailAt[ref + '|' + f._annotatedFrom] < 60000) return;
+    jobs.set(f._annotatedFrom, true);
+  });
+  return [...jobs.keys()];
+}
+// Checks what is out of date and starts rebuilding it right away. Cheap when nothing changed, so it is called from
+// every place the workpaper can change, plus a slow safety-net timer.
+function _annKick(ref, force) {
+  if (!ref || (typeof getWPRef === 'function' && getWPRef() !== ref)) return;
+  const E = _annEng[ref] || (_annEng[ref] = { busy: false, again: false, lastCheck: 0, timer: null, sig: '' });
+  if (E.busy) { E.again = true; return; }
+  const now = Date.now();
+  if (!force && now - E.lastCheck < 400) { if (!E.timer) E.timer = setTimeout(() => { E.timer = null; _annKick(ref); }, 420); return; }
+  E.lastCheck = now;
+  const age = now - (_annOpenedAt[ref] || 0);
+  if (age < 10000) { // let everything finish loading before judging what is out of date
+    if (!E.openTimer) E.openTimer = setTimeout(() => { E.openTimer = null; _annKick(ref); }, 10000 - age + 60);
+    return;
+  }
+  if (!_annReady(ref)) return;
+  let jobs = [], xStale = false;
+  try { jobs = _annStaleJobs(ref, false); xStale = !!_xlsxExportState[ref] && _xlsxIsStale(ref); } catch (e) { console.warn('[AutoUpdate] check failed:', e.message); return; }
+  const sig = jobs.join('|') + '#' + xStale + '#' + _autoRegenOn();
+  if (sig !== E.sig) { E.sig = sig; refreshFileList(ref, 'sample'); _xlsxStaleRefresh(ref); }
+  if (!_autoRegenOn() || !_canEditLockedWp(ref)) return;
+  const xsAllowed = xStale && !(_annFailAt['x|' + ref] && now - _annFailAt['x|' + ref] < 60000);
+  if (!jobs.length && !xsAllowed && !_annNeedsBaseline(ref)) return;
+  _annRun(ref);
+}
+function _annNeedsBaseline(ref) { return _annAutoDerivs(ref).some(f => !(_annFpState[ref] || {})['sample|' + f.name]); }
+async function _annRun(ref) {
+  const E = _annEng[ref]; E.busy = true;
+  try {
+    do {
+      E.again = false;
+      // Files that existed before change tracking began: take today's state as their starting point (nothing is rebuilt).
+      const memo = new Map();
+      _annAutoDerivs(ref).forEach(f => { if (!(_annFpState[ref] || {})['sample|' + f.name]) { let c = memo.get(f._annotatedFrom); if (c === undefined) { c = _annFpForSource(ref, f._annotatedFrom); memo.set(f._annotatedFrom, c); } _annQueueFp(ref, f.name, c); } });
+      for (const src of _annStaleJobs(ref, false)) await _annRegenSource(ref, src);
+      if (_xlsxExportState[ref] && _xlsxIsStale(ref)) await _xlsxAutoRegen(ref);
+    } while (E.again);
+  } catch (e) { console.error('[AutoUpdate] failed:', e); }
+  finally { E.busy = false; E.sig = ''; refreshFileList(ref, 'sample'); refreshFileList(ref, 'workpaper'); _xlsxStaleRefresh(ref); }
+}
+// Rebuilds EVERY auto-generated variant of one sample file together (all-or-none), from the untouched original.
+async function _annRegenSource(ref, src) {
+  const derivs = _annAutoDerivs(ref).filter(f => f._annotatedFrom === src);
+  if (!derivs.length) return;
+  derivs.forEach(d => { d._regen = true; d._regenError = null; });
+  refreshFileList(ref, 'sample');
+  const key = ref + '|' + src;
+  try {
+    const eff = _effectiveWpResultsAll(ref);
+    _annBuildFp[key] = _annFpForSource(ref, src, eff);
+    const failures = await _reburnCandidatesForFile(ref, derivs, { effective: eff, keepIfEmpty: true });
+    if (failures.length) { _annFailAt[key] = Date.now(); derivs.forEach(d => { d._regenError = failures.join('; '); }); }
+    else derivs.forEach(d => _annQueueFp(ref, d.name, _annBuildFp[key]));
+  } catch (e) {
+    console.error('[AutoUpdate] could not rebuild annotated files for', src, ':', e.message);
+    _annFailAt[key] = Date.now(); derivs.forEach(d => { d._regenError = e.message; });
+  } finally {
+    delete _annBuildFp[key];
+    derivs.forEach(d => { d._regen = false; });
+    refreshFileList(ref, 'sample');
+  }
+}
+// The "update" link on an out-of-date file: rebuilds all variants of every out-of-date source right now.
+async function _annRegenNow(ref) {
+  const E = _annEng[ref] || (_annEng[ref] = { busy: false, again: false, lastCheck: 0, timer: null, sig: '' });
+  if (E.busy) { E.again = true; return; }
+  Object.keys(_annFailAt).forEach(k => { if (k.startsWith(ref + '|') || k === 'x|' + ref) delete _annFailAt[k]; });
+  E.busy = true;
+  try {
+    for (const src of _annStaleJobs(ref, false)) await _annRegenSource(ref, src);
+    if (_xlsxExportState[ref] && _xlsxIsStale(ref)) await _xlsxAutoRegen(ref);
+  } finally { E.busy = false; E.sig = ''; refreshFileList(ref, 'sample'); refreshFileList(ref, 'workpaper'); _xlsxStaleRefresh(ref); }
+}
+// The results workbook is replaced in place (same file name) so its released versions line up.
+async function _xlsxAutoRegen(ref) {
+  const st = _xlsxExportState[ref]; if (!st) return;
+  const entry = (inMemoryFiles[ref] && inMemoryFiles[ref].workpaper || []).find(f => f.name === st.fileName);
+  if (!entry) return;
+  entry._regen = true; refreshFileList(ref, 'workpaper');
+  window._xlsxAuto = true; window._xlsxAutoName = st.fileName;
+  try { await _exportAnalysisGridXlsx(ref, true); _annFailAt['x|' + ref] = 0; }
+  catch (e) { console.error('[AutoUpdate] could not rebuild the results workbook:', e.message); _annFailAt['x|' + ref] = Date.now(); }
+  finally {
+    window._xlsxAuto = false; window._xlsxAutoName = null;
+    (inMemoryFiles[ref].workpaper || []).forEach(f => { f._regen = false; });
+    refreshFileList(ref, 'workpaper');
+  }
+}
+function _annOnOpen(ref) {
+  _annOpenedAt[ref] = Date.now();
+  _annFpLoaded[ref] = false;
+  _loadFileVersionInfo(ref);
+  _loadAnnRegenState(ref).then(() => _annKick(ref));
+  _autoRegenUi();
+  const E = _annEng[ref] || (_annEng[ref] = { busy: false, again: false, lastCheck: 0, timer: null, sig: '' });
+  if (!E.openTimer) E.openTimer = setTimeout(() => { E.openTimer = null; _annKick(ref); }, 10100);
+}
+
+// ── Opening a file's earlier versions ──
+function _openFileHistory(ref, cat, name) {
+  if (_currentDisplayUser && _currentDisplayUser.is_superadmin) {
+    window._admFiPrefilter = { workpaperExact: ref, versionOf: name, category: cat };
+    activateAdmin(); showAdminSection('file-inventory');
+  } else {
+    _showFileHistoryModal(ref, cat, name);
+  }
+}
+async function _showFileHistoryModal(ref, cat, name) {
+  const id = 'file-history-overlay'; document.getElementById(id)?.remove();
+  document.body.insertAdjacentHTML('beforeend', `<div id="${id}" style="position:fixed;inset:0;background:rgba(15,23,42,0.55);z-index:21000;display:flex;align-items:center;justify-content:center">
+    <div style="background:var(--bg-primary);border-radius:12px;width:min(560px,94vw);box-shadow:0 20px 60px rgba(0,0,0,0.3);overflow:hidden">
+      <div style="padding:16px 20px 8px;font-size:15px;font-weight:700">Earlier versions — ${escHtml(name)}</div>
+      <div id="${id}-body" style="padding:4px 20px 12px;max-height:50vh;overflow-y:auto;font-size:12px;color:var(--text-secondary)">Loading…</div>
+      <div style="padding:8px 20px 14px;display:flex;justify-content:flex-end"><button class="btn-s" onclick="document.getElementById('${id}').remove()">Close</button></div>
+    </div></div>`);
+  const body = document.getElementById(id + '-body');
+  try {
+    const res = await fetch('/api/sample-files/' + encodeURIComponent(ref) + '/history?category=' + cat + '&file=' + encodeURIComponent(name));
+    const rows = res.ok ? await res.json() : [];
+    body.innerHTML = rows.length ? rows.map(r => `<div style="display:flex;align-items:center;gap:8px;padding:7px 0;border-bottom:0.5px solid var(--border-light)">
+      <span style="flex:1">Version ${r.version_no} · replaced ${r.superseded_at ? new Date(r.superseded_at).toLocaleString() : ''}<br><span style="color:var(--text-tertiary)">${escHtml(r.superseded_reason || '')} · ${formatFileSize(r.size_bytes || 0)}</span></span>
+      <a href="/api/sample-files/${encodeURIComponent(ref)}/${encodeURIComponent(r.file_id)}/download" style="color:var(--wf-navy)" title="Download"><i class="ti ti-download"></i></a></div>`).join('') : 'No earlier versions.';
+  } catch (e) { body.textContent = 'Could not load the earlier versions.'; }
+}
+function _adminFiClearScope() { window._admFiScope = null; _adminFileInventoryReloadFromFilterChange(); }
+function _adminFiShowHistoryOf(ref, cat, name) { window._admFiScope = { workpaperExact: ref, versionOf: name, category: cat }; const s = document.getElementById('adm-fi-versions'); if (s) s.value = 'historical'; _adminFileInventoryReloadFromFilterChange(); }
+
+
+// The three burn-in styles, now each followed by the summary page of the E/F/R items linked to that sample file.
+async function _burnAnnotationsForFileFromResults(PDFLib, fileBytes, fileName, wpResults, attributes, ref) {
+  const out = await _burnAnnotationsForFileFromResults_core(PDFLib, fileBytes, fileName, wpResults, attributes, ref);
+  return out ? await _appendEfrSummaryPage(PDFLib, out, ref, fileName, wpResults) : out;
+}
+async function _burnAnnotationsForFileFromResultsGrouped(PDFLib, fileBytes, fileName, wpResults, attributes, ref) {
+  const out = await _burnAnnotationsForFileFromResultsGrouped_core(PDFLib, fileBytes, fileName, wpResults, attributes, ref);
+  return out ? await _appendEfrSummaryPage(PDFLib, out, ref, fileName, wpResults) : out;
+}
+async function _formFieldAnnotationsForFileFromResults(PDFLib, fileBytes, fileName, wpResults, attributes, ref) {
+  const out = await _formFieldAnnotationsForFileFromResults_core(PDFLib, fileBytes, fileName, wpResults, attributes, ref);
+  return out ? await _appendEfrSummaryPage(PDFLib, out, ref, fileName, wpResults) : out;
+}
+
 async function exportToXlsx(attachOnly = false) {
   if (!window.XLSX) {
     await new Promise((resolve, reject) => {
@@ -36211,6 +36724,8 @@ async function exportToXlsx(attachOnly = false) {
 
   const ref  = getWPRef();
   const wp   = WORKPAPERS[currentWPIndex];
+
+  const _exportFp = _xlsxContentFingerprint(ref); // what this file is built from, saved on Attach to spot later changes
 
   // M-Template-Short gets its own, genuinely different export layout —
   // this branch is the actual fix for the reported bug: this function
@@ -36280,7 +36795,8 @@ async function exportToXlsx(attachOnly = false) {
           r.title.toLowerCase().includes(al) || al.includes(r.title.toLowerCase())
         );
       }
-      const tick  = match ? (TICK[match.result] || '–') : '–';
+      const _ec = _expCell(ref, ai, fi, match);
+      const tick  = (match || _ec.result) ? (TICK[_ec.result] || '–') : '–';
       const exRef = exMap[`${fi}-${ai}`] ? ` [${exMap[`${fi}-${ai}`]}]` : '';
       attrCells.push(tick + exRef);
     });
@@ -36333,7 +36849,7 @@ async function exportToXlsx(attachOnly = false) {
       // evidenced this particular attribute (match.sourceFile) — not
       // fileResult.fileName, which is the joined list of every file the
       // whole row was tested against.
-      wsData.push([exMap[key], fileResult.sampleDesc || `Sample ${fi + 1}`, match?.sourceFile || '', attr.title, match?.note || '']);
+      wsData.push([exMap[key], fileResult.sampleDesc || `Sample ${fi + 1}`, match?.sourceFile || '', attr.title, _expCell(ref, ai, fi, match).note]);
     });
   });
 
@@ -36377,7 +36893,7 @@ async function exportToXlsx(attachOnly = false) {
   XLSX.utils.book_append_sheet(wb, ws, 'Results');
 
   // ── Detailed Notes sheet ──
-  const noteRows = [['Sample', 'File', 'Attr #', 'Attribute', 'Result', 'Notes', 'Sample File Page #', 'Sample File Section', 'Paragraph #']];
+  const noteRows = [['Sample', 'File', 'Attr #', 'Attribute', 'Result', 'Notes', 'Sample File Page #', 'Sample File Section', 'Paragraph #', 'Changed from (original AI result)']];
   for (const fileResult of analysisResults) {
     for (const r of fileResult.results) {
       const attrMatch = attributes.find(a => a.title === r.title) ||
@@ -36386,16 +36902,18 @@ async function exportToXlsx(attachOnly = false) {
       // "Sample" is the row being tested; "File" is the specific file that
       // evidenced this attribute (r.sourceFile), not fileResult.fileName —
       // the joined list of every file the whole row was tested against.
+      const _e = _expCell(ref, attributes.indexOf(attrMatch), analysisResults.indexOf(fileResult), r);
       noteRows.push([
         fileResult.sampleDesc || '',
         r.sourceFile || '',
         attrRef,
         r.title,
-        TICK_LABEL[r.result] || r.result,
-        r.note || '',
+        TICK_LABEL[_e.result] || _e.result,
+        _e.note,
         r.page || '',
         r.section || '',
         r.paragraph || '',
+        _e.changed ? (TICK_LABEL[r.result] || r.result) : '',
       ]);
     }
   }
@@ -36416,6 +36934,8 @@ async function exportToXlsx(attachOnly = false) {
   const wsMeta = XLSX.utils.aoa_to_sheet(meta);
   wsMeta['!cols'] = [{ wch: 24 }, { wch: 40 }];
   XLSX.utils.book_append_sheet(wb, wsMeta, 'Metadata');
+  const _itemsAoa = _expItemsRows(ref);
+  if (_itemsAoa.length > 1) XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(_itemsAoa), 'Exceptions & Findings');
 
   // Download
   // Build filename: WP-YEAR-SEQ_TestResults_YYYYMMDD_HHMM
@@ -36431,7 +36951,7 @@ async function exportToXlsx(attachOnly = false) {
     + String(now.getDate()).padStart(2, '0');
   const timeStr = String(now.getHours()).padStart(2, '0')
     + String(now.getMinutes()).padStart(2, '0');
-  const filename = `WP-${auditYear}-${seqNum}_TestResults_${dateStr}_${timeStr}.xlsx`;
+  const filename = window._xlsxAutoName || `WP-${auditYear}-${seqNum}_TestResults_${dateStr}_${timeStr}.xlsx`;
 
   // ── Build the blob once — used for either download or attach ──
   const xlsxBlob = new Blob(
@@ -36448,6 +36968,7 @@ async function exportToXlsx(attachOnly = false) {
     setTimeout(() => URL.revokeObjectURL(url), 2000);
     const _as3 = document.getElementById('analysis-status');
     if (_as3) _as3.textContent = 'Download started.';
+    _xlsxReleaseAttachedIfCurrent(ref); // the attached copy matches what was just downloaded
   }
 
   // ── Also auto-download commentary .txt if any commentary exists ──
@@ -36455,7 +36976,7 @@ async function exportToXlsx(attachOnly = false) {
     .filter(r => r.commentary?.trim())
     .map(r => `FILE: ${r.fileName}\n${'─'.repeat(60)}\n${r.commentary.trim()}`);
 
-  if (commentaryEntries.length) {
+  if (commentaryEntries.length && !window._xlsxAuto) {
     const header = [
       `WAVEFIRE AUDIT — CLAUDE ANALYSIS COMMENTARY`,
       `${'═'.repeat(60)}`,
@@ -36494,7 +37015,7 @@ async function exportToXlsx(attachOnly = false) {
     // unused, naming pattern (WP-{year}-{seq}_TestResults_{date}_{time}.xlsx)
     // so a reloaded entry is still recognized as a prior version.
     const _isGeneratedTestResultsName = (n) => /^WP-.+_TestResults_\d{8}_\d{4}\.xlsx$/i.test(n || '');
-    const priorVersions = inMemoryFiles[ref].workpaper
+    const priorVersions = window._xlsxAuto ? [] : inMemoryFiles[ref].workpaper
       .map((f, idx) => ({ ...f, idx }))
       .filter(f => f._isAnalysisExport || _isGeneratedTestResultsName(f.name));
 
@@ -36528,7 +37049,9 @@ async function exportToXlsx(attachOnly = false) {
         })(),
         _isAnalysisExport: true, // tags this as a generated test-results workpaper, so a future Attach can find and offer to clean up prior ones
       };
-      inMemoryFiles[ref].workpaper.push(entry);
+      // Same name = same file: replace it in place (an automatic update, or two attaches in the same minute).
+      const _sameIdx = inMemoryFiles[ref].workpaper.findIndex(f => f.name === filename);
+      if (_sameIdx >= 0) { entry.fileId = inMemoryFiles[ref].workpaper[_sameIdx].fileId; inMemoryFiles[ref].workpaper.splice(_sameIdx, 1, entry); } else inMemoryFiles[ref].workpaper.push(entry);
       refreshFileList(ref, 'workpaper');
 
       // Real, confirmed fix — previously this only ever pushed into the
@@ -36536,6 +37059,7 @@ async function exportToXlsx(attachOnly = false) {
       // does get persisted via this same helper. The file was silently
       // lost on reload, and never downloadable from the file server.
       await _persistSampleFileToBackend(ref, entry, 'Wavefire', 'workpaper');
+      _xlsxRecordExport(ref, filename, _exportFp);
       refreshFileList(ref, 'workpaper');
 
       // Show a brief confirmation in the modal status (only present when
@@ -36543,7 +37067,7 @@ async function exportToXlsx(attachOnly = false) {
       // the Testwork Grid's buttons, which show their own feedback).
       const _as3 = document.getElementById('analysis-status'); if(_as3) _as3.textContent =
         'Added to Attached Workpaper Files.';
-      const _ab = document.getElementById('attach-xlsx-btn');
+      const _ab = window._xlsxAuto ? null : document.getElementById('attach-xlsx-btn');
       if (_ab) { _ab.innerHTML = '<i class="ti ti-check"></i> Added!'; _ab.disabled = true; }
     };
 
@@ -38057,6 +38581,7 @@ function markFileReviewed(key, fileName) {
   const ref = getWPRef();
   const fileLabel = fileName ? `${fileName} · ` : '';
   logEvent(ref, `REVIEWED - ${fileLabel}${reviewerName} ${date} at ${time}${prev ? ' (updated)' : ''}`);
+  try { ['sample', 'workpaper'].forEach(b => { const f = (inMemoryFiles[ref] && inMemoryFiles[ref][b] || []).find(x => x.name === fileName); if (f) _markFileReleased(ref, f, 'reviewed', b); }); } catch (e) {}
   applyReviewedState(key);
 }
 
@@ -38650,6 +39175,8 @@ async function _persistSampleFileToBackend(ref, entry, uploaderName, fileCategor
     formData.append('filename', entry.name);
     formData.append('uploadedBy', uploaderName);
     formData.append('fileCategory', fileCategory || 'sample');
+    // Generated files that were released (downloaded, reviewed, signed off, saved) are kept as a version when replaced.
+    if (uploaderName === 'Wavefire') formData.append('archiveIfReleased', 'true');
     // Sends the entry's own real provenance, if it has any — completes
     // the actual, durable fix: previously this field existed only in
     // browser memory and was never sent to the backend at all, so even
@@ -38666,6 +39193,10 @@ async function _persistSampleFileToBackend(ref, entry, uploaderName, fileCategor
     }
     const saved = await res.json();
     entry.fileId = saved.file_id; // links this in-memory entry to its durable backend record
+    if (uploaderName === 'Wavefire') {
+      try { if (fileCategory !== 'workpaper') _annRecordFpAfterPersist(ref, entry); } catch (fpE) {}
+      if (saved.version_kept) _loadFileVersionInfo(ref); else if (_fileVersionInfo[ref]) { const k = (fileCategory === 'workpaper' ? 'workpaper' : 'sample') + '|' + entry.name; delete _fileVersionInfo[ref].released[k]; }
+    }
     // Real, new, per pass-fail-override-and-sync-plan.md Part 8 — records
     // the exact byte-fingerprint of every WaveFire-authored annotated
     // file at the moment it's written, so a later "Reconcile PDF to
@@ -38788,6 +39319,7 @@ async function _loadSampleFilesFromBackend(ref) {
         _annotatedFrom: f.annotated_from || null,
       });
     });
+    _annFilesLoaded[ref] = true;
     refreshFileList(ref, 'sample');
     refreshFileList(ref, 'workpaper');
   } catch(e) {
@@ -38950,14 +39482,18 @@ function refreshFileList(ref, bucket) {
       const staticRows = wpData.map(f => fileRowHtml(f.icon, f.name, f.meta, false, null, null, null)).join('');
       const dynRows    = memFiles.map((f,i) => {
         const verb = f.uploadedBy === 'Wavefire' ? 'Generated by' : 'Uploaded by';
+        const staleTag = f.uploadedBy === 'Wavefire' ? ` <span class="xlsx-stale-badge" data-fname="${escAttr(f.name)}" style="display:none;color:#b45309;font-weight:600" title="Something in this workpaper changed after this file was generated — results, explanations, samples, attributes, or exceptions, findings and recommendations."><i class="ti ti-alert-triangle" style="font-size:11px"></i> Out of date — <a onclick="exportToXlsx(true)" style="cursor:pointer;text-decoration:underline">update</a></span>` : '';
         const meta = `${f.name.split('.').pop().toUpperCase()} · ${f.size} · ${verb} ${f.uploadedBy} on ${f.uploadedOn}`;
         const safeName = f.name.replace(/'/g, "\\'");
         return fileRowHtml(getFileIcon(f.file), f.name, meta,
           true, `promptDelete('${ref}','workpaper',${i},'${safeName}')`, null,
           `downloadMemFile('${ref}','workpaper',${i})`,
-          `previewMemFile('${ref}','workpaper',${i})`);
+          `previewMemFile('${ref}','workpaper',${i})`,
+          staleTag + _versionLinksHtml(ref, 'workpaper', f),
+          f._regen ? ' <span class="regen-hourglass" title="Updating this file…" style="color:#b45309"><i class="ti ti-hourglass-high"></i></span>' : '');
       }).join('');
       fileList.innerHTML = staticRows + dynRows;
+      _xlsxStaleRefresh(ref);
     }
   } else {
     // Sample files: only in-memory PDFs
@@ -39017,6 +39553,7 @@ function refreshFileList(ref, bucket) {
         </div>`;
       };
 
+      const _staleMemo = new Map();
       const dynRows = ['original', 'annotated'].map(catKey => {
         const list = categorized[catKey];
         if (!list.length) return ''; // no discreet header for a category with nothing in it
@@ -39053,8 +39590,8 @@ function refreshFileList(ref, bucket) {
             </div>
             <div class="file-icon" style="color:${getSampleFileColor(f.name)};margin-top:2px"><i class="ti ${getFileIcon(f.file)}"></i></div>
             <div style="min-width:0;margin-right:6px">
-              <div class="file-name">${storageDot}${f.name}${originalBadge}</div>
-              <div class="file-meta" style="line-height:1.4">${meta}</div>
+              <div class="file-name">${storageDot}${f.name}${originalBadge}${_nameBadgesHtml(ref, f, _annIsStaleEntry(ref, f, _staleMemo))}</div>
+              <div class="file-meta" style="line-height:1.4">${meta}${_versionLinksHtml(ref, 'sample', f)}</div>
             </div>
             <button onclick="previewMemFile('${safeRef}','sample',${i})" title="Preview file"
               style="background:none;border:none;cursor:pointer;color:var(--text-tertiary);
@@ -39120,7 +39657,7 @@ function refreshFileList(ref, bucket) {
   });
 }
 
-function fileRowHtml(icon, name, meta, isDynamic, deleteCall, iconColor, downloadCall, previewCall) {
+function fileRowHtml(icon, name, meta, isDynamic, deleteCall, iconColor, downloadCall, previewCall, metaHtml, badgesHtml) {
   const colorStyle = iconColor ? `style="color:${iconColor}"` : '';
   const dlCall = downloadCall || '';
   const dlBtn = dlCall
@@ -39148,8 +39685,8 @@ function fileRowHtml(icon, name, meta, isDynamic, deleteCall, iconColor, downloa
   return `<div class="file-row" style="align-items:flex-start" id="frow-${reviewKey}">
     <div class="file-icon" ${colorStyle} style="margin-top:2px"><i class="ti ${icon}"></i></div>
     <div style="min-width:0;margin-right:8px">
-      <div class="file-name">${escHtml(name)}</div>
-      <div class="file-meta">${escHtml(meta)}</div>
+      <div class="file-name">${escHtml(name)}${badgesHtml || ''}</div>
+      <div class="file-meta">${escHtml(meta)}${metaHtml || ''}</div>
     </div>
     ${prevBtn}
     <div style="flex:1"></div>
@@ -39214,6 +39751,7 @@ async function downloadMemFile(ref, bucket, idx) {
   const entry = inMemoryFiles[ref]?.[bucket]?.[idx];
   if (!entry?.file) return;
   const bytes = await entry.file.arrayBuffer();
+  _markFileReleased(ref, entry, 'downloaded', bucket === 'workpaper' ? 'workpaper' : 'sample');
   const blob  = new Blob([bytes], { type: entry.type || entry.file.type || 'application/octet-stream' });
   const url = URL.createObjectURL(blob);
   const a = document.createElement('a');

@@ -1836,6 +1836,47 @@ async function initDB() {
         `);
         console.log('DB: workpaper_item_counter ready');
       } catch (icErr) { console.warn('DB: workpaper_item_counter table skipped:', icErr.message); }
+      // The attached Testwork results .xlsx is a snapshot. This remembers which file was generated last and a
+      // fingerprint of the workpaper content it was built from, so the app can tell when it has gone out of date.
+      try {
+        await pool.query(`
+          CREATE TABLE IF NOT EXISTS workpaper_export_state (
+            tenant_id    TEXT NOT NULL,
+            workpaper_id UUID NOT NULL REFERENCES workpapers(id) ON DELETE CASCADE,
+            file_name    TEXT NOT NULL,
+            fingerprint  TEXT NOT NULL,
+            generated_by TEXT,
+            generated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+            PRIMARY KEY (tenant_id, workpaper_id)
+          );
+        `);
+        console.log('DB: workpaper_export_state ready');
+      } catch (esErr) { console.warn('DB: workpaper_export_state table skipped:', esErr.message); }
+      // File history: when a generated file is replaced after it was "released" (downloaded, reviewed, signed off or
+      // explicitly saved as a version), the file being replaced is kept as an archived row linked to the current one.
+      try {
+        await pool.query(`ALTER TABLE sample_files ADD COLUMN IF NOT EXISTS version_of TEXT`);
+        await pool.query(`ALTER TABLE sample_files ADD COLUMN IF NOT EXISTS version_no INTEGER`);
+        await pool.query(`ALTER TABLE sample_files ADD COLUMN IF NOT EXISTS superseded_at TIMESTAMPTZ`);
+        await pool.query(`ALTER TABLE sample_files ADD COLUMN IF NOT EXISTS superseded_reason TEXT`);
+        await pool.query(`ALTER TABLE sample_files ADD COLUMN IF NOT EXISTS released_at TIMESTAMPTZ`);
+        await pool.query(`ALTER TABLE sample_files ADD COLUMN IF NOT EXISTS released_reason TEXT`);
+        await pool.query(`ALTER TABLE sample_files ADD COLUMN IF NOT EXISTS released_by TEXT`);
+        await pool.query(`CREATE INDEX IF NOT EXISTS idx_sample_files_version_of ON sample_files (tenant_id, ref, version_of) WHERE version_of IS NOT NULL`);
+        // What each generated annotated PDF was last built from, so a stale one can be spotted and rebuilt.
+        await pool.query(`
+          CREATE TABLE IF NOT EXISTS file_regen_state (
+            tenant_id     TEXT NOT NULL,
+            ref           TEXT NOT NULL,
+            file_category TEXT NOT NULL DEFAULT 'sample',
+            filename      TEXT NOT NULL,
+            fingerprint   TEXT NOT NULL,
+            updated_at    TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+            PRIMARY KEY (tenant_id, ref, file_category, filename)
+          );
+        `);
+        console.log('DB: sample_files version/release columns and file_regen_state ready');
+      } catch (vhErr) { console.warn('DB: file version history columns skipped:', vhErr.message); }
       // Copy any data from a legacy "desc" column if it still exists
       const col = await pool.query(`
         SELECT column_name FROM information_schema.columns
@@ -5981,8 +6022,22 @@ app.get('/api/admin/file-inventory', async (req, res) => {
     // shows by default, including archived, since an admin auditing
     // storage usage likely wants to see everything that actually exists.
     // showArchived=false is the one, real, explicit way to hide them.
+    // Earlier versions are stored as archived rows, so "hide archived" must not hide them when they were asked for.
     if (req.query.showArchived === 'false') {
-      conditions.push(`sf.archived = false`);
+      if (req.query.versions === 'historical' || req.query.versionOf) { /* history was asked for explicitly */ }
+      else if (req.query.versions === 'all') conditions.push(`(sf.archived = false OR sf.version_of IS NOT NULL)`);
+      else conditions.push(`sf.archived = false`);
+    }
+    // Versions: 'current' hides historical versions, 'historical' shows only them, anything else shows both.
+    if (req.query.versions === 'current') conditions.push(`sf.version_of IS NULL`);
+    else if (req.query.versions === 'historical') conditions.push(`sf.version_of IS NOT NULL`);
+    if (req.query.versionOf) {
+      params.push(req.query.versionOf);
+      conditions.push(`sf.version_of = $${params.length}`);
+    }
+    if (req.query.workpaperExact) {
+      params.push(req.query.workpaperExact);
+      conditions.push(`sf.ref = $${params.length}`);
     }
 
     const whereClause = conditions.join(' AND ');
@@ -5996,6 +6051,8 @@ app.get('/api/admin/file-inventory', async (req, res) => {
     const { rows } = await pool.query(
       `SELECT sf.file_id, sf.filename, sf.file_category, sf.content_type, sf.size_bytes,
               sf.uploaded_by, sf.archived, sf.annotated_from, sf.date_created, sf.date_updated,
+              sf.version_of, sf.version_no, sf.superseded_at, sf.superseded_reason, sf.released_at, sf.released_reason,
+              (SELECT COUNT(*)::int FROM sample_files h WHERE h.tenant_id = sf.tenant_id AND h.ref = sf.ref AND h.file_category = sf.file_category AND h.version_of = sf.filename) AS history_count,
               sf.ref AS workpaper_ref, w.audit_name
        FROM sample_files sf
        LEFT JOIN workpapers w ON w.tenant_id = sf.tenant_id AND w.ref = sf.ref
@@ -7151,6 +7208,36 @@ app.put('/api/workpapers/:ref/exceptions/:itemRef', async (req, res) => {
   }
 });
 
+app.get('/api/workpapers/:ref/export-state', async (req, res) => {
+  if (!pool) return res.status(503).json({ error: 'No database' });
+  try {
+    const wpId = await _resolveWorkpaperId(req.currentTenantId, req.params.ref);
+    if (!wpId) return res.status(404).json({ error: 'Workpaper not found: ' + req.params.ref });
+    const r = await pool.query('SELECT file_name, fingerprint, generated_by, generated_at FROM workpaper_export_state WHERE tenant_id=$1 AND workpaper_id=$2', [req.currentTenantId, wpId]);
+    if (!r.rows.length) return res.json({});
+    const x = r.rows[0];
+    res.json({ fileName: x.file_name, fingerprint: x.fingerprint, generatedBy: x.generated_by, generatedAt: x.generated_at });
+  } catch (err) { return fail(res, err, 'GET /api/workpapers/:ref/export-state:'); }
+});
+app.put('/api/workpapers/:ref/export-state', async (req, res) => {
+  if (!pool) return res.status(503).json({ error: 'No database' });
+  const b = req.body || {};
+  if (typeof b.fileName !== 'string' || !b.fileName || b.fileName.length > 300 || typeof b.fingerprint !== 'string' || !b.fingerprint || b.fingerprint.length > 200) {
+    return res.status(400).json({ error: 'fileName and fingerprint are required' });
+  }
+  try {
+    const wpId = await _resolveWorkpaperId(req.currentTenantId, req.params.ref);
+    if (!wpId) return res.status(404).json({ error: 'Workpaper not found: ' + req.params.ref });
+    const who = req.currentUser ? (req.currentUser.user_id || req.currentUser.login_id || null) : null;
+    await pool.query(
+      `INSERT INTO workpaper_export_state (tenant_id, workpaper_id, file_name, fingerprint, generated_by, generated_at)
+       VALUES ($1,$2,$3,$4,$5,NOW())
+       ON CONFLICT (tenant_id, workpaper_id) DO UPDATE SET file_name=EXCLUDED.file_name, fingerprint=EXCLUDED.fingerprint, generated_by=EXCLUDED.generated_by, generated_at=NOW()`,
+      [req.currentTenantId, wpId, b.fileName, b.fingerprint, who]);
+    res.json({ ok: true });
+  } catch (err) { return fail(res, err, 'PUT /api/workpapers/:ref/export-state:'); }
+});
+
 // The number the next new item on this workpaper will get (for the header of the New item window; the number
 // is only really taken when the item is saved).
 app.get('/api/workpapers/:ref/exceptions/next-number', async (req, res) => {
@@ -8078,11 +8165,24 @@ app.post('/api/sample-files/:ref', sampleFileUpload.single('file'), async (req, 
     // explicit confirmation — a real "summary.pdf" sample file and a
     // real "summary.pdf" workpaper file are two, real, genuinely
     // distinct rows, not a real conflict with each other.
-    const { rows: existingRows } = await pool.query(
-      'SELECT bucket_key FROM sample_files WHERE tenant_id=$1 AND ref=$2 AND filename=$3 AND file_category=$4',
-      [req.currentTenantId, ref, filename, fileCategory]
-    );
+    let existingRows;
+    try {
+      ({ rows: existingRows } = await pool.query(
+        `SELECT bucket_key, content_type, size_bytes, uploaded_by, annotated_from, archived, released_at, released_reason, date_created
+         FROM sample_files WHERE tenant_id=$1 AND ref=$2 AND filename=$3 AND file_category=$4`,
+        [req.currentTenantId, ref, filename, fileCategory]
+      ));
+    } catch (selErr) {
+      if (selErr.code !== '42703') throw selErr;
+      ({ rows: existingRows } = await pool.query(
+        'SELECT bucket_key FROM sample_files WHERE tenant_id=$1 AND ref=$2 AND filename=$3 AND file_category=$4',
+        [req.currentTenantId, ref, filename, fileCategory]
+      ));
+    }
     const oldBucketKey = existingRows[0]?.bucket_key || null;
+    // Only a file that was "released" since it was generated is kept when it is replaced; anything else is simply overwritten.
+    const archiveIfReleased = req.body.archiveIfReleased === 'true';
+    const priorToKeep = (archiveIfReleased && existingRows[0] && existingRows[0].released_at && !existingRows[0].archived) ? existingRows[0] : null;
 
     const bucketKey = _buildBucketKey(req.currentTenantId, ref, filename);
     await uploadFileToStorage(bucketKey, req.file.buffer, req.file.mimetype);
@@ -8171,18 +8271,136 @@ app.post('/api/sample-files/:ref', sampleFileUpload.single('file'), async (req, 
       }
     }
 
+    // Keep the released file being replaced as an archived history row that takes over its stored object, and clear
+    // the release mark on the new current file (it has not been released yet).
+    let historyKept = false, historyVersionNo = null;
+    if (priorToKeep && oldBucketKey && oldBucketKey !== bucketKey) {
+      try {
+        const dot = filename.lastIndexOf('.');
+        const stem = dot > 0 ? filename.slice(0, dot) : filename, ext = dot > 0 ? filename.slice(dot) : '';
+        const vr = await pool.query(
+          `SELECT COALESCE(MAX(version_no),0)+1 AS n FROM sample_files WHERE tenant_id=$1 AND ref=$2 AND file_category=$3 AND version_of=$4`,
+          [req.currentTenantId, ref, fileCategory, filename]);
+        let n = parseInt(vr.rows[0].n, 10);
+        for (let attempt = 0; attempt < 5 && !historyKept; attempt++, n++) {
+          const ins = await pool.query(
+            `INSERT INTO sample_files (tenant_id, ref, workpaper_id, filename, bucket_key, content_type, size_bytes, bucket_name, uploaded_by, annotated_from, file_category, archived, date_created, date_updated, version_of, version_no, superseded_at, superseded_reason)
+             VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,true,$12,NOW(),$13,$14,NOW(),$15)
+             ON CONFLICT (tenant_id, ref, filename, file_category) DO NOTHING RETURNING file_id`,
+            [req.currentTenantId, ref, wpId, `${stem} (v${n})${ext}`, oldBucketKey, priorToKeep.content_type, priorToKeep.size_bytes, STORAGE_BUCKET,
+             priorToKeep.uploaded_by, priorToKeep.annotated_from || null, fileCategory, priorToKeep.date_created, filename, n, priorToKeep.released_reason || 'released']);
+          if (ins.rows.length) { historyKept = true; historyVersionNo = n; }
+        }
+      } catch (histErr) { console.error('[sample-files] Could not keep the replaced file as a version:', histErr.message); }
+    }
+    try {
+      if (rows[0] && rows[0].file_id) await pool.query(`UPDATE sample_files SET released_at=NULL, released_reason=NULL, released_by=NULL WHERE file_id=$1`, [rows[0].file_id]);
+    } catch (relErr) { if (relErr.code !== '42703') console.error('[sample-files] Could not clear release mark:', relErr.message); }
+
     // Now that the new object and the database row are both confirmed
     // good, clean up the old object — best-effort; a failure here doesn't
     // fail the whole upload, since the new file is already correctly
     // stored and recorded.
-    if (oldBucketKey && oldBucketKey !== bucketKey) {
+    if (oldBucketKey && oldBucketKey !== bucketKey && !historyKept) {
       deleteFileFromStorage(oldBucketKey).catch(function(e){
         console.error('[sample-files] Could not clean up old object', oldBucketKey, ':', e.message);
       });
     }
 
-    res.json(rows[0]);
+    res.json({ ...rows[0], version_kept: historyKept ? historyVersionNo : null });
   } catch(err) { return fail(res, err, 'POST /api/sample-files/:ref:'); }
+});
+
+// ── File versions: release marks, history lookups, and what each generated PDF was built from ─────────────────────
+async function _sfRefFor(req) {
+  const wp = await _resolveWorkpaper(req.currentTenantId, req.params.ref);
+  return wp ? wp.ref : req.params.ref;
+}
+// Marks one file as released (downloaded, reviewed, explicitly saved as a version). The next time the app regenerates
+// that file, the released one is kept as a historical version instead of being overwritten.
+app.post('/api/sample-files/:ref/:fileId/released', async (req, res) => {
+  if (!pool) return res.status(503).json({ error: 'No database configured' });
+  try {
+    const ref = await _sfRefFor(req);
+    const reason = String(req.body.reason || 'released').slice(0, 60);
+    const { rows } = await pool.query(
+      `UPDATE sample_files SET released_at = COALESCE(released_at, NOW()), released_reason = COALESCE(released_reason, $4), released_by = COALESCE(released_by, $5)
+       WHERE tenant_id=$1 AND ref=$2 AND file_id=$3 AND archived=false AND version_of IS NULL RETURNING file_id, released_at, released_reason`,
+      [req.currentTenantId, ref, req.params.fileId, reason, String(req.body.by || '').slice(0, 120)]);
+    if (!rows.length) return res.status(404).json({ error: 'File not found' });
+    res.json(rows[0]);
+  } catch (err) { return fail(res, err, 'POST /api/sample-files/:ref/:fileId/released:'); }
+});
+// Sign-off: everything the app generated for this workpaper is now something someone relied on.
+app.post('/api/sample-files/:ref/release-all', async (req, res) => {
+  if (!pool) return res.status(503).json({ error: 'No database configured' });
+  try {
+    const ref = await _sfRefFor(req);
+    const reason = String(req.body.reason || 'signed off').slice(0, 60);
+    const r = await pool.query(
+      `UPDATE sample_files SET released_at = COALESCE(released_at, NOW()), released_reason = COALESCE(released_reason, $3), released_by = COALESCE(released_by, $4)
+       WHERE tenant_id=$1 AND ref=$2 AND archived=false AND version_of IS NULL AND uploaded_by='Wavefire'`,
+      [req.currentTenantId, ref, reason, String(req.body.by || '').slice(0, 120)]);
+    res.json({ ok: true, released: r.rowCount });
+  } catch (err) { return fail(res, err, 'POST /api/sample-files/:ref/release-all:'); }
+});
+// For the file lists: how many earlier versions each current file has, and which current files are released.
+app.get('/api/sample-files/:ref/version-info', async (req, res) => {
+  if (!pool) return res.json({ history: {}, released: {} });
+  try {
+    const ref = await _sfRefFor(req);
+    const h = await pool.query(
+      `SELECT file_category, version_of, COUNT(*)::int AS n FROM sample_files WHERE tenant_id=$1 AND ref=$2 AND version_of IS NOT NULL GROUP BY file_category, version_of`,
+      [req.currentTenantId, ref]);
+    const r = await pool.query(
+      `SELECT file_category, filename, released_reason FROM sample_files WHERE tenant_id=$1 AND ref=$2 AND archived=false AND version_of IS NULL AND released_at IS NOT NULL`,
+      [req.currentTenantId, ref]);
+    const history = {}, released = {};
+    h.rows.forEach(x => { history[x.file_category + '|' + x.version_of] = x.n; });
+    r.rows.forEach(x => { released[x.file_category + '|' + x.filename] = x.released_reason || 'released'; });
+    res.json({ history, released });
+  } catch (err) {
+    if (err.code === '42703' || err.code === '42P01') return res.json({ history: {}, released: {} });
+    return fail(res, err, 'GET /api/sample-files/:ref/version-info:');
+  }
+});
+// Earlier versions of one file, newest first.
+app.get('/api/sample-files/:ref/history', async (req, res) => {
+  if (!pool) return res.json([]);
+  try {
+    const ref = await _sfRefFor(req);
+    const { rows } = await pool.query(
+      `SELECT file_id, filename, version_no, superseded_at, superseded_reason, size_bytes, uploaded_by, date_created
+       FROM sample_files WHERE tenant_id=$1 AND ref=$2 AND file_category=$3 AND version_of=$4 ORDER BY version_no DESC`,
+      [req.currentTenantId, ref, req.query.category === 'workpaper' ? 'workpaper' : 'sample', String(req.query.file || '')]);
+    res.json(rows);
+  } catch (err) { return fail(res, err, 'GET /api/sample-files/:ref/history:'); }
+});
+app.get('/api/sample-files/:ref/regen-state', async (req, res) => {
+  if (!pool) return res.json([]);
+  try {
+    const ref = await _sfRefFor(req);
+    const { rows } = await pool.query(`SELECT file_category, filename, fingerprint FROM file_regen_state WHERE tenant_id=$1 AND ref=$2`, [req.currentTenantId, ref]);
+    res.json(rows);
+  } catch (err) {
+    if (err.code === '42P01') return res.json([]);
+    return fail(res, err, 'GET /api/sample-files/:ref/regen-state:');
+  }
+});
+app.put('/api/sample-files/:ref/regen-state', async (req, res) => {
+  if (!pool) return res.status(503).json({ error: 'No database configured' });
+  try {
+    const ref = await _sfRefFor(req);
+    const entries = Array.isArray(req.body.entries) ? req.body.entries.slice(0, 500) : [];
+    for (const e of entries) {
+      if (!e || !e.filename || !e.fingerprint) continue;
+      await pool.query(
+        `INSERT INTO file_regen_state (tenant_id, ref, file_category, filename, fingerprint, updated_at) VALUES ($1,$2,$3,$4,$5,NOW())
+         ON CONFLICT (tenant_id, ref, file_category, filename) DO UPDATE SET fingerprint=EXCLUDED.fingerprint, updated_at=NOW()`,
+        [req.currentTenantId, ref, e.category === 'workpaper' ? 'workpaper' : 'sample', String(e.filename), String(e.fingerprint).slice(0, 200)]);
+    }
+    res.json({ ok: true, saved: entries.length });
+  } catch (err) { return fail(res, err, 'PUT /api/sample-files/:ref/regen-state:'); }
 });
 
 app.get('/api/sample-files/:ref/:fileId/download', async (req, res) => {
