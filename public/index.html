@@ -4201,7 +4201,7 @@ Testwork Grid" to build a blank grid and record each result yourself.
           <div style="padding:6px 14px;font-size:11px;color:var(--text-secondary);display:none;align-items:center;gap:6px;border-bottom:0.5px solid var(--border-light);background:var(--bg-secondary)" id="exceptions-uploaded-legend"><strong style="font-size:13px;line-height:1">*</strong> this item was uploaded from template</div>
           <div class="sect-body" id="exceptions-scroll" style="padding:0 16px 18px 0;overflow:auto;max-height:72vh">
             <!-- Table header (sticky, so it stays in view while the rows scroll) -->
-            <div style="position:sticky;top:0;z-index:3;display:grid;grid-template-columns:36px 80px 44px 60px 130px 120px 1fr 190px 1fr 2fr 1fr 2fr 130px 80px 130px 140px 130px;gap:0;border-bottom:0.5px solid var(--border-light);background:var(--bg-secondary);min-width:2130px">
+            <div style="position:sticky;top:0;z-index:3;display:grid;grid-template-columns:36px 80px 44px 60px 130px 120px 1fr 190px 1fr 2fr 1fr 2fr 130px 80px 150px 130px 140px 130px;gap:0;border-bottom:0.5px solid var(--border-light);background:var(--bg-secondary);min-width:2280px">
               <div style="display:flex;align-items:center;justify-content:center;padding:7px 0">
                 <input type="checkbox" id="exceptions-select-all" onchange="toggleExceptionsSelectAll(this)" style="width:14px;height:14px;accent-color:var(--wf-navy);cursor:pointer" title="Select all">
               </div>
@@ -4218,12 +4218,13 @@ Testwork Grid" to build a blank grid and record each result yourself.
               <div style="font-size:10px;font-weight:600;text-transform:uppercase;letter-spacing:0.5px;color:var(--text-tertiary);padding:7px 10px">Management response</div>
               <div style="font-size:10px;font-weight:600;text-transform:uppercase;letter-spacing:0.5px;color:var(--text-tertiary);padding:7px 10px">Expected resolution</div>
               <div style="font-size:10px;font-weight:600;text-transform:uppercase;letter-spacing:0.5px;color:var(--text-tertiary);padding:7px 10px;text-align:center">Retested</div>
+              <div style="font-size:10px;font-weight:600;text-transform:uppercase;letter-spacing:0.5px;color:var(--text-tertiary);padding:7px 10px">Remediation effective date</div>
               <div style="font-size:10px;font-weight:600;text-transform:uppercase;letter-spacing:0.5px;color:var(--text-tertiary);padding:7px 10px">Disposition</div>
               <div style="font-size:10px;font-weight:600;text-transform:uppercase;letter-spacing:0.5px;color:var(--text-tertiary);padding:7px 10px">Disposition Type</div>
               <div style="font-size:10px;font-weight:600;text-transform:uppercase;letter-spacing:0.5px;color:var(--text-tertiary);padding:7px 10px">Disposition Status</div>
             </div>
             <!-- Exception rows -->
-            <div id="exceptions-rows" style="min-width:2130px">
+            <div id="exceptions-rows" style="min-width:2280px">
     <div style="display:grid;grid-template-columns:44px 60px 80px 60px 1fr 2fr 1fr 1fr 2fr 130px 80px 130px 140px 130px 60px;gap:0;border-bottom:0.5px solid var(--border-light)" class="exception-row">
       <div style="padding:6px 8px;border-bottom:0.5px solid var(--border-light);display:flex;align-items:flex-start;align-items:center;justify-content:center;font-size:12px;font-weight:600;color:var(--text-tertiary)">1</div><div style="padding:6px 8px;border-bottom:0.5px solid var(--border-light);display:flex;align-items:flex-start;align-items:center;justify-content:center;font-size:11px;color:var(--text-tertiary)">—</div><div style="padding:6px 8px;border-bottom:0.5px solid var(--border-light);display:flex;align-items:flex-start;align-items:center;justify-content:center;font-size:11px;color:var(--text-tertiary)">—</div><div style="padding:6px 8px;border-bottom:0.5px solid var(--border-light);display:flex;align-items:flex-start;align-items:center;justify-content:center;font-size:11px;color:var(--text-tertiary)">—</div>
       <div style="padding:6px 8px;border-bottom:0.5px solid var(--border-light);display:flex;align-items:flex-start;"><textarea rows="1" placeholder="Name…" style="width:100%;font-size:12px;font-family:inherit;color:var(--text-primary);background:transparent;border:none;outline:none;resize:none;line-height:1.5;" oninput="autoResizeTA(this);saveException('WP-2026-FIN-002',0,'name',this.value)" onfocus="this.style.background='var(--bg-secondary)'" onblur="this.style.background='transparent'">E1 - 1a: Contract</textarea></div>
@@ -12099,9 +12100,19 @@ const wpExceptions = {}; // { ref: [{num, name, desc, owner, mgmtResponse, resol
 // never drift into different numbering logic.
 const _EXC_STATUSES = ['Unassigned', 'Assigned', 'In Progress', 'Completed'];
 const _GRID_ITEM_PREFIX = { exception: 'E', finding: 'F', recommendation: 'R' };
+// One running number per workpaper, shared by exceptions, findings and recommendations (E1, F2, R3, R4...).
+// A number handed out is remembered for the session even if its item is deleted, so it is never reused; with a
+// backend the server keeps the authoritative never-decreasing counter.
+const _excHighWater = {};
+function _peekNextItemNum(ref) {
+  let m = _excHighWater[ref] || 0;
+  (wpExceptions[ref] || []).forEach(e => { m = Math.max(m, Number(e.num) || 0, Number(e.typeNum) || 0); });
+  return m + 1;
+}
 function _getNextTypeNum(ref, type) {
-  const existing = (wpExceptions[ref] || []).filter(e => (e.type || 'exception') === type);
-  return existing.length > 0 ? Math.max(...existing.map(e => e.typeNum || 0)) + 1 : 1;
+  const n = _peekNextItemNum(ref);
+  _excHighWater[ref] = n;
+  return n;
 }
 
 // Small 3-way choice prompt — Cancel (or clicking outside) adds nothing.
@@ -12146,34 +12157,16 @@ async function addGridItem() {
   const ref = getWPRef();
   if (!ref) return;
   if (!_guardWpEdit(ref)) return;
-  const type = await _promptGridItemType();
-  if (!type) return; // cancelled — nothing added
-  pushUndo();
-  if (!wpExceptions[ref]) wpExceptions[ref] = [];
-  // Real, confirmed fix — `num` must come from the same, real,
-  // ever-increasing max+1 sequence the Analyze-driven auto-populate
-  // block already uses (see _getNextExNum there), not a bare
-  // `.length + 1` — length-based numbering collides with an existing
-  // real `num` the moment a row anywhere in the middle has ever been
-  // deleted (the array shrinks, but higher `num` values already handed
-  // out don't). This also makes a manually-added item a genuine,
-  // real member of the same single numbering sequence Analyze-created
-  // items use, so its own `num` can never collide with theirs either.
-  const blank = { type, origin: 'entered', status: 'Unassigned', name: '', desc: '', owner: '', mgmtResponse: '', resolutionDate: '', retested: false, linkedFiles: [], disposition: '', dispositionType: '', dispositionStatus: '' };
-  // The server assigns #, type number and ref (so two people adding at once
-  // can't collide); without a backend, or if the call fails, number it
-  // locally as before and save the whole workpaper.
-  let item = await _excPersistAdd(ref, blank);
-  if (!item) {
-    const existing = wpExceptions[ref];
-    const num = existing.length > 0 ? Math.max(...existing.map(e => e.num || 0)) + 1 : 1;
-    const typeNum = _getNextTypeNum(ref, type);
-    item = Object.assign({ num, ref: `${_GRID_ITEM_PREFIX[type]}${typeNum}`, typeNum }, blank);
-    if (window._hasBackend) _excFallbackSave(ref);
-  }
-  wpExceptions[ref].push(item);
-  logEvent(ref, `#${item.num} (Ref ${item.ref}) added as a ${type}`);
-  renderExceptions(ref);
+  await _openNewItemModal(ref, {}); // nothing is saved until OK; Cancel adds nothing
+}
+// Opens the exception window for a brand-new item. Resolves the saved item, or null when cancelled. `cells` link the
+// new item to Testwork Grid cells; `type`, `name` and `desc` pre-fill those fields.
+function _openNewItemModal(ref, opts) {
+  opts = opts || {};
+  if (!ref || !_guardWpEdit(ref)) return Promise.resolve(null);
+  return new Promise(resolve => {
+    openExceptionModal(ref, -1, null, { isNew: true, cells: opts.cells || [], fields: { type: opts.type || '', name: opts.name || '', desc: opts.desc || '' }, resolve });
+  });
 }
 function addException() { return addGridItem(); }
 
@@ -12185,7 +12178,7 @@ function openExceptionFileDialog(ref, idx) {
   const wpNames   = [...staticWP.map(f => f.name), ...memWP.map(f => f.name)];
   const sfNames   = memSF.map(f => f.name);
 
-  const ex  = wpExceptions[ref]?.[idx];
+  const ex  = idx === -1 ? window._excDraftItem : wpExceptions[ref]?.[idx];
   const cur = new Set(ex?.linkedFiles || []);
 
   function sectionHtml(title, names) {
@@ -12214,7 +12207,7 @@ function openExceptionFileDialog(ref, idx) {
   overlay.innerHTML = `
     <div style="background:#fff;border-radius:10px;width:min(520px,95vw);max-height:80vh;display:flex;flex-direction:column;box-shadow:0 20px 48px rgba(0,0,0,0.22)">
       <div style="background:#39618b;color:#fff;padding:14px 18px;display:flex;align-items:center;justify-content:space-between;border-radius:10px 10px 0 0;flex-shrink:0">
-        <div style="font-size:14px;font-weight:600"><i class="ti ti-paperclip" style="margin-right:6px"></i>Link files to exception #${ex?.num || idx+1}</div>
+        <div style="font-size:14px;font-weight:600"><i class="ti ti-paperclip" style="margin-right:6px"></i>Link files to ${idx === -1 ? 'the new item' : 'exception #' + (ex?.num || idx+1)}</div>
         <button onclick="this.closest('.exc-file-overlay').remove()" style="background:rgba(255,255,255,0.15);border:none;cursor:pointer;color:#fff;width:26px;height:26px;border-radius:50%;display:flex;align-items:center;justify-content:center;font-size:14px">✕</button>
       </div>
       <div style="overflow-y:auto;flex:1">${listHTML}</div>
@@ -12232,16 +12225,18 @@ function openExceptionFileDialog(ref, idx) {
 function applyExceptionFiles(btn, ref, idx) {
   const overlay = btn.closest('.exc-file-overlay');
   const checked = Array.from(overlay.querySelectorAll('.exc-file-cb:checked')).map(cb => cb.value);
-  if (!wpExceptions[ref]?.[idx]) return;
-  const ex  = wpExceptions[ref][idx];
+  const draft = idx === -1;
+  const ex  = draft ? window._excDraftItem : wpExceptions[ref]?.[idx];
+  if (!ex) return;
   const old = (ex.linkedFiles || []).join('; ');
   const nw  = checked.join('; ');
-  if (old !== nw) {
+  if (old !== nw && !draft) {
     logChange(ref, `Exception #${ex.num} — Linked files`, old || '(none)', nw || '(none)');
   }
   ex.linkedFiles = checked;
   overlay.remove();
-  renderExceptions(ref);
+  if (!draft) renderExceptions(ref);
+  if (typeof window._excFilesApplied === 'function') window._excFilesApplied();
 }
 
 async function exportExceptions() {
@@ -12273,7 +12268,7 @@ async function exportExceptions() {
     [],                                                 // A5: blank
     // A6: column headers
     ['Master #', '#', 'Ref', 'Type', 'Status', 'Owner', 'Linked Cells', 'Attributes', 'Name', 'Description', 'Linked Files',
-     'Management Response', 'Expected Resolution Date', 'Retested', 'Retested By', 'Retested Date', 'Disposition', 'Disposition Type', 'Disposition Status'],
+     'Management Response', 'Expected Resolution Date', 'Retested', 'Retested By', 'Retested Date', 'Disposition', 'Disposition Type', 'Disposition Status', 'Remediation Effective Date'],
   ];
 
   // Data rows
@@ -12298,6 +12293,7 @@ async function exportExceptions() {
       ex.disposition   || '',
       ex.dispositionType   || '',
       ex.dispositionStatus || '',
+      ex.remediationDate || '',
     ]);
   });
 
@@ -12442,6 +12438,7 @@ function saveException(ref, idx, field, value) {
     owner:          'Exception owner',
     mgmtResponse:   'Management response',
     resolutionDate: 'Expected resolution date',
+    remediationDate: 'Remediation effective date',
     status:         'Status',
   };
   const label = FIELD_LABELS[field] || field;
@@ -12470,48 +12467,148 @@ function _excRowClick(ev, rowEl) {
   rowEl.style.background = 'rgba(37,99,235,0.14)';
   _excHi = ex;
 }
-function openExceptionModal(ref, idx, onDone) {
-  const item = (wpExceptions[ref] || [])[idx];
+function openExceptionModal(ref, idx, onDone, opts) {
+  const isNew = !!(opts && opts.isNew);
+  const finish = v => { if (isNew && opts.resolve) opts.resolve(v); };
+  const item = isNew
+    ? Object.assign({ type: '', origin: 'entered', status: 'Unassigned', name: '', desc: '', owner: '', mgmtResponse: '', resolutionDate: '', remediationDate: '', retested: false, linkedFiles: [], disposition: '', dispositionType: '', dispositionStatus: '' }, opts.fields || {}, { cells: _cellsClean(ref, opts.cells) })
+    : (wpExceptions[ref] || [])[idx];
   if (!item) return;
+  window._excDraftItem = isNew ? item : null;
   document.querySelectorAll('.exc-edit-overlay').forEach(el => el.remove());
   const TYPES = { exception: ['Exception', '#dc2626'], finding: ['Finding', '#d97706'], recommendation: ['Recommendation', '#1e40af'] };
-  const t0 = item.type || 'exception';
+  const t0 = isNew ? (item.type || '') : (item.type || 'exception');
   const fld = 'width:100%;box-sizing:border-box;font-size:12.5px;font-family:inherit;padding:6px 8px;border:1px solid var(--border);border-radius:6px;background:#fff;color:var(--text-primary)';
   const lab = txt => `<div style="font-size:10px;font-weight:600;color:var(--text-tertiary);text-transform:uppercase;letter-spacing:0.3px;margin-bottom:3px">${txt}</div>`;
   const opt = (v, cur, text) => `<option value="${escAttr(v)}" ${cur === v ? 'selected' : ''}>${escHtml(text === undefined ? v : text)}</option>`;
-  const linkedText = (() => { try { return _linkedCellsText(ref, item); } catch (e) { return ''; } })();
-  const files = _realLinkedFiles(ref, item);
   const overlay = document.createElement('div');
   overlay.className = 'exc-edit-overlay';
   overlay.style.cssText = 'position:fixed;inset:0;background:rgba(0,0,0,0.45);z-index:10050;display:flex;align-items:center;justify-content:center';
   overlay.innerHTML = `<div class="xm-box" style="background:var(--bg-primary);border-radius:var(--radius-lg);width:min(760px,96vw);max-height:92vh;display:flex;flex-direction:column;box-shadow:0 20px 48px rgba(0,0,0,0.25);resize:both;overflow:hidden;min-width:420px;min-height:320px">
     <div class="xm-head" style="background:var(--wf-navy);color:#fff;padding:14px 18px;border-radius:var(--radius-lg) var(--radius-lg) 0 0;flex-shrink:0;cursor:move;user-select:none">
-      <div class="xm-title" style="font-size:14px;font-weight:600">${escHtml(item.ref || '')} — ${escHtml(TYPES[t0][0])}</div>
-      <div style="font-size:11px;opacity:0.75;margin-top:2px">#${escHtml(String(item.num ?? ''))}${item.masterNum ? ' · Master #' + escHtml(String(item.masterNum)) : ''}</div>
+      <div class="xm-title" style="font-size:14px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${escHtml(item.ref || '')}${item.name ? ' — ' + escHtml(item.name) : ''}</div>
+      ${isNew ? '<div style="font-size:11px;opacity:0.75;margin-top:2px">The number is assigned when you click OK.</div>' : ''}
+      ${item.masterNum ? `<div style="font-size:11px;opacity:0.75;margin-top:2px">Master #${escHtml(String(item.masterNum))}</div>` : ''}
+      <div class="xm-cellsline" style="font-size:11px;margin-top:3px;display:flex;align-items:center;gap:6px;min-height:16px"></div>
     </div>
     <div style="padding:16px 18px;overflow-y:auto;flex:1;min-height:0;display:grid;grid-template-columns:1fr 1fr;gap:12px 16px;align-content:start">
-      <div>${lab('Type')}<select class="xm-type" style="${fld}">${Object.entries(TYPES).map(([k, v]) => opt(k, t0, v[0])).join('')}</select></div>
-      <div>${lab('Status')}<select class="xm-status" style="${fld}">${_EXC_STATUSES.map(st => opt(st, item.status || 'Unassigned')).join('')}</select></div>
-      <div style="grid-column:1/3">${lab('Name')}<input class="xm-name" type="text" value="${escAttr(item.name || '')}" placeholder="Name…" style="${fld}"></div>
+      <div>${lab('Type')}<select class="xm-type" style="${fld}">${isNew ? '<option value="">— Select —</option>' : ''}${Object.entries(TYPES).map(([k, v]) => opt(k, t0, v[0])).join('')}</select></div>
+      <div>${lab('Name')}<input class="xm-name" type="text" value="${escAttr(item.name || '')}" placeholder="Name…" style="${fld}"></div>
+      <div style="grid-column:1/3">${lab('Status')}<select class="xm-status" style="${fld}">${_EXC_STATUSES.map(st => opt(st, item.status || 'Unassigned')).join('')}</select></div>
       <div style="grid-column:1/3">${lab('Description')}<textarea class="xm-desc" rows="4" placeholder="Describe the item…" style="${fld};resize:vertical">${escHtml(item.desc || '')}</textarea></div>
-      <div>${lab('Owner')}<input class="xm-owner" type="text" value="${escAttr(item.owner || '')}" placeholder="Owner…" style="${fld}"></div>
+      <div style="grid-column:1/3">${lab('Owner')}<input class="xm-owner" type="text" value="${escAttr(item.owner || '')}" placeholder="Owner…" style="${fld}"></div>
       <div>${lab('Expected resolution')}<input class="xm-date" type="date" value="${escAttr(item.resolutionDate || '')}" style="${fld}"></div>
+      <div></div>
       <div style="grid-column:1/3">${lab('Management response')}<textarea class="xm-mgmt" rows="3" placeholder="Management response…" style="${fld};resize:vertical">${escHtml(item.mgmtResponse || '')}</textarea></div>
-      <div style="grid-column:1/3"><label style="display:flex;align-items:center;gap:8px;font-size:12.5px;cursor:pointer"><input class="xm-retested" type="checkbox" ${item.retested ? 'checked' : ''} style="width:15px;height:15px;accent-color:var(--wf-navy)"> Retested</label>
-        ${item.retested && item.retestedBy ? `<div style="font-size:11px;color:var(--text-tertiary);margin:3px 0 0 23px">${escHtml(item.retestedBy)} · ${escHtml(item.retestedDate || '')}</div>` : ''}</div>
+      <div style="align-self:end"><label style="display:flex;align-items:center;gap:8px;font-size:12.5px;cursor:pointer;padding:6px 0"><input class="xm-retested" type="checkbox" ${item.retested ? 'checked' : ''} style="width:15px;height:15px;accent-color:var(--wf-navy)"> Retested</label>
+        ${item.retested && item.retestedBy ? `<div style="font-size:11px;color:var(--text-tertiary);margin:0 0 0 23px">${escHtml(item.retestedBy)} · ${escHtml(item.retestedDate || '')}</div>` : ''}</div>
+      <div>${lab('Remediation effective date')}<input class="xm-rem" type="date" value="${escAttr(item.remediationDate || '')}" style="${fld}"></div>
       <div style="grid-column:1/3">${lab('Disposition')}<textarea class="xm-disp" rows="2" placeholder="Disposition…" style="${fld};resize:vertical">${escHtml(item.disposition || '')}</textarea></div>
       <div>${lab('Disposition type')}<select class="xm-dtype" style="${fld}"><option value="">— Select —</option>${['Exception', 'Deficiency', 'Significant Deficiency', 'Material Weakness'].map(v => opt(v, item.dispositionType || '')).join('')}</select></div>
       <div>${lab('Disposition status')}<select class="xm-dstatus" style="${fld}"><option value="">— Select —</option>${['Open', 'Closed', 'Final', 'Remediated'].map(v => opt(v, item.dispositionStatus || '')).join('')}</select></div>
-      <div style="grid-column:1/3;border-top:0.5px solid var(--border-light);padding-top:10px">${lab('Linked cells')}<div style="font-size:12.5px">${escHtml(linkedText || 'General (no cells)')}</div>
-        <div style="font-size:10.5px;color:var(--text-tertiary);margin-top:2px">Change links from the Testwork Grid (select a cell), or the Linked cells column.</div></div>
-      <div style="grid-column:1/3">${lab('Linked files')}${files.length ? files.map(f => `<div style="font-size:12px;display:flex;align-items:center;gap:4px"><i class="ti ti-file" style="font-size:12px;color:var(--wf-navy)"></i>${escHtml(f)}</div>`).join('') : '<div style="font-size:12px;color:var(--text-tertiary)">None</div>'}</div>
+      <div style="grid-column:1/3;border-top:0.5px solid var(--border-light);padding-top:10px">${lab('Linked cells')}<div class="xm-cells" style="font-size:12.5px"></div>
+        <div style="font-size:10.5px;color:var(--text-tertiary);margin-top:2px">Click a link to open that cell. Change links from the Testwork Grid (select a cell), or the Samples column.</div></div>
+      <div style="grid-column:1/3"><div style="display:flex;align-items:center;justify-content:space-between;gap:8px">${lab('Linked files')}<button type="button" class="btn-s xm-browse" style="font-size:10.5px;padding:2px 10px;margin-bottom:3px"><i class="ti ti-folder-search"></i> Browse…</button></div><div class="xm-files"></div></div>
     </div>
     <div style="padding:12px 18px;border-top:0.5px solid var(--border-light);display:flex;justify-content:flex-end;gap:8px;flex-shrink:0">
       <button class="btn-s xm-cancel">Cancel</button><button class="btn-p xm-ok">OK</button></div></div>`;
   document.body.appendChild(overlay);
   const q = s => overlay.querySelector(s);
-  const close = () => { overlay.remove(); document.removeEventListener('keydown', onKey, true); };
-  const closeAndRefresh = () => { close(); if (onDone) onDone(); };
+  const refreshFiles = () => {
+    const files = _realLinkedFiles(ref, item);
+    q('.xm-files').innerHTML = files.length ? files.map(f => `<div style="font-size:12px;display:flex;align-items:center;gap:4px"><i class="ti ti-file" style="font-size:12px;color:var(--wf-navy)"></i>${escHtml(f)}</div>`).join('') : '<div style="font-size:12px;color:var(--text-tertiary)">None</div>';
+  };
+  // Opens a linked cell in front of this window; when that cell window closes, the cell list is refreshed.
+  const openCell = k => {
+    const i = (wpExceptions[ref] || []).indexOf(item); if (isNew || i < 0) return;
+    unpinCells();
+    const prevZ = overlay.style.zIndex; overlay.style.zIndex = '10000'; // let the cell modal (10010) show in front
+    _openLinkedCell(ref, i, k);
+    const obs = new MutationObserver(() => { if (!document.querySelector('.attr-results-modal-overlay')) { overlay.style.zIndex = prevZ; obs.disconnect(); refreshCells(); } });
+    obs.observe(document.body, { childList: true, subtree: true });
+  };
+  // Header line "Linked cells": none, or an eye. Hover shows every linked cell as a link; a click keeps the list
+  // open (with a Copy button) until the user clicks somewhere else.
+  const cellsPop = document.createElement('div');
+  cellsPop.className = 'xm-cells-pop';
+  cellsPop.style.cssText = 'display:none;position:fixed;z-index:10075;max-width:min(420px,92vw);max-height:50vh;overflow:auto;background:#fff;color:var(--text-primary);border:1px solid rgba(0,0,0,0.18);border-radius:8px;box-shadow:0 8px 24px rgba(0,0,0,0.2);padding:8px 10px;font-size:12px';
+  document.body.appendChild(cellsPop);
+  let cellsPinned = false, cellsHideT = null, cellsEye = null;
+  const cellsOutside = e => { if (cellsPop.contains(e.target) || (cellsEye && cellsEye.contains(e.target))) return; unpinCells(); };
+  function unpinCells() { cellsPinned = false; cellsPop.style.display = 'none'; document.removeEventListener('mousedown', cellsOutside, true); }
+  const cellsLabels = () => { const lists = _cellListsFor(ref); return _itemCells(ref, item, lists).map(c => c.stale ? 'removed (deleted attribute or sample)' : _cellChipText(lists, c)); };
+  const showCells = () => {
+    clearTimeout(cellsHideT);
+    const lists = _cellListsFor(ref), cells = _itemCells(ref, item, lists);
+    const chip = 'display:inline-flex;align-items:center;font-size:10.5px;border-radius:9px;padding:1px 7px;margin:2px 4px 2px 0;white-space:nowrap;';
+    cellsPop.innerHTML = `${cellsPinned ? '<div style="display:flex;justify-content:flex-end;margin-bottom:3px"><span class="xm-cells-copy" role="button" tabindex="0" title="Copy all linked cells" style="cursor:pointer;font-size:11px;color:var(--text-secondary);display:inline-flex;align-items:center;gap:3px"><i class="ti ti-copy"></i>Copy</span></div>' : ''}<div>${cells.map((c, k) => c.stale
+      ? `<span style="${chip}background:#fef2f2;color:#b91c1c;border:0.5px solid #fecaca">removed</span>`
+      : `<span style="${chip}background:#eff6ff;color:#1e40af;border:0.5px solid #bfdbfe"><span ${isNew ? '' : `data-pk="${k}" `}style="${isNew ? '' : 'cursor:pointer;text-decoration:underline'}" title="${escAttr(_cellFullLabel(ref, lists, c))}">${escHtml(_cellChipText(lists, c))}</span></span>`).join('')}</div>`;
+    cellsPop.querySelectorAll('[data-pk]').forEach(el => el.onclick = () => openCell(Number(el.dataset.pk)));
+    const cp = cellsPop.querySelector('.xm-cells-copy');
+    if (cp) cp.onclick = async () => {
+      const txt = cellsLabels().join('\n');
+      try { await navigator.clipboard.writeText(txt); }
+      catch (e) { const ta = document.createElement('textarea'); ta.value = txt; ta.style.cssText = 'position:fixed;opacity:0'; document.body.appendChild(ta); ta.select(); try { document.execCommand('copy'); } catch (e2) {} ta.remove(); }
+      const ic = cp.querySelector('i'); ic.className = 'ti ti-check'; setTimeout(() => { ic.className = 'ti ti-copy'; }, 1200);
+    };
+    cellsPop.style.display = 'block';
+    const r = cellsEye.getBoundingClientRect();
+    cellsPop.style.left = Math.max(8, Math.min(window.innerWidth - cellsPop.offsetWidth - 8, r.left)) + 'px';
+    cellsPop.style.top = Math.min(window.innerHeight - cellsPop.offsetHeight - 8, r.bottom + 6) + 'px';
+  };
+  cellsPop.addEventListener('mouseenter', () => clearTimeout(cellsHideT));
+  cellsPop.addEventListener('mouseleave', () => { if (!cellsPinned) cellsHideT = setTimeout(() => { if (!cellsPinned) cellsPop.style.display = 'none'; }, 150); });
+  const headCells = () => {
+    const line = q('.xm-cellsline'), n = _itemCells(ref, item, _cellListsFor(ref)).length;
+    unpinCells(); cellsEye = null;
+    if (!n) { line.innerHTML = 'Linked cells <span style="opacity:0.75">none</span>'; return; }
+    line.innerHTML = 'Linked cells <span class="xm-cells-eye" role="button" tabindex="0" title="Hover to see the linked cells; click to keep them open" style="cursor:pointer;display:inline-flex;align-items:center"><i class="ti ti-eye" style="font-size:14px;display:inline-block;min-width:14px;min-height:14px"></i></span>';
+    cellsEye = line.querySelector('.xm-cells-eye');
+    cellsEye.addEventListener('mousedown', e => e.stopPropagation()); // don't start dragging the window
+    cellsEye.addEventListener('mouseenter', () => { if (!cellsPinned) showCells(); });
+    cellsEye.addEventListener('mouseleave', () => { if (!cellsPinned) cellsHideT = setTimeout(() => { if (!cellsPinned) cellsPop.style.display = 'none'; }, 150); });
+    cellsEye.addEventListener('click', e => {
+      e.stopPropagation();
+      if (cellsPinned) { unpinCells(); return; }
+      cellsPinned = true; showCells(); document.addEventListener('mousedown', cellsOutside, true);
+    });
+  };
+  const refreshCells = () => {
+    const i = (wpExceptions[ref] || []).indexOf(item);
+    const lists = _cellListsFor(ref), cells = _itemCells(ref, item, lists);
+    const chip = 'display:inline-flex;align-items:center;font-size:10.5px;border-radius:9px;padding:1px 7px;margin:1px 4px 1px 0;white-space:nowrap;';
+    q('.xm-cells').innerHTML = cells.length ? cells.map((c, k) => c.stale
+      ? `<span style="${chip}background:#fef2f2;color:#b91c1c;border:0.5px solid #fecaca" title="${escAttr(_cellFullLabel(ref, lists, c))}">removed</span>`
+      : `<span style="${chip}background:#eff6ff;color:#1e40af;border:0.5px solid #bfdbfe"><span ${isNew ? '' : `data-xm-cell="${k}" `}style="${isNew ? '' : 'cursor:pointer;text-decoration:underline'}" title="${escAttr(_cellFullLabel(ref, lists, c))}${isNew ? '' : ' — click to review or modify this cell'}">${escHtml(_cellChipText(lists, c))}</span></span>`).join('')
+      : `<span style="font-size:11px;color:var(--text-tertiary);font-style:italic" title="Not tied to any Testwork Grid cell">General</span>`;
+    q('.xm-cells').querySelectorAll('[data-xm-cell]').forEach(el => el.onclick = () => openCell(Number(el.dataset.xmCell)));
+    headCells();
+  };
+  refreshFiles(); refreshCells();
+  q('.xm-browse').onclick = () => {
+    const i = isNew ? -1 : (wpExceptions[ref] || []).indexOf(item); if (!isNew && i < 0) return;
+    window._excFilesApplied = () => { window._excFilesApplied = null; refreshFiles(); };
+    openExceptionFileDialog(ref, i);
+  };
+  // Header: the item's number (for a new item, the number it will get once a type is chosen) and its name, kept
+  // current as the Name and Type fields change.
+  let nextNum = _peekNextItemNum(ref);
+  const setTitle = () => {
+    const n = q('.xm-name').value.trim();
+    const t = isNew ? q('.xm-type').value : '';
+    const r = isNew ? (t ? _GRID_ITEM_PREFIX[t] + nextNum : '') : (item.ref || '');
+    q('.xm-title').textContent = (r + (r && n ? ' — ' : '') + n) || 'New item';
+  };
+  q('.xm-name').addEventListener('input', setTitle);
+  if (isNew) {
+    const syncOk = () => { q('.xm-ok').disabled = !q('.xm-type').value; setTitle(); };
+    q('.xm-type').addEventListener('change', syncOk);
+    syncOk();
+    if (window._hasBackend) fetch(_excUrl(ref) + '/next-number').then(r => r.ok ? r.json() : null).then(j => { if (j && j.next && document.body.contains(overlay)) { nextNum = j.next; setTitle(); } }).catch(() => {});
+  }
+  const close = () => { window._excFilesApplied = null; window._excDraftItem = null; unpinCells(); cellsPop.remove(); overlay.remove(); document.removeEventListener('keydown', onKey, true); };
+  const closeAndRefresh = () => { close(); if (isNew) { finish(null); return; } if (onDone) onDone(); };
   const onKey = e => { if (e.key === 'Escape') { e.stopPropagation(); closeAndRefresh(); } };
   document.addEventListener('keydown', onKey, true);
   q('.xm-cancel').onclick = closeAndRefresh;
@@ -12541,10 +12638,24 @@ function openExceptionModal(ref, idx, onDone) {
   });
   q('.xm-ok').onclick = async () => {
     if (!_guardWpEdit(ref)) return;
+    if (isNew) {
+      const type = q('.xm-type').value;
+      if (!type) { q('.xm-type').focus(); return; }
+      const fields = { name: q('.xm-name').value, desc: q('.xm-desc').value, owner: q('.xm-owner').value, mgmtResponse: q('.xm-mgmt').value,
+        resolutionDate: q('.xm-date').value, remediationDate: q('.xm-rem').value, status: q('.xm-status').value, disposition: q('.xm-disp').value,
+        dispositionType: q('.xm-dtype').value, dispositionStatus: q('.xm-dstatus').value, linkedFiles: (item.linkedFiles || []).slice() };
+      const wantRetest = q('.xm-retested').checked;
+      close();
+      const created = await _createLinkedItem(ref, type, fields, item.cells);
+      if (wantRetest) { const j = (wpExceptions[ref] || []).indexOf(created); if (j >= 0) onExceptionRetested(ref, j, { checked: true }); }
+      renderExceptions(ref); renderAnalysisResultsGrid(ref);
+      finish(created);
+      return;
+    }
     const i = (wpExceptions[ref] || []).indexOf(item);
     if (i < 0) { close(); return; }
     const vals = { name: q('.xm-name').value, desc: q('.xm-desc').value, owner: q('.xm-owner').value, mgmtResponse: q('.xm-mgmt').value,
-      resolutionDate: q('.xm-date').value, status: q('.xm-status').value, disposition: q('.xm-disp').value,
+      resolutionDate: q('.xm-date').value, remediationDate: q('.xm-rem').value, status: q('.xm-status').value, disposition: q('.xm-disp').value,
       dispositionType: q('.xm-dtype').value, dispositionStatus: q('.xm-dstatus').value };
     Object.entries(vals).forEach(([f, v]) => saveException(ref, i, f, v));
     const retested = q('.xm-retested').checked;
@@ -12555,6 +12666,7 @@ function openExceptionModal(ref, idx, onDone) {
     renderExceptions(ref); renderAnalysisResultsGrid(ref);
     if (onDone) onDone();
   };
+  setTitle();
   q('.xm-name').focus();
 }
 
@@ -12810,7 +12922,7 @@ function _itemFullText(ref, e) {
   const add = (k, v) => { if (v !== undefined && v !== null && String(v).trim() !== '') L.push(k + ': ' + String(v).trim()); };
   add(_ITEM_TYPE_LABEL[e.type || 'exception'], e.ref);
   add('Name', e.name); add('Description', e.desc); add('Status', e.status);
-  add('Owner', e.owner); add('Expected resolution', e.resolutionDate);
+  add('Owner', e.owner); add('Expected resolution', e.resolutionDate); add('Remediation effective date', e.remediationDate);
   add('Management response', e.mgmtResponse);
   if (e.retested) add('Retested', 'Yes' + (e.retestedBy ? ' — ' + e.retestedBy : '') + (e.retestedDate ? ' ' + e.retestedDate : ''));
   add('Disposition', e.disposition); add('Disposition type', e.dispositionType); add('Disposition status', e.dispositionStatus);
@@ -12881,6 +12993,10 @@ function _openLinkToItemModal(ovRef, ovCells, onDone, opts) {
   const attrs = (wpTestAttributes[ref] || []).filter(a => a.title);
   const titles = [...new Set(cells.map(c => (attrs[c.a] || {}).title).filter(Boolean))];
   const defName = titles.length === 1 ? titles[0] : (titles.length > 1 ? 'Multiple attributes' : '');
+  if (opts && opts.mode === 'new') {
+    // "Add new" from a cell: the same New item window as the Exceptions grid's Add button, with this cell already linked.
+    return _openNewItemModal(ref, { cells }).then(it => { if (it) { if (!ovRef) _gmClear(); if (onDone) onDone(); } return it; });
+  }
   document.querySelectorAll('.link-item-overlay').forEach(el => el.remove());
   const overlay = document.createElement('div');
   overlay.className = 'link-item-overlay';
@@ -12906,9 +13022,8 @@ function _openLinkToItemModal(ovRef, ovCells, onDone, opts) {
   overlay.querySelectorAll('.li-new').forEach(b => b.onclick = async () => {
     const fields = { name: overlay.querySelector('.li-name').value.trim(), desc: overlay.querySelector('.li-desc').value.trim() };
     close();
-    await _createLinkedItem(ref, b.dataset.t, fields, cells);
-    renderExceptions(ref); renderAnalysisResultsGrid(ref); if (!ovRef) _gmClear();
-    if (onDone) onDone();
+    const it = await _openNewItemModal(ref, { type: b.dataset.t, cells, name: fields.name, desc: fields.desc });
+    if (it) { if (!ovRef) _gmClear(); if (onDone) onDone(); }
     _finish();
   });
   const _liEx = overlay.querySelector('.li-existing');
@@ -13046,7 +13161,7 @@ function renderExceptions(ref) {
   const dropStyle = `width:100%;font-size:12px;font-family:inherit;color:var(--text-primary);background:transparent;border:none;outline:none;cursor:pointer;`;
 
   container.innerHTML = list.map((ex, i) => `
-    <div style="display:grid;grid-template-columns:36px 80px 44px 60px 130px 120px 1fr 190px 1fr 2fr 1fr 2fr 130px 80px 130px 140px 130px;gap:0;border-bottom:0.5px solid var(--border-light);cursor:default;${_excHi === ex ? 'background:rgba(37,99,235,0.14);' : ''}" class="exception-row" title="Click to highlight; double-click to open all fields" onclick="_excRowClick(event,this)" ondblclick="if(!_excRowInteractive(event))openExceptionModal('${ref}',${i})">
+    <div style="display:grid;grid-template-columns:36px 80px 44px 60px 130px 120px 1fr 190px 1fr 2fr 1fr 2fr 130px 80px 150px 130px 140px 130px;gap:0;border-bottom:0.5px solid var(--border-light);cursor:default;${_excHi === ex ? 'background:rgba(37,99,235,0.14);' : ''}" class="exception-row" title="Click to highlight; double-click to open all fields" onclick="_excRowClick(event,this)" ondblclick="if(!_excRowInteractive(event))openExceptionModal('${ref}',${i})">
       <div style="${cellStyle}align-items:flex-start;justify-content:center">
         <input type="checkbox" ${_excSelected.has(i) ? 'checked' : ''} onchange="toggleExceptionSelected(${i},this)" style="width:14px;height:14px;margin-top:2px;accent-color:var(--wf-navy);cursor:pointer">
       </div>
@@ -13119,6 +13234,10 @@ function renderExceptions(ref) {
         </div>
         ${ex.retestedBy ? `<div style="font-size:9px;color:var(--text-tertiary);line-height:1.4;text-align:center;width:100%">${escHtml(ex.retestedBy)}<br>${escHtml(ex.retestedDate)}</div>` : ''}
       </div>
+      <div style="${cellStyle}"><input type="date" style="${inputStyle};cursor:pointer;"
+        value="${escAttr(ex.remediationDate || '')}"
+        onchange="saveException('${ref}',${i},'remediationDate',this.value)"
+      ></div>
       <div style="${cellStyle}"><textarea rows="1" placeholder="Disposition…" style="${inputStyle}"
         oninput="autoResizeTA(this);saveException('${ref}',${i},'disposition',this.value)"
         onfocus="this.style.background='var(--bg-secondary)'" onblur="this.style.background='transparent'"
@@ -27698,13 +27817,12 @@ async function _maybeOfferLinkedException(ref, ai, fi, note) {
   const attr = attributes[ai];
   if (!attr) return;
 
-  // Same "What kind of item is this?" chooser the Exceptions section's Add button uses; the new item is linked
-  // to this cell, named for the attribute, and starts with the Fail's explanation as its description.
-  const type = await _promptGridItemType();
-  if (!type) return;
-  const item = await _createLinkedItem(ref, type, { name: attr.title, desc: note || '' }, [{ a: ai, s: fi }]);
+  // The same New item window the Exceptions section's Add button opens; the new item is linked to this cell,
+  // named for the attribute, and starts with the Fail's explanation as its description.
+  const item = await _openNewItemModal(ref, { cells: [{ a: ai, s: fi }], name: attr.title, desc: note || '' });
+  if (!item) return;
   logEvent(ref, `#${item.num} (Ref ${item.ref}) created from a manual Fail on "${attr.title}"`);
-  renderExceptions(ref); renderAnalysisResultsGrid(ref);
+  renderAnalysisResultsGrid(ref);
 }
 
 // Small Add/Don't-add prompt, matching the established small-modal
@@ -28959,7 +29077,9 @@ async function _reclassifyGridItem(ref, idx, newType, opts) {
   // function asks one of those two, and the answer must already be
   // "the new type" for the marker swap to happen in one pass instead of
   // needing a separate remove-then-add).
-  const typeNum = _getNextTypeNum(ref, newType);
+  const _pfx = _GRID_ITEM_PREFIX[newType];
+  const _keepNum = Number(item.num) > 0 && !(wpExceptions[ref] || []).some(e => e !== item && e.ref === _pfx + item.num) ? Number(item.num) : null;
+  const typeNum = _keepNum || _getNextTypeNum(ref, newType);
   await _excFlushItem(ref, oldRef); // any pending edit to this item goes out under its old ref first
   item.type = newType;
   item.typeNum = typeNum;

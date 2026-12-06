@@ -1815,6 +1815,20 @@ async function initDB() {
         `);
         console.log('DB: review_notes ready');
       } catch (rnErr) { console.warn('DB: review_notes table skipped:', rnErr.message); }
+      // Item numbers: one running number per workpaper shared by exceptions, findings and recommendations
+      // (E1, F2, R3, R4...). The counter row only ever goes up, so a number is never handed out twice on the
+      // same workpaper, even after the highest item is deleted.
+      try {
+        await pool.query(`
+          CREATE TABLE IF NOT EXISTS workpaper_item_counter (
+            tenant_id    TEXT NOT NULL,
+            workpaper_id UUID NOT NULL REFERENCES workpapers(id) ON DELETE CASCADE,
+            last_value   INTEGER NOT NULL,
+            PRIMARY KEY (tenant_id, workpaper_id)
+          );
+        `);
+        console.log('DB: workpaper_item_counter ready');
+      } catch (icErr) { console.warn('DB: workpaper_item_counter table skipped:', icErr.message); }
       // Copy any data from a legacy "desc" column if it still exists
       const col = await pool.query(`
         SELECT column_name FROM information_schema.columns
@@ -3735,17 +3749,30 @@ async function _excUpdateItem(tenantId, wpRef, itemRef, fields) {
 
 // Adds an item; the server assigns num, typeNum and ref so concurrent adds
 // can never collide. Returns the full saved item.
+// Highest item number used so far on a workpaper: the larger of the never-decreasing counter and every number
+// (# or type number) still in the table.
+async function _excItemNumberBase(db, tenantId, wpId) {
+  const r = await db.query(
+    `SELECT GREATEST(
+        COALESCE((SELECT last_value FROM workpaper_item_counter WHERE tenant_id=$1 AND workpaper_id=$2), 0),
+        COALESCE((SELECT MAX(num) FROM workpaper_exceptions WHERE tenant_id=$1 AND workpaper_id=$2), 0),
+        COALESCE((SELECT MAX(type_num) FROM workpaper_exceptions WHERE tenant_id=$1 AND workpaper_id=$2), 0)) AS base`,
+    [tenantId, wpId]);
+  return Number(r.rows[0].base);
+}
 async function _excAddItem(tenantId, wpRef, item) {
   return _withWorkpaperItemsLock(tenantId, wpRef, async (client, wpId) => {
     const type = _EXC_PREFIX[item.type] ? item.type : 'exception';
     const { rows } = await client.query(
-      `SELECT COALESCE(MAX(num),0) AS n, COALESCE(MAX(position),-1) AS p,
-              COALESCE(MAX(type_num) FILTER (WHERE type=$3),0) AS tn
-         FROM workpaper_exceptions WHERE tenant_id=$1 AND workpaper_id=$2`, [tenantId, wpId, type]);
-    const typeNum = Number(rows[0].tn) + 1;
+      `SELECT COALESCE(MAX(position),-1) AS p FROM workpaper_exceptions WHERE tenant_id=$1 AND workpaper_id=$2`, [tenantId, wpId]);
+    const typeNum = (await _excItemNumberBase(client, tenantId, wpId)) + 1;
+    await client.query(
+      `INSERT INTO workpaper_item_counter (tenant_id, workpaper_id, last_value) VALUES ($1,$2,$3)
+       ON CONFLICT (tenant_id, workpaper_id) DO UPDATE SET last_value = GREATEST(workpaper_item_counter.last_value, EXCLUDED.last_value)`,
+      [tenantId, wpId, typeNum]);
     const masterItem = await _excAllocMasterItems(client, tenantId, 1);
     const saved = Object.assign({}, _excEditableFields(item), {
-      type, num: Number(rows[0].n) + 1, typeNum, ref: _EXC_PREFIX[type] + typeNum,
+      type, num: typeNum, typeNum, ref: _EXC_PREFIX[type] + typeNum,
       masterItem, origin: ['uploaded', 'analyze', 'entered'].includes(item.origin) ? item.origin : _excInferOrigin(item),
       status: _excStatus(item.status),
     });
@@ -7115,6 +7142,17 @@ app.put('/api/workpapers/:ref/exceptions/:itemRef', async (req, res) => {
     if (err.status === 404) return res.status(404).json({ error: err.message });
     return fail(res, err, 'PUT /api/workpapers/:ref/exceptions/:itemRef:');
   }
+});
+
+// The number the next new item on this workpaper will get (for the header of the New item window; the number
+// is only really taken when the item is saved).
+app.get('/api/workpapers/:ref/exceptions/next-number', async (req, res) => {
+  if (!pool) return res.status(503).json({ error: 'No database' });
+  try {
+    const wpId = await _resolveWorkpaperId(req.currentTenantId, req.params.ref);
+    if (!wpId) return res.status(404).json({ error: 'Workpaper not found: ' + req.params.ref });
+    res.json({ next: (await _excItemNumberBase(pool, req.currentTenantId, wpId)) + 1 });
+  } catch (err) { return fail(res, err, 'GET /api/workpapers/:ref/exceptions/next-number:'); }
 });
 
 app.post('/api/workpapers/:ref/exceptions', async (req, res) => {
