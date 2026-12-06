@@ -4211,7 +4211,7 @@ Testwork Grid" to build a blank grid and record each result yourself.
               <div style="font-size:10px;font-weight:600;text-transform:uppercase;letter-spacing:0.5px;color:var(--text-tertiary);padding:7px 10px">Type</div>
               <div style="font-size:10px;font-weight:600;text-transform:uppercase;letter-spacing:0.5px;color:var(--text-tertiary);padding:7px 10px" title="Unassigned, Assigned, In Progress or Completed">Status</div>
               <div style="font-size:10px;font-weight:600;text-transform:uppercase;letter-spacing:0.5px;color:var(--text-tertiary);padding:7px 10px">Owner</div>
-              <div style="font-size:10px;font-weight:600;text-transform:uppercase;letter-spacing:0.5px;color:var(--text-tertiary);padding:7px 10px" title="The Testwork Grid cells (attribute · sample) this item is linked to. An item can be linked to none, one or many cells.">Samples</div>
+              <div style="font-size:10px;font-weight:600;text-transform:uppercase;letter-spacing:0.5px;color:var(--text-tertiary);padding:7px 10px;display:flex;align-items:center;gap:6px" title="The Testwork Grid cells (attribute · sample) this item is linked to. An item can be linked to none, one or many cells."><span id="exc-samples-hdr-label">Samples</span><button type="button" id="exc-attr-first-btn" onclick="_toggleExcAttrFirst()" style="all:unset;cursor:pointer;display:inline-flex;align-items:center;color:var(--text-secondary)" title="Showing sample first, then attribute. Click to show attribute first, then sample."><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M19.52 9.26A8 8 0 0 0 5.07 8"/><polyline points="8.13,6.55 5.07,8 4.8,4.62"/><path d="M4.48 14.74A8 8 0 0 0 18.93 16"/><polyline points="15.87,17.45 18.93,16 19.2,19.38"/></svg></button></div>
               <div style="font-size:10px;font-weight:600;text-transform:uppercase;letter-spacing:0.5px;color:var(--text-tertiary);padding:7px 10px">Name</div>
               <div style="font-size:10px;font-weight:600;text-transform:uppercase;letter-spacing:0.5px;color:var(--text-tertiary);padding:7px 10px">Description</div>
               <div style="font-size:10px;font-weight:600;text-transform:uppercase;letter-spacing:0.5px;color:var(--text-tertiary);padding:7px 10px">Linked files</div>
@@ -12536,14 +12536,14 @@ function openExceptionModal(ref, idx, onDone, opts) {
   let cellsPinned = false, cellsHideT = null, cellsEye = null;
   const cellsOutside = e => { if (cellsPop.contains(e.target) || (cellsEye && cellsEye.contains(e.target))) return; unpinCells(); };
   function unpinCells() { cellsPinned = false; cellsPop.style.display = 'none'; document.removeEventListener('mousedown', cellsOutside, true); }
-  const cellsLabels = () => { const lists = _cellListsFor(ref); return _itemCells(ref, item, lists).map(c => c.stale ? 'removed (deleted attribute or sample)' : _cellChipText(lists, c)); };
+  const cellsLabels = () => { const lists = _cellListsFor(ref); return _itemCells(ref, item, lists).map(c => c.stale ? 'removed (deleted attribute or sample)' : _cellChipText(lists, c, _excAttrFirst)); };
   const showCells = () => {
     clearTimeout(cellsHideT);
     const lists = _cellListsFor(ref), cells = _itemCells(ref, item, lists);
     const chip = 'display:inline-flex;align-items:center;font-size:10.5px;border-radius:9px;padding:1px 7px;margin:2px 4px 2px 0;white-space:nowrap;';
     cellsPop.innerHTML = `${cellsPinned ? '<div style="display:flex;justify-content:flex-end;margin-bottom:3px"><span class="xm-cells-copy" role="button" tabindex="0" title="Copy all linked cells" style="cursor:pointer;font-size:11px;color:var(--text-secondary);display:inline-flex;align-items:center;gap:3px"><i class="ti ti-copy"></i>Copy</span></div>' : ''}<div>${cells.map((c, k) => c.stale
       ? `<span style="${chip}background:#fef2f2;color:#b91c1c;border:0.5px solid #fecaca">removed</span>`
-      : `<span style="${chip}background:#eff6ff;color:#1e40af;border:0.5px solid #bfdbfe"><span ${isNew ? '' : `data-pk="${k}" `}style="${isNew ? '' : 'cursor:pointer;text-decoration:underline'}" title="${escAttr(_cellFullLabel(ref, lists, c))}">${escHtml(_cellChipText(lists, c))}</span></span>`).join('')}</div>`;
+      : `<span style="${chip}background:#eff6ff;color:#1e40af;border:0.5px solid #bfdbfe"><span ${isNew ? '' : `data-pk="${k}" `}style="${isNew ? '' : 'cursor:pointer;text-decoration:underline'}" title="${escAttr(_cellFullLabel(ref, lists, c))}">${escHtml(_cellChipText(lists, c, _excAttrFirst))}</span></span>`).join('')}</div>`;
     cellsPop.querySelectorAll('[data-pk]').forEach(el => el.onclick = () => openCell(Number(el.dataset.pk)));
     const cp = cellsPop.querySelector('.xm-cells-copy');
     if (cp) cp.onclick = async () => {
@@ -12580,7 +12580,7 @@ function openExceptionModal(ref, idx, onDone, opts) {
     const chip = 'display:inline-flex;align-items:center;font-size:10.5px;border-radius:9px;padding:1px 7px;margin:1px 4px 1px 0;white-space:nowrap;';
     q('.xm-cells').innerHTML = cells.length ? cells.map((c, k) => c.stale
       ? `<span style="${chip}background:#fef2f2;color:#b91c1c;border:0.5px solid #fecaca" title="${escAttr(_cellFullLabel(ref, lists, c))}">removed</span>`
-      : `<span style="${chip}background:#eff6ff;color:#1e40af;border:0.5px solid #bfdbfe"><span ${isNew ? '' : `data-xm-cell="${k}" `}style="${isNew ? '' : 'cursor:pointer;text-decoration:underline'}" title="${escAttr(_cellFullLabel(ref, lists, c))}${isNew ? '' : ' — click to review or modify this cell'}">${escHtml(_cellChipText(lists, c))}</span></span>`).join('')
+      : `<span style="${chip}background:#eff6ff;color:#1e40af;border:0.5px solid #bfdbfe"><span ${isNew ? '' : `data-xm-cell="${k}" `}style="${isNew ? '' : 'cursor:pointer;text-decoration:underline'}" title="${escAttr(_cellFullLabel(ref, lists, c))}${isNew ? '' : ' — click to review or modify this cell'}">${escHtml(_cellChipText(lists, c, _excAttrFirst))}</span></span>`).join('')
       : `<span style="font-size:11px;color:var(--text-tertiary);font-style:italic" title="Not tied to any Testwork Grid cell">General</span>`;
     q('.xm-cells').querySelectorAll('[data-xm-cell]').forEach(el => el.onclick = () => openCell(Number(el.dataset.xmCell)));
     headCells();
@@ -12679,12 +12679,28 @@ let _excSelectedRef = null;   // which ref _excSelected currently applies to
 function _cellsToRaw(cells) {
   return cells.map(c => ({ a: c.stale ? c.a0 : c.a, s: c.stale ? c.s0 : c.s, aid: c.aid || null, sid: c.sid || null, attrRef: c.attrRef || '', sample: c.sample || '' }));
 }
-function _cellChipText(lists, c) {
+// "Sample 2 · Attribute 1" — or, when `attrFirst` is set (the Exceptions grid's swap button), "Attribute 1 · Sample 2".
+function _cellChipText(lists, c, attrFirst) {
   if (c.stale) return 'removed';
   const aLab = c.a === null ? '' : (() => { const at = lists.attrs[c.a]; return (at && (at.attrRef || at.num)) || String(c.a + 1); })();
-  if (c.a === null) return 'Sample ' + (c.s + 1) + ' · All attributes';
-  if (c.s === null) return 'All samples · Attribute ' + aLab;
-  return 'Sample ' + (c.s + 1) + ' · Attribute ' + aLab;
+  if (c.a === null) return attrFirst ? 'All attributes · Sample ' + (c.s + 1) : 'Sample ' + (c.s + 1) + ' · All attributes';
+  if (c.s === null) return attrFirst ? 'Attribute ' + aLab + ' · All samples' : 'All samples · Attribute ' + aLab;
+  return attrFirst ? 'Attribute ' + aLab + ' · Sample ' + (c.s + 1) : 'Sample ' + (c.s + 1) + ' · Attribute ' + aLab;
+}
+// The swap button in the Exceptions grid header flips how linked cells read (sample first, or attribute first).
+let _excAttrFirst = false;
+try { _excAttrFirst = localStorage.getItem('wf_exc_attr_first') === '1'; } catch (e) {}
+function _syncExcAttrFirstUi() {
+  const l = document.getElementById('exc-samples-hdr-label'), b = document.getElementById('exc-attr-first-btn');
+  if (l) l.textContent = _excAttrFirst ? 'Attributes' : 'Samples';
+  if (b) b.title = _excAttrFirst ? 'Showing attribute first, then sample. Click to show sample first, then attribute.' : 'Showing sample first, then attribute. Click to show attribute first, then sample.';
+}
+function _toggleExcAttrFirst() {
+  _excAttrFirst = !_excAttrFirst;
+  try { localStorage.setItem('wf_exc_attr_first', _excAttrFirst ? '1' : '0'); } catch (e) {}
+  _syncExcAttrFirstUi();
+  const ref = (typeof getWPRef === 'function' ? getWPRef() : null) || currentAttrWPRef;
+  if (ref) renderExceptions(ref);
 }
 function _cellFullLabel(ref, lists, c) {
   if (c.stale) return 'This link points to an attribute or sample that has been deleted';
@@ -12803,20 +12819,21 @@ function _linkedCellsHtml(ref, ex, i) {
   const chipStyle = 'display:inline-flex;align-items:center;font-size:10.5px;border-radius:9px;padding:1px 3px 1px 7px;margin:1px 3px 1px 0;white-space:nowrap;';
   const chips = cells.slice(0, 3).map((c, k) => c.stale
     ? `<span style="${chipStyle}background:#fef2f2;color:#b91c1c;border:0.5px solid #fecaca" title="${escAttr(_cellFullLabel(ref, lists, c))}">removed<span onclick="_removeItemCell('${ref}',${i},${k})" title="Remove this link" style="cursor:pointer;margin-left:4px;padding:0 3px">×</span></span>`
-    : `<span style="${chipStyle}background:#eff6ff;color:#1e40af;border:0.5px solid #bfdbfe"><span onclick="_openLinkedCell('${ref}',${i},${k})" style="cursor:pointer;text-decoration:underline" title="${escAttr(_cellFullLabel(ref, lists, c))} — click to review or modify this cell">${escHtml(_cellChipText(lists, c))}</span><span onclick="_removeItemCell('${ref}',${i},${k})" title="Remove this link" style="cursor:pointer;margin-left:4px;padding:0 3px">×</span></span>`).join('');
+    : `<span style="${chipStyle}background:#eff6ff;color:#1e40af;border:0.5px solid #bfdbfe"><span onclick="_openCellLinkPicker('${ref}',${i})" style="cursor:pointer;text-decoration:underline" title="${escAttr(_cellFullLabel(ref, lists, c))} — click to choose the Testwork Grid cells this item is linked to">${escHtml(_cellChipText(lists, c, _excAttrFirst))}</span><span onclick="_removeItemCell('${ref}',${i},${k})" title="Remove this link" style="cursor:pointer;margin-left:4px;padding:0 3px">×</span></span>`).join('');
   const more = cells.length > 3 ? `<span style="font-size:10.5px;color:var(--text-tertiary);cursor:pointer" onclick="_openCellLinkPicker('${ref}',${i})" title="${escAttr(cells.map(c => _cellFullLabel(ref, lists, c)).join('\n'))}">+${cells.length - 3} more</span>` : '';
-  const none = cells.length ? '' : `<span style="font-size:11px;color:var(--text-tertiary);font-style:italic" title="Not tied to any Testwork Grid cell">General</span>`;
+  const none = cells.length ? '' : `<span onclick="_openCellLinkPicker('${ref}',${i})" style="font-size:11px;color:var(--text-tertiary);font-style:italic;cursor:pointer;text-decoration:underline" title="Not tied to any Testwork Grid cell — click to choose the cells this item is linked to">General</span>`;
   // Hover (or click to keep open and copy) the eye to read the whole sample record for each linked sample.
   const _si = _itemSampleIdxs(ref, ex);
   const sampleEyes = _si.idx.length ? `<div style="margin-top:3px;font-size:11px;color:var(--text-secondary)">${_si.idx.slice(0, 4).map(n => `<span style="display:inline-flex;align-items:center;gap:3px;margin-right:8px;white-space:nowrap">Sample ${n + 1}<span class="wf-samp-eye" role="button" tabindex="0" title="Show the full sample record" style="cursor:pointer;display:inline-flex" onmouseenter="_sampleEyeShow(this,'${escAttr(ref)}',${n},false)" onmouseleave="_sampleEyeHide(this)" onclick="_sampleEyePin(event,this,'${escAttr(ref)}',${n})"><i class="ti ti-eye" style="font-size:14px"></i></span></span>`).join('')}${_si.idx.length > 4 ? `<span style="color:var(--text-tertiary)">+${_si.idx.length - 4} more</span>` : ''}</div>` : '';
   const pass = _itemAllLinkedPass(ref, ex, lists) ? `<div style="font-size:10px;color:#b45309;margin-top:2px" title="Every cell this item is linked to has since been changed to Pass. The link was kept; check whether the item still applies."><i class="ti ti-alert-triangle" style="font-size:10px"></i> linked cells are now Pass</div>` : '';
-  return `<div style="display:flex;flex-direction:column;align-items:flex-start;width:100%"><div style="display:flex;flex-wrap:wrap;align-items:center">${chips}${more}${none}<span onclick="_openCellLinkPicker('${ref}',${i})" title="Choose the Testwork Grid cells this item is linked to" style="cursor:pointer;color:var(--text-tertiary);font-size:12px;margin-left:2px"><i class="ti ti-link"></i></span></div>${pass}</div>`;
+  return `<div style="display:flex;flex-direction:column;align-items:flex-start;width:100%"><div style="display:flex;flex-wrap:wrap;align-items:center">${chips}${more}${none}</div>${pass}</div>`;
 }
 
 // Cell chooser: a small grid (samples down, attributes across). Click toggles a cell, Shift+click selects a
 // block, a header or sample label toggles its whole line. onOk receives the chosen cells ({a, s}); links that
 // are not editable here (stale ones, "all samples" style links) are passed back unchanged unless Clear is used.
-function _openCellPicker(ref, initial, title, onOk) {
+function _openCellPicker(ref, initial, title, onOk, opts) {
+  const flip = !!(opts && opts.flip); // attribute-first: attributes down the side, samples across the top
   const lists = _cellListsFor(ref), nS = (_wpAnalysisResults[ref] || []).length, nA = lists.attrs.length;
   if (!nA || !nS) { alert('The Testwork Grid has no cells yet. Create or analyze the grid first, then link items to its cells.'); return; }
   document.querySelectorAll('.cell-picker-overlay').forEach(el => el.remove());
@@ -12831,21 +12848,30 @@ function _openCellPicker(ref, initial, title, onOk) {
   const close = () => overlay.remove();
   const attrLab = a => { const at = lists.attrs[a]; return (at && (at.attrRef || at.num)) || String(a + 1); };
   const paint = () => {
-    const head = Array.from({ length: nA }, (_, a) => `<div data-col="${a}" style="width:46px;min-width:46px;text-align:center;font-size:10px;font-weight:600;color:var(--text-tertiary);cursor:pointer;padding:5px 0;border-right:0.5px solid var(--border-light)" title="${escAttr((lists.attrs[a] || {}).title || '')} — click to toggle every sample">${escHtml(attrLab(a))}</div>`).join('');
-    const rows = Array.from({ length: nS }, (_, f) => {
-      const desc = ((_wpAnalysisResults[ref] || [])[f] || {}).sampleDesc || '';
-      const cellsHtml = Array.from({ length: nA }, (_, a) => {
+    const nR = flip ? nA : nS, nC = flip ? nS : nA;
+    const aOf = (r, c) => flip ? r : c, fOf = (r, c) => flip ? c : r;           // attribute / sample index of a grid position
+    const lineKeys = (r, c) => c === null ? Array.from({ length: nC }, (_, cc) => _gmKey(aOf(r, cc), fOf(r, cc))) : Array.from({ length: nR }, (_, rr) => _gmKey(aOf(rr, c), fOf(rr, c)));
+    const sampDesc = f => ((_wpAnalysisResults[ref] || [])[f] || {}).sampleDesc || '';
+    const sampName = f => 'S' + (f + 1) + (sampDesc(f) && !/^Sample \d+$/i.test(sampDesc(f)) ? ' · ' + sampDesc(f) : '');
+    const head = Array.from({ length: nC }, (_, c) => {
+      const lab = flip ? 'S' + (c + 1) : attrLab(c), tip = flip ? sampName(c) + ' — click to toggle every attribute' : ((lists.attrs[c] || {}).title || '') + ' — click to toggle every sample';
+      return `<div data-line="${lineKeys(0, c).join(',')}" style="width:46px;min-width:46px;text-align:center;font-size:10px;font-weight:600;color:var(--text-tertiary);cursor:pointer;padding:5px 0;border-right:0.5px solid var(--border-light)" title="${escAttr(tip)}">${escHtml(lab)}</div>`;
+    }).join('');
+    const rows = Array.from({ length: nR }, (_, r) => {
+      const cellsHtml = Array.from({ length: nC }, (_, c) => {
+        const a = aOf(r, c), f = fOf(r, c);
         const inf = _gmCellInfo(ref, a, f), res = inf ? inf.current : null, on = sel.has(_gmKey(a, f));
         return `<div data-k="${a}:${f}" style="width:46px;min-width:46px;text-align:center;font-size:12px;font-weight:700;padding:4px 0;cursor:pointer;border-right:0.5px solid var(--border-light);color:${res === 'fail' ? '#dc2626' : res === 'pass' ? '#16a34a' : '#9ca3af'};background:${on ? 'rgba(37,99,235,0.22)' : ''};outline:${on ? '1.5px solid #3b82f6' : 'none'};outline-offset:-1.5px">${res === 'fail' ? '✗' : res === 'pass' ? '✓' : '–'}</div>`;
       }).join('');
-      return `<div style="display:flex;border-bottom:0.5px solid var(--border-light)"><div data-row="${f}" style="width:150px;min-width:150px;font-size:11px;padding:4px 8px;cursor:pointer;border-right:0.5px solid var(--border-light);white-space:nowrap;overflow:hidden;text-overflow:ellipsis" title="${escAttr(desc)} — click to toggle every attribute">S${f + 1}${desc && !/^Sample \d+$/i.test(desc) ? ' · ' + escHtml(desc) : ''}</div>${cellsHtml}</div>`;
+      const rl = flip ? 'Attr ' + attrLab(r) : sampName(r), rt = flip ? ((lists.attrs[r] || {}).title || '') + ' — click to toggle every sample' : sampDesc(r) + ' — click to toggle every attribute';
+      return `<div style="display:flex;border-bottom:0.5px solid var(--border-light)"><div data-line="${lineKeys(r, null).join(',')}" style="width:150px;min-width:150px;font-size:11px;padding:4px 8px;cursor:pointer;border-right:0.5px solid var(--border-light);white-space:nowrap;overflow:hidden;text-overflow:ellipsis" title="${escAttr(rt)}">${escHtml(rl)}</div>${cellsHtml}</div>`;
     }).join('');
     modal.innerHTML = `<div style="background:var(--wf-navy);color:#fff;padding:14px 18px;border-radius:var(--radius-lg) var(--radius-lg) 0 0"><div style="font-size:13px;font-weight:600">${escHtml(title)}</div><div style="font-size:11px;opacity:0.8;margin-top:2px">${sel.size} cell${sel.size !== 1 ? 's' : ''} selected${keep.length ? ` · ${keep.length} other link${keep.length !== 1 ? 's' : ''} kept as they are` : ''}</div></div>
       <div style="padding:8px 18px;display:flex;gap:8px;flex-wrap:wrap;border-bottom:0.5px solid var(--border-light)">
         <button class="btn-s cp-grid" style="font-size:11px">Use current grid selection</button>
         <button class="btn-s cp-fail" style="font-size:11px">Select all Fail cells</button>
         <button class="btn-s cp-clear" style="font-size:11px">Clear (no cells)</button>
-        <span style="font-size:10.5px;color:var(--text-tertiary);align-self:center">Click a cell to toggle it; Shift+click for a block; click a column or sample label for the whole line.</span></div>
+        <span style="font-size:10.5px;color:var(--text-tertiary);align-self:center">Click a cell to toggle it; Shift+click for a block; click a row or column label for the whole line.</span></div>
       <div style="overflow:auto;flex:1;user-select:none"><div style="display:flex;position:sticky;top:0;background:var(--bg-secondary);border-bottom:1px solid var(--border-light);z-index:1"><div style="width:150px;min-width:150px;border-right:0.5px solid var(--border-light)"></div>${head}</div>${rows}</div>
       <div style="padding:12px 18px;border-top:0.5px solid var(--border-light);display:flex;justify-content:flex-end;gap:8px"><button class="btn-s cp-cancel">Cancel</button><button class="btn-p cp-ok">OK</button></div>`;
     modal.querySelector('.cp-cancel').onclick = close;
@@ -12864,8 +12890,7 @@ function _openCellPicker(ref, initial, title, onOk) {
       paint();
     };
     const toggleLine = keys => { const all = keys.every(k => sel.has(k)); keys.forEach(k => all ? sel.delete(k) : sel.add(k)); paint(); };
-    modal.querySelectorAll('[data-col]').forEach(el => el.onclick = () => { const a = Number(el.dataset.col); toggleLine(Array.from({ length: nS }, (_, f) => _gmKey(a, f))); });
-    modal.querySelectorAll('[data-row]').forEach(el => el.onclick = () => { const f = Number(el.dataset.row); toggleLine(Array.from({ length: nA }, (_, a) => _gmKey(a, f))); });
+    modal.querySelectorAll('[data-line]').forEach(el => el.onclick = () => toggleLine(el.dataset.line.split(',')));
     modal.querySelectorAll('[data-k]').forEach(el => el.onclick = ev => {
       const [a, f] = el.dataset.k.split(':').map(Number);
       if (ev.shiftKey && last) _gmRect(last.a, last.f, a, f).forEach(k => sel.add(k));
@@ -12883,7 +12908,7 @@ function _openCellLinkPicker(ref, i) {
     pushUndo();
     _setItemCells(ref, i, cells);
     renderExceptions(ref); renderAnalysisResultsGrid(ref);
-  });
+  }, { flip: _excAttrFirst });
 }
 
 
@@ -13124,6 +13149,7 @@ function _linkedAttrsText(ref, ex) {
 }
 
 function renderExceptions(ref) {
+  _syncExcAttrFirstUi();
   const container  = document.getElementById('exceptions-rows');
   const emptyEl    = document.getElementById('exceptions-empty');
   if (!container) return;
