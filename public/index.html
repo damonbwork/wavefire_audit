@@ -15301,12 +15301,8 @@ function _rnId() {
 // Whether the CURRENT user may toggle a given note's open/cleared status —
 // per explicit instruction, only the note's own author or an admin/
 // superadmin (a real tightening vs. the old any-user-can-clear behavior).
-function _rnCanClearNote(note) {
-  if (_currentDisplayUser?.is_superadmin || _currentDisplayUser?.role === 'admin') return true;
-  // A change note is written about the person's own change, so anyone EXCEPT the person who made the change can clear it.
-  if (note.system) return !!(_currentDisplayUser && note.authorId !== _currentDisplayUser.user_id);
-  return !!(note.authorId && _currentDisplayUser && note.authorId === _currentDisplayUser.user_id);
-}
+// Any signed-in user may clear (or reopen) a review note. The server records who cleared it and when.
+function _rnCanClearNote(note) { return true; }
 
 function _rnNewNote(text) {
   return {
@@ -15483,7 +15479,7 @@ window.addEventListener('pagehide', () => Object.keys(_rnTimers).forEach(r => _r
    created by one OK press shares a changeSetId, so a reviewer who clears one of them can be offered the
    chance to clear the same note on every other cell from that same update. The id is never shown. */
 /* ── "Review notes" window: every review note on this Testwork Grid, as a sortable grid ───────────────── */
-const _rnGridState = { ref: null, status: 'open', sortKey: 'added', sortDir: 'desc' };
+const _rnGridState = { ref: null, status: 'open', sortKey: 'added', sortDir: 'desc', replyFor: null, replyDraft: '' };
 function _rnGridRows(ref) {
   const lists = _cellListsFor(ref), rows = [];
   const byKey = cellReviewNotes[ref] || {};
@@ -15516,7 +15512,8 @@ function _rnGridRender() {
   const rows = _rnGridSorted(all.filter(r => cleared ? r.note.status === 'cleared' : r.note.status !== 'cleared'));
   const nOpen = all.filter(r => r.note.status !== 'cleared').length, nCleared = all.length - nOpen;
   const cols = [['note', 'Review note', '1fr'], ['cell', 'Cell', '150px'], ['by', 'Added by', '130px'], ['added', 'Added', '150px']]
-    .concat(cleared ? [['clearedBy', 'Cleared by', '130px'], ['clearedAt', 'Cleared', '150px']] : []);
+    .concat(cleared ? [['clearedBy', 'Cleared by', '130px'], ['clearedAt', 'Cleared', '150px']] : [])
+    .concat([['actions', '', '150px']]);
   const tpl = cols.map(c => c[2] === '1fr' ? 'minmax(220px,1fr)' : c[2]).join(' ');
   const arrow = k => _rnGridState.sortKey === k ? (_rnGridState.sortDir === 'asc' ? ' ▲' : ' ▼') : '';
   const seg = (v, label, n) => `<button type="button" data-rng-status="${v}" class="btn-s" style="font-size:10px;padding:1px 9px;${_rnGridState.status === v ? 'background:#fff;color:var(--wf-navy);border-color:#fff;font-weight:700' : 'background:transparent;color:#fff;border-color:rgba(255,255,255,0.5)'}">${label} (${n})</button>`;
@@ -15527,15 +15524,17 @@ function _rnGridRender() {
       <button type="button" class="rng-close" title="Close" style="background:transparent;border:none;color:#fff;font-size:15px;cursor:pointer;padding:0 2px">✕</button>
     </div>
     <div style="flex:1;min-height:0;overflow:auto">
-      <div style="display:grid;grid-template-columns:${tpl};min-width:${cleared ? 960 : 700}px;position:sticky;top:0;background:var(--bg-secondary);border-bottom:0.5px solid var(--border-light);z-index:1">
-        ${cols.map(c => `<div data-rng-sort="${c[0]}" title="Click to sort" style="padding:6px 10px;font-size:10px;font-weight:600;text-transform:uppercase;letter-spacing:0.3px;color:var(--text-secondary);cursor:pointer;user-select:none">${c[1]}${arrow(c[0])}</div>`).join('')}
+      <div style="display:grid;grid-template-columns:${tpl};min-width:${cleared ? 1110 : 850}px;position:sticky;top:0;background:var(--bg-secondary);border-bottom:0.5px solid var(--border-light);z-index:1">
+        ${cols.map(c => c[0] === 'actions' ? '<div style="padding:6px 10px"></div>' : `<div data-rng-sort="${c[0]}" title="Click to sort" style="padding:6px 10px;font-size:10px;font-weight:600;text-transform:uppercase;letter-spacing:0.3px;color:var(--text-secondary);cursor:pointer;user-select:none">${c[1]}${arrow(c[0])}</div>`).join('')}
       </div>
-      ${rows.length ? rows.map((r, i) => `<div style="display:grid;grid-template-columns:${tpl};min-width:${cleared ? 960 : 700}px;border-bottom:0.5px solid var(--border-light);font-size:11.5px;align-items:start">
-        <div style="padding:6px 10px;white-space:pre-wrap;word-break:break-word;color:var(--text-primary)">${_massBadge(r.note)}${escHtml(r.note.text)}${(r.note.responses || []).length ? `<div style="font-size:10px;color:var(--text-tertiary);margin-top:2px">${(r.note.responses || []).length} repl${(r.note.responses || []).length === 1 ? 'y' : 'ies'}</div>` : ''}</div>
+      ${rows.length ? rows.map((r, i) => `<div style="display:grid;grid-template-columns:${tpl};min-width:${cleared ? 1110 : 850}px;border-bottom:0.5px solid var(--border-light);font-size:11.5px;align-items:start">
+        <div style="padding:6px 10px;white-space:pre-wrap;word-break:break-word;color:var(--text-primary)">${_massBadge(r.note)}${escHtml(r.note.text)}${(r.note.responses || []).map(rp => `<div style="margin-top:4px;padding:3px 0 0 8px;border-left:2px solid var(--border-light);font-size:11px"><span style="color:var(--text-tertiary);font-size:10px">${escHtml(rp.author || '')} · ${escHtml(rp.ts || '')}</span><div style="white-space:pre-wrap">${escHtml(rp.text || '')}</div></div>`).join('')}
+          ${_rnGridState.replyFor === r.note.id ? `<div style="display:flex;gap:4px;margin-top:6px"><textarea data-rng-reply-input style="flex:1;min-height:34px;font-size:11px;font-family:inherit;border:1px solid rgba(0,0,0,0.15);border-radius:4px;padding:5px 7px;resize:vertical">${escHtml(_rnGridState.replyDraft || '')}</textarea><div style="display:flex;flex-direction:column;gap:3px"><button type="button" class="btn-s" data-rng-reply-send="${i}" style="font-size:10px;padding:2px 8px">Reply</button><button type="button" class="btn-s" data-rng-reply-cancel style="font-size:10px;padding:2px 8px">Cancel</button></div></div>` : ''}</div>
         <div style="padding:6px 10px"><span data-rng-cell="${i}" style="color:var(--wf-navy);text-decoration:underline;cursor:pointer">${escHtml(r.cell)}</span></div>
         <div style="padding:6px 10px">${escHtml(r.note.author || '')}</div>
         <div style="padding:6px 10px;color:var(--text-secondary)">${escHtml(r.note.ts || '')}</div>
         ${cleared ? `<div style="padding:6px 10px">${escHtml(r.note.clearedByName || '')}</div><div style="padding:6px 10px;color:var(--text-secondary)">${escHtml(r.note.clearedAt || '')}</div>` : ''}
+        <div style="padding:5px 10px;display:flex;gap:4px;flex-wrap:wrap"><button type="button" class="btn-s" data-rng-respond="${i}" style="font-size:10px;padding:2px 8px">Respond</button><button type="button" class="btn-s" data-rng-clear="${i}" title="${cleared ? 'Reopen this review note' : 'Clear this review note'}" style="font-size:10px;padding:2px 8px">${cleared ? 'Reopen' : 'Clear'}</button></div>
       </div>`).join('') : `<div style="padding:24px;text-align:center;font-size:12px;color:var(--text-tertiary)">${all.length ? `No ${cleared ? 'cleared' : 'open'} review notes.` : 'No review notes on this Testwork Grid yet.'}</div>`}
     </div>`;
   win.querySelector('.rng-close').onclick = () => win.remove();
@@ -15547,6 +15546,32 @@ function _rnGridRender() {
     _rnGridRender();
   });
   win.querySelectorAll('[data-rng-cell]').forEach(el => el.onclick = () => { const r = rows[Number(el.dataset.rngCell)]; if (r) _openPopoverForCell(ref, r.a, r.s); });
+  // Clear / reopen (a note from a mass update asks whether to clear it on every cell of that update)
+  win.querySelectorAll('[data-rng-clear]').forEach(b => b.onclick = async () => {
+    const r = rows[Number(b.dataset.rngClear)]; if (!r) return;
+    if (await _rnToggleNoteStatus(ref, r.note)) { renderAnalysisResultsGrid(ref); _rnGridRender(); }
+  });
+  // Respond: a reply box under the note, the same kind of response the cell window keeps
+  win.querySelectorAll('[data-rng-respond]').forEach(b => b.onclick = () => {
+    const r = rows[Number(b.dataset.rngRespond)]; if (!r) return;
+    _rnGridState.replyFor = r.note.id; _rnGridState.replyDraft = ''; _rnGridRender();
+    const ta = document.querySelector('#wf-rn-grid-win [data-rng-reply-input]'); if (ta) ta.focus();
+  });
+  const rin = win.querySelector('[data-rng-reply-input]');
+  if (rin) rin.addEventListener('input', () => { _rnGridState.replyDraft = rin.value; });
+  const rcancel = win.querySelector('[data-rng-reply-cancel]');
+  if (rcancel) rcancel.onclick = () => { _rnGridState.replyFor = null; _rnGridState.replyDraft = ''; _rnGridRender(); };
+  const rsend = win.querySelector('[data-rng-reply-send]');
+  if (rsend) rsend.onclick = () => {
+    if (!_guardWpEdit(ref)) return; // a new response is new content, blocked while the workpaper is locked
+    const r = rows[Number(rsend.dataset.rngReplySend)];
+    const text = ((win.querySelector('[data-rng-reply-input]') || {}).value || '').trim();
+    if (!r || !text) return;
+    if (!Array.isArray(r.note.responses)) r.note.responses = [];
+    r.note.responses.push(_rnNewResponse(text));
+    _rnGridState.replyFor = null; _rnGridState.replyDraft = '';
+    _rnScheduleSave(ref); renderAnalysisResultsGrid(ref); _rnGridRender();
+  };
 }
 function openReviewNotesGrid() {
   const ref = (typeof getWPRef === 'function' ? getWPRef() : null) || currentAttrWPRef;
@@ -15593,6 +15618,26 @@ function _addChangeNote(ref, ai, fi, sentence, csId, size) {
   _rnScheduleSave(ref);
 }
 // Other still-open notes from the same change set (any cell of this workpaper) that the current user may clear.
+// Clears an open note (asking first whether to clear the same note on every cell of the same mass update) or reopens a
+// cleared one. Shared by the cell window and the Review notes window. Resolves true when something changed.
+async function _rnToggleNoteStatus(ref, note) {
+  if (!note) return false;
+  if (note.status === 'open') {
+    let also = [];
+    const sibs = _changeSetSiblings(ref, note);
+    if (sibs.length) {
+      const choice = await _promptClearChangeSet(ref, note, sibs);
+      if (!choice) return false;
+      if (choice === 'all') also = sibs.map(x => x.note);
+    }
+    const stamp = nowStamp(), by = _currentDisplayUser?.user_id || null, byName = _admCurrentUserName();
+    [note, ...also].forEach(n => { n.status = 'cleared'; n.clearedBy = by; n.clearedByName = byName; n.clearedAt = stamp; });
+  } else {
+    note.status = 'open'; note.clearedBy = null; note.clearedByName = null; note.clearedAt = null;
+  }
+  _rnScheduleSave(ref);
+  return true;
+}
 function _changeSetSiblings(ref, note) {
   const out = [];
   if (!note || !note.changeSetId) return out;
@@ -15809,21 +15854,8 @@ function _renderCellNotesSection(ref, ai, fi, containerEl, opts) {
   containerEl.querySelectorAll('[data-cell-rn-toggle]').forEach(el => {
     el.onclick = async () => {
       const note = _cellFindNote(ref, ai, fi, el.dataset.cellRnToggle);
-      if (!note || !_rnCanClearNote(note)) { if (note) alert(note.system ? 'The person who made this change cannot clear its review note — another reviewer or an admin must.' : 'Only the person who wrote this review note, or an admin, can change its status.'); return; }
-      if (note.status === 'open') {
-        let also = [];
-        const sibs = _changeSetSiblings(ref, note);
-        if (sibs.length) {
-          const choice = await _promptClearChangeSet(ref, note, sibs);
-          if (!choice) return;
-          if (choice === 'all') also = sibs.map(x => x.note);
-        }
-        const stamp = nowStamp(), by = _currentDisplayUser?.user_id || null, byName = _admCurrentUserName();
-        [note, ...also].forEach(n => { n.status = 'cleared'; n.clearedBy = by; n.clearedByName = byName; n.clearedAt = stamp; });
-      } else {
-        note.status = 'open'; note.clearedBy = null; note.clearedByName = null; note.clearedAt = null;
-      }
-      rerender();
+      if (!note) return;
+      if (await _rnToggleNoteStatus(ref, note)) rerender();
     };
   });
   containerEl.querySelectorAll('[data-cell-rn-text]').forEach(el => {

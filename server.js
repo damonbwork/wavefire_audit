@@ -1812,6 +1812,13 @@ async function initDB() {
             PRIMARY KEY (tenant_id, workpaper_id, scope, scope_key, note_id)
           );
           CREATE INDEX IF NOT EXISTS idx_review_notes_wp ON review_notes(tenant_id, workpaper_id);
+          -- Who cleared a note and when, recorded by the server (the signed-in user and the server clock).
+          ALTER TABLE review_notes ADD COLUMN IF NOT EXISTS status TEXT NOT NULL DEFAULT 'open';
+          ALTER TABLE review_notes ADD COLUMN IF NOT EXISTS cleared_by TEXT;
+          ALTER TABLE review_notes ADD COLUMN IF NOT EXISTS cleared_by_name TEXT;
+          ALTER TABLE review_notes ADD COLUMN IF NOT EXISTS cleared_at TIMESTAMPTZ;
+          UPDATE review_notes SET status = 'cleared', cleared_by = data->>'clearedBy', cleared_by_name = data->>'clearedByName', cleared_at = COALESCE(updated_at, NOW())
+           WHERE status = 'open' AND data->>'status' = 'cleared';
         `);
         console.log('DB: review_notes ready');
       } catch (rnErr) { console.warn('DB: review_notes table skipped:', rnErr.message); }
@@ -7209,11 +7216,19 @@ app.put('/api/workpapers/:ref/review-notes', async (req, res) => {
       for (const u of ups) {
         const note = Object.assign({}, u.note); delete note._createdBy;
         await client.query(
-          `INSERT INTO review_notes (tenant_id, workpaper_id, scope, scope_key, note_id, position, data, created_by, updated_by)
-           VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$8)
+          `INSERT INTO review_notes (tenant_id, workpaper_id, scope, scope_key, note_id, position, data, created_by, updated_by,
+                                     status, cleared_by, cleared_by_name, cleared_at)
+           VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$8,$9,
+                   CASE WHEN $9 = 'cleared' THEN $8 END, CASE WHEN $9 = 'cleared' THEN $10 END, CASE WHEN $9 = 'cleared' THEN NOW() END)
            ON CONFLICT (tenant_id, workpaper_id, scope, scope_key, note_id)
-           DO UPDATE SET position=EXCLUDED.position, data=EXCLUDED.data, updated_by=EXCLUDED.updated_by, updated_at=NOW()`,
-          [req.currentTenantId, wpId, u.scope, u.scopeKey, note.id, Number.isFinite(u.position) ? Math.trunc(u.position) : 0, JSON.stringify(note), who]);
+           DO UPDATE SET position=EXCLUDED.position, data=EXCLUDED.data, updated_by=EXCLUDED.updated_by, updated_at=NOW(),
+             status = EXCLUDED.status,
+             -- keep the original clearing details while the note stays cleared; reopening wipes them
+             cleared_by      = CASE WHEN EXCLUDED.status = 'cleared' THEN COALESCE(CASE WHEN review_notes.status = 'cleared' THEN review_notes.cleared_by END, EXCLUDED.cleared_by) END,
+             cleared_by_name = CASE WHEN EXCLUDED.status = 'cleared' THEN COALESCE(CASE WHEN review_notes.status = 'cleared' THEN review_notes.cleared_by_name END, EXCLUDED.cleared_by_name) END,
+             cleared_at      = CASE WHEN EXCLUDED.status = 'cleared' THEN COALESCE(CASE WHEN review_notes.status = 'cleared' THEN review_notes.cleared_at END, EXCLUDED.cleared_at) END`,
+          [req.currentTenantId, wpId, u.scope, u.scopeKey, note.id, Number.isFinite(u.position) ? Math.trunc(u.position) : 0, JSON.stringify(note), who,
+           note.status === 'cleared' ? 'cleared' : 'open', String(note.clearedByName || '').slice(0, 200)]);
       }
       for (const d of dels) {
         await client.query('DELETE FROM review_notes WHERE tenant_id=$1 AND workpaper_id=$2 AND scope=$3 AND scope_key=$4 AND note_id=$5',
