@@ -4110,14 +4110,8 @@ to the facility name.  If not found return an empty cell</textarea>
         <div class="sect-card" id="sect-analysis-grid" style="display:none">
           <div class="sect-hdr">
             <div class="sect-hdr-title" style="flex:1;min-width:0" data-sub-toggle="1" role="button" tabindex="0" aria-expanded="true" onclick="toggleWpdSub(this)" onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();toggleWpdSub(this);}"><svg class="wpd-tri" width="9" height="9" viewBox="0 0 12 12" aria-hidden="true" style="flex-shrink:0;transition:transform .12s"><path d="M1.5 3.5h9L6 9.5z" fill="currentColor"/></svg><svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="7" height="7"/><rect x="14" y="3" width="7" height="7"/><rect x="14" y="14" width="7" height="7"/><rect x="3" y="14" width="7" height="7"/></svg>Testwork Grid<i class="ti ti-help-circle wf-help-icon" data-help-topic="testworkGrid" onclick="event.stopPropagation();_toggleHelpPopup(this)" title="Click to explain this section" style="cursor:pointer;color:var(--text-tertiary);font-size:15px;margin-left:6px;vertical-align:-2px"></i></div>
-            <!-- Real, new, per explicit request — review notes on a cell
-                 moved out of the per-cell override popup entirely, into
-                 this one toolbar button that acts on whichever cell is
-                 currently selected (_selectedGridCell, the same
-                 selection state arrow-key navigation and the override
-                 popup itself already share). -->
-            <button id="testwork-review-note-btn" onclick="_openSelectedCellReviewNotes()" title="Add or view a review note on the currently selected cell" class="btn-s" style="font-size:10px;padding:2px 8px;white-space:nowrap;flex-shrink:0">
-              <i class="ti ti-message-circle" style="font-size:11px"></i> Review
+            <button id="testwork-review-notes-btn" onclick="openReviewNotesGrid()" title="List every review note on this Testwork Grid" class="btn-s" style="font-size:10px;padding:2px 8px;white-space:nowrap;flex-shrink:0">
+              <i class="ti ti-message-circle" style="font-size:11px"></i> Review notes
             </button>
           </div>
           <div class="sect-body" style="padding:0;overflow-x:auto">
@@ -7671,6 +7665,7 @@ function openWP(i) {
   // never showed this bug because it re-reads wpExtractedData fresh at
   // click time, well after both loads had long since finished.
   loadSampleDataFromDB(w.ref);
+  loadReviewNotesFromDB(w.ref);
   loadExtractedDataFromDB(w.ref).then(function(){ return loadExtractedDataRecordsFromDB(w.ref); });
   initAttrGridPaste();
   initSFGridPaste();
@@ -13335,6 +13330,9 @@ function _openBulkResultModal() {
   if (!cells.length) return;
   const label = r => r === 'pass' ? 'Pass' : 'Fail';
   let chosen = null, rationale = '';
+  const _csId = _newChangeSetId();
+  let stagedLinks = []; // indexes of existing items the selected cells will be linked to when OK is pressed
+  const _hasExc = c => c.hasExc || stagedLinks.length > 0;
   let failMode = 'all', failName = null, failDesc = null, failExisting = null; // failExisting: index of an existing item to attach the Fail cells to // what to do about Fail cells that have no linked item
 
   const overlay = document.createElement('div');
@@ -13378,8 +13376,8 @@ function _openBulkResultModal() {
       unchanged: cells.length - change.length,
       blank: change.filter(c => !c.current).length,
       overridesAi: change.filter(c => c.aiResult && c.aiResult !== r).length,
-      noExc: change.filter(c => !c.hasExc).length,
-      withExc: change.filter(c => c.hasExc).length,
+      noExc: change.filter(c => !_hasExc(c)).length,
+      withExc: change.filter(c => _hasExc(c)).length,
     };
   };
 
@@ -13387,10 +13385,21 @@ function _openBulkResultModal() {
     const idx = _buildCellItemIndex(ref), map = new Map();
     cells.forEach(c => _itemsForCell(ref, c.ai, c.fi, null, idx).forEach(e => map.set(e, (map.get(e) || 0) + 1)));
     const list = wpExceptions[ref] || [];
+    stagedLinks.forEach(i => { const e = list[i]; if (e && !(map.get(e) === cells.length)) map.set(e, -1); });
     return [...map].map(([e, n]) => {
       const i = list.indexOf(e);
-      return `<div style="display:flex;align-items:center;gap:6px;font-size:11.5px"><span class="bl-eye" data-i="${i}" role="img" aria-label="Show all fields" style="display:inline-flex;align-items:center;justify-content:center;min-width:18px;min-height:18px;color:var(--text-secondary)"><i class="ti ti-eye" style="font-size:14px"></i></span><strong>${escHtml(e.ref || '')}</strong><span style="color:var(--text-tertiary)">${escHtml(_ITEM_TYPE_LABEL[e.type || 'exception'])}</span><span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;flex:1">${escHtml(e.name || e.desc || '')}</span><span style="color:var(--text-tertiary);white-space:nowrap">${n === cells.length ? 'all cells' : n + ' of ' + cells.length}</span></div>`;
+      return `<div style="display:flex;align-items:center;gap:6px;font-size:11.5px"><span class="bl-eye" data-i="${i}" role="img" aria-label="Show all fields" style="display:inline-flex;align-items:center;justify-content:center;min-width:18px;min-height:18px;color:var(--text-secondary)"><i class="ti ti-eye" style="font-size:14px"></i></span><strong>${escHtml(e.ref || '')}</strong><span style="color:var(--text-tertiary)">${escHtml(_ITEM_TYPE_LABEL[e.type || 'exception'])}</span><span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;flex:1">${escHtml(e.name || e.desc || '')}</span><span style="color:var(--text-tertiary);white-space:nowrap">${n === -1 ? 'will link on OK' : n === cells.length ? 'all cells' : n + ' of ' + cells.length}</span></div>`;
     }).join('');
+  };
+  const applyStaged = () => {
+    if (!stagedLinks.length) return 0;
+    const cl = cells.map(c => ({ a: c.ai, s: c.fi })), n = stagedLinks.length;
+    stagedLinks.forEach(i => _addCellsToItem(ref, i, cl));
+    const names = stagedLinks.map(i => ((wpExceptions[ref] || [])[i] || {}).ref).filter(Boolean).join(', ');
+    if (names) cells.forEach(c => { try { _addChangeNote(ref, c.ai, c.fi, `Linked to ${names}.`, _csId, cells.length); } catch (e) {} });
+    stagedLinks = [];
+    renderExceptions(ref); renderAnalysisResultsGrid(ref);
+    return n;
   };
   const refreshCells = () => { cells.forEach((c, i) => { const n = _gmCellInfo(ref, c.ai, c.fi); if (n) cells[i] = n; }); stepChoose(); };
   // Step 1 — Pass / Fail + the one optional reason
@@ -13409,19 +13418,27 @@ function _openBulkResultModal() {
         <textarea class="bulk-reason" placeholder="Specify the rationale for changing the pass/fail designation for the selected cells" style="width:100%;min-height:60px;box-sizing:border-box;font-size:11px;font-family:inherit;border:1px solid rgba(0,0,0,0.15);border-radius:4px;padding:5px 7px;resize:none">${escHtml(rationale)}</textarea>
         <div style="font-size:10.5px;color:var(--text-tertiary);margin-top:6px">This mass update process can modify the pass/fail designation for the selected testwork grid cells and modify the linked exceptions, finding and recommendations but cannot be used to modify tick mark explanations.</div>
         <div style="border-top:0.5px solid var(--border-light);margin-top:12px;padding-top:10px"><div style="font-size:11.5px;color:var(--text-secondary);margin-bottom:6px">Link to one or more existing Exceptions, Findings or Recommendations</div><button class="btn-s bulk-link-existing" style="font-size:11px">Link</button><div class="bulk-linked" style="margin-top:8px;display:flex;flex-direction:column;gap:3px">${linkedItemsHtml()}</div></div>
-      </div>` + foot(`<button class="btn-s bulk-cancel">Cancel</button><button class="btn-p bulk-ok" ${chosen ? '' : 'disabled style="opacity:0.5;cursor:not-allowed"'}>OK</button>`);
+      </div>` + foot(`<button class="btn-s bulk-cancel">Cancel</button><button class="btn-p bulk-ok" ${(chosen || stagedLinks.length) ? '' : 'disabled style="opacity:0.5;cursor:not-allowed"'}>OK</button>`);
     modal.querySelector('.bulk-pass').onclick = () => { rationale = modal.querySelector('.bulk-reason').value; chosen = 'pass'; stepChoose(); };
     modal.querySelector('.bulk-fail').onclick = () => { rationale = modal.querySelector('.bulk-reason').value; chosen = 'fail'; stepChoose(); };
     modal.querySelector('.bulk-link-existing').onclick = () => {
       rationale = modal.querySelector('.bulk-reason').value;
-      _linkCellsToExisting(ref, cells.map(c => ({ a: c.ai, s: c.fi })), refreshCells);
+      (async () => {
+        const idxs = await _chooseExistingItem(ref, `Link ${cells.length} cell${cells.length !== 1 ? 's' : ''} to which Exceptions, Findings or Recommendations?`, { multi: true });
+        if (idxs && idxs.length) { idxs.forEach(i => { if (!stagedLinks.includes(i)) stagedLinks.push(i); }); stepChoose(); }
+      })();
     };
     modal.querySelectorAll('.bl-eye').forEach(el => {
       el.addEventListener('mouseenter', () => _itemEyeShow(el, ref, Number(el.dataset.i)));
       el.addEventListener('mouseleave', () => _sampleEyeHide());
     });
     modal.querySelector('.bulk-cancel').onclick = close;
-    modal.querySelector('.bulk-ok').onclick = () => { if (!chosen) return; rationale = modal.querySelector('.bulk-reason').value.trim(); stepConfirm(); };
+    modal.querySelector('.bulk-ok').onclick = () => {
+      rationale = modal.querySelector('.bulk-reason').value.trim();
+      if (chosen) { stepConfirm(); return; }
+      if (!stagedLinks.length) return;
+      applyStaged(); _gmClear(); close();
+    };
   };
 
   // Step 2 — warning that says exactly what is about to happen
@@ -13430,7 +13447,7 @@ function _openBulkResultModal() {
     const L = label(chosen);
     if (!p.change.length) {
       modal.innerHTML = head('Nothing to change') + `<div style="padding:16px 18px;font-size:12.5px">All ${plural(cells.length, 'selected cell')} already ${cells.length !== 1 ? 'are' : 'is'} ${L}.</div>` + foot(`<button class="btn-p bulk-cancel">Close</button>`);
-      modal.querySelector('.bulk-cancel').onclick = close;
+      modal.querySelector('.bulk-cancel').onclick = () => { applyStaged(); close(); };
       return;
     }
     const lines = [`You are about to update <strong>${plural(p.change.length, 'cell')}</strong> to <strong style="color:${chosen === 'pass' ? '#16a34a' : '#dc2626'}">${L}</strong>.`];
@@ -13440,7 +13457,7 @@ function _openBulkResultModal() {
     let failOpts = false;
     if (chosen === 'fail' && p.noExc) {
       failOpts = true;
-      const noExcCells = p.change.filter(c => !c.hasExc);
+      const noExcCells = p.change.filter(c => !_hasExc(c));
       const ttl = [...new Set(noExcCells.map(c => ((wpTestAttributes[ref] || []).filter(a => a.title)[c.ai] || {}).title).filter(Boolean))];
       if (failName === null) failName = ttl.length === 1 ? ttl[0] : 'Multiple attributes';
       if (failDesc === null) failDesc = rationale || '';
@@ -13495,6 +13512,7 @@ function _openBulkResultModal() {
       try { row = await _postOverride(ref, c.ai, c.fi, chosen, note, reason, { silent: true }); } catch (e) { row = null; }
       if (!row) failed.push(`Attribute ${attrLabel(c.ai)}, sample ${c.fi + 1}`);
       else {
+        try { _addChangeNote(ref, c.ai, c.fi, `Result changed from ${_resWord(c.current)} to ${_resWord(chosen)}.` + (reason ? ' Rationale: ' + reason : ''), _csId, total); } catch (e) {}
         try { await _syncOverrideToAnnotatedFiles(ref, c.ai, c.fi, chosen, note, true); }
         catch (e) { console.error('[BulkResult] annotated-file sync failed:', e.message); syncFailed.push(`Attribute ${attrLabel(c.ai)}, sample ${c.fi + 1}`); }
       }
@@ -13503,7 +13521,7 @@ function _openBulkResultModal() {
     try { logEvent(ref, `Bulk update: ${total - failed.length} of ${total} grid cells set to ${label(chosen)}${rationale ? ' — ' + rationale : ''}`); } catch (e) {}
     let createdItems = 0, linkedExisting = 0;
     if (chosen === 'fail' && failMode !== 'none') {
-      const targets = p.change.filter(c => !c.hasExc && !failed.includes(`Attribute ${attrLabel(c.ai)}, sample ${c.fi + 1}`));
+      const targets = p.change.filter(c => !_hasExc(c) && !failed.includes(`Attribute ${attrLabel(c.ai)}, sample ${c.fi + 1}`));
       try {
         if (failMode === 'all' && targets.length) {
           await _createLinkedItem(ref, 'exception', { name: (failName || '').trim(), desc: (failDesc || '').trim() }, targets.map(c => ({ a: c.ai, s: c.fi })));
@@ -13520,12 +13538,14 @@ function _openBulkResultModal() {
       } catch (e) { console.error('[BulkResult] creating exceptions failed:', e.message); }
       if (createdItems || linkedExisting) renderExceptions(ref);
     }
+    const linkedStaged = applyStaged();
     _gmClear();
     renderAnalysisResultsGrid(ref);
     const ok = total - failed.length;
     const list = arr => `<ul style="margin:6px 0 0 18px;padding:0;font-size:11.5px">${arr.slice(0, 12).map(x => `<li>${escHtml(x)}</li>`).join('')}${arr.length > 12 ? `<li>…and ${arr.length - 12} more</li>` : ''}</ul>`;
     modal.innerHTML = head(failed.length ? 'Finished with problems' : 'Done') + `<div style="padding:16px 18px;font-size:12.5px;line-height:1.5;overflow-y:auto">
       <div>${ok} of ${plural(total, 'cell')} set to <strong>${label(chosen)}</strong>.</div>
+      ${linkedStaged ? `<div style="margin-top:6px">Linked to ${plural(linkedStaged, 'existing item')}.</div>` : ''}
       ${linkedExisting ? `<div style="margin-top:6px">${plural(linkedExisting, 'cell')} linked to ${escHtml(((wpExceptions[ref] || [])[failExisting] || {}).ref || 'the chosen item')}.</div>` : ''}
       ${createdItems ? `<div style="margin-top:6px">${plural(createdItems, 'exception')} created and linked to ${createdItems === 1 && failMode === 'all' ? 'these cells' : 'their cells'}. Review ${createdItems !== 1 ? 'them' : 'it'} under Exceptions, Findings and Recommendations.</div>` : ''}
       ${failed.length ? `<div style="margin-top:8px;color:#b91c1c"><strong>${plural(failed.length, 'cell')} could not be saved</strong> and ${failed.length !== 1 ? 'were' : 'was'} left unchanged:${list(failed)}</div>` : ''}
@@ -13752,10 +13772,8 @@ function renderAnalysisResultsGrid(ref) {
       // nothing AI-placed to override, so it never shows this tag even
       // if it has its own override_result (a first manual answer, not
       // an override of anything).
-      // The word "Override" is replaced by a small solid-blue "dog-ear" triangle in the cell's upper-left corner,
-      // shown on every cell the user has modified (result or tick mark explanation).
-      const _modified = !!(overrideRow && (overrideRow.override_result || overrideRow.override_note));
-      const ovrTag = _modified ? `<svg width="11" height="11" viewBox="0 0 10 10" style="position:absolute;top:0;left:0;pointer-events:none" role="img" aria-label="Modified by a user"><title>Modified by a user</title><polygon points="0,0 10,0 0,10" fill="#2563eb"/></svg>` : '';
+      // The blue "modified" dog-ear was retired: a change now leaves a review note on the cell for a reviewer to clear.
+      const ovrTag = '';
       // Each sample row is tested against every attached sample file
       // together (see analyzeOneFileFast's own comment on this), so
       // fileResult.fileName is deliberately the joined list of every
@@ -13764,7 +13782,7 @@ function renderAnalysisResultsGrid(ref) {
       // tooltip (not the row label) is where it belongs.
       let evidenceTitle = match?.sourceFile ? `Evidenced by: ${match.sourceFile}` : '';
       if (overrideRow?.override_result && overrideRow.override_result !== aiResult) {
-        evidenceTitle = `Overridden to ${overrideRow.override_result} — AI's own current determination: ${aiResult || 'not yet tested'}` + (evidenceTitle ? ` — ${evidenceTitle}` : '');
+        evidenceTitle = `Changed to ${overrideRow.override_result} — AI's own current determination: ${aiResult || 'not yet tested'}` + (evidenceTitle ? ` — ${evidenceTitle}` : '');
       }
       const borderExtra = ai === 0 ? firstAttrBorder : '';
       // Real, new, per explicit request — clicking a tick opens
@@ -15166,6 +15184,8 @@ function _rnId() {
 // superadmin (a real tightening vs. the old any-user-can-clear behavior).
 function _rnCanClearNote(note) {
   if (_currentDisplayUser?.is_superadmin || _currentDisplayUser?.role === 'admin') return true;
+  // A change note is written about the person's own change, so anyone EXCEPT the person who made the change can clear it.
+  if (note.system) return !!(_currentDisplayUser && note.authorId !== _currentDisplayUser.user_id);
   return !!(note.authorId && _currentDisplayUser && note.authorId === _currentDisplayUser.user_id);
 }
 
@@ -15269,6 +15289,228 @@ function _rnWireClearanceApprovalHandlers(container, note, onChanged) {
    persistence (or lack of it) exactly — see the design doc's own note
    that reviewNotes itself isn't persisted to the backend today either. */
 const cellReviewNotes = {};
+
+/* ── Review-note persistence ─────────────────────────────────────────────
+   Notes are stored one row per note on the server (table review_notes), so two reviewers working on the
+   same workpaper never overwrite each other. The browser remembers what it last saved/loaded for each note
+   (_rnSaved) and, a moment after any change, sends only the notes that differ (and the ones removed).
+   A note nobody has typed into yet (the blank placeholder) is never saved. */
+const _rnSaved = {};      // ref -> { 'scope|scopeKey|noteId': json string as last saved/loaded }
+const _rnTimers = {};     // ref -> debounce timer
+const _rnLoading = {};    // ref -> true while a load is in flight
+function _rnIsBlank(n) { return !((n.text || '').trim() || (n.responses || []).length || (n.attachments || []).length); }
+function _rnSnapshot(ref) {
+  const out = {};
+  const add = (scope, scopeKey, list) => (list || []).forEach((n, i) => {
+    if (!n || !n.id || _rnIsBlank(n)) return;
+    out[scope + '|' + scopeKey + '|' + n.id] = { scope, scopeKey, position: i, note: n, json: JSON.stringify(n) };
+  });
+  Object.keys(reviewNotes[ref] || {}).forEach(sec => add('section', sec, reviewNotes[ref][sec]));
+  Object.keys(cellReviewNotes[ref] || {}).forEach(k => add('cell', k, cellReviewNotes[ref][k]));
+  return out;
+}
+function _rnScheduleSave(ref) {
+  try { _reviewNotesGridRefresh(ref); } catch (e) {}
+  if (!ref || _rnLoading[ref]) return;
+  clearTimeout(_rnTimers[ref]);
+  _rnTimers[ref] = setTimeout(() => _rnFlush(ref), 700);
+}
+async function _rnFlush(ref, keepalive) {
+  clearTimeout(_rnTimers[ref]); delete _rnTimers[ref];
+  if (!_rnSaved[ref]) return; // never loaded from the server — don't risk saving against an unknown baseline
+  const snap = _rnSnapshot(ref), saved = _rnSaved[ref];
+  const upserts = Object.keys(snap).filter(k => saved[k] !== snap[k].json).map(k => ({ scope: snap[k].scope, scopeKey: snap[k].scopeKey, position: snap[k].position, note: snap[k].note }));
+  const deletes = Object.keys(saved).filter(k => !snap[k]).map(k => { const [scope, scopeKey, ...rest] = k.split('|'); return { scope, scopeKey, noteId: rest.join('|') }; });
+  if (!upserts.length && !deletes.length) return;
+  try {
+    const res = await fetch('/api/workpapers/' + encodeURIComponent(ref) + '/review-notes', {
+      method: 'PUT', headers: { 'Content-Type': 'application/json' }, keepalive: !!keepalive,
+      body: JSON.stringify({ upserts, deletes }),
+    });
+    if (!res.ok) { console.warn('[Review notes] save returned', res.status); return; }
+    // Record exactly what was sent (not the live state, which may have moved on while the request was in flight)
+    upserts.forEach(u => { saved[u.scope + '|' + u.scopeKey + '|' + u.note.id] = JSON.stringify(u.note); });
+    deletes.forEach(d => { delete saved[d.scope + '|' + d.scopeKey + '|' + d.noteId]; });
+    if (_rnTimers[ref] === undefined && Object.keys(_rnSnapshot(ref)).some(k => saved[k] !== _rnSnapshot(ref)[k].json)) _rnScheduleSave(ref);
+  } catch (e) { console.warn('[Review notes] save failed:', e.message); }
+}
+async function loadReviewNotesFromDB(ref) {
+  if (!ref || _rnTimers[ref]) return; // unsaved local changes pending — keep them
+  _rnLoading[ref] = true;
+  try {
+    const res = await fetch('/api/workpapers/' + encodeURIComponent(ref) + '/review-notes');
+    if (!res.ok) { console.warn('[Review notes] load returned', res.status); return; }
+    const data = await res.json();
+    const clean = list => list.map(n => { const c = Object.assign({}, n); delete c._createdBy; c.responses = c.responses || []; c.attachments = c.attachments || []; return c; });
+    reviewNotes[ref] = {}; cellReviewNotes[ref] = {};
+    Object.keys(data.section || {}).forEach(k => { reviewNotes[ref][k] = clean(data.section[k]); });
+    Object.keys(data.cell || {}).forEach(k => { cellReviewNotes[ref][k] = clean(data.cell[k]); });
+    const snap = _rnSnapshot(ref); _rnSaved[ref] = {};
+    Object.keys(snap).forEach(k => { _rnSaved[ref][k] = snap[k].json; });
+    Object.keys(reviewNotes[ref]).forEach(sec => { try { _rnUpdateDot(ref, sec); } catch (e) {} });
+    try { if (_wpAnalysisResults[ref]) renderAnalysisResultsGrid(ref); } catch (e) {}
+    try { _reviewNotesGridRefresh(ref); } catch (e) {}
+  } catch (e) {
+    console.warn('[Review notes] load failed:', e.message);
+  } finally { delete _rnLoading[ref]; }
+}
+// Don't lose a change made just before the tab is closed or hidden.
+document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden') Object.keys(_rnTimers).forEach(r => _rnFlush(r, true)); });
+window.addEventListener('pagehide', () => Object.keys(_rnTimers).forEach(r => _rnFlush(r, true)));
+
+/* ── Change notes & change sets ──────────────────────────────────────────
+   When a person changes a cell's result, its tick mark explanation, or (in a mass update) the items it is
+   linked to, a review note describing the change is added to that cell for a reviewer to clear. Every note
+   created by one OK press shares a changeSetId, so a reviewer who clears one of them can be offered the
+   chance to clear the same note on every other cell from that same update. The id is never shown. */
+/* ── "Review notes" window: every review note on this Testwork Grid, as a sortable grid ───────────────── */
+const _rnGridState = { ref: null, status: 'open', sortKey: 'added', sortDir: 'desc' };
+function _rnGridRows(ref) {
+  const lists = _cellListsFor(ref), rows = [];
+  const byKey = cellReviewNotes[ref] || {};
+  Object.keys(byKey).forEach(key => {
+    const [a, f] = key.split(':').map(Number);
+    (byKey[key] || []).forEach(n => {
+      if (!n || _rnIsBlank(n) || !(n.text || '').trim()) return;
+      rows.push({ note: n, a, s: f, cell: _cellChipText(lists, { a, s: f }), added: Date.parse(n.ts) || 0, cleared: Date.parse(n.clearedAt) || 0 });
+    });
+  });
+  return rows;
+}
+function _rnGridSorted(rows) {
+  const k = _rnGridState.sortKey, dir = _rnGridState.sortDir === 'asc' ? 1 : -1;
+  const val = {
+    note: r => (r.note.text || '').toLowerCase(), cell: r => r.s * 10000 + r.a, by: r => (r.note.author || '').toLowerCase(),
+    added: r => r.added, clearedBy: r => (r.note.clearedByName || '').toLowerCase(), clearedAt: r => r.cleared,
+  }[k] || (r => r.added);
+  return rows.slice().sort((x, y) => { const a = val(x), b = val(y); return (a < b ? -1 : a > b ? 1 : 0) * dir; });
+}
+function _reviewNotesGridRefresh(ref) { const w = document.getElementById('wf-rn-grid-win'); if (w && _rnGridState.ref === ref) _rnGridRender(); }
+function _massBadge(note) {
+  if (!note || !note.system || !(Number(note.changeSetSize) > 1)) return '';
+  return `<span class="rn-mass-badge" title="Created by a mass update of ${Number(note.changeSetSize)} cells" style="display:inline-flex;align-items:center;justify-content:center;width:15px;height:15px;border-radius:50%;background:#6b7280;color:#fff;font-size:10px;font-weight:700;line-height:1;font-family:inherit;margin-right:5px;vertical-align:middle;flex-shrink:0;cursor:default;user-select:none">m</span>`;
+}
+function _rnGridRender() {
+  const win = document.getElementById('wf-rn-grid-win'); if (!win) return;
+  const ref = _rnGridState.ref, cleared = _rnGridState.status === 'cleared';
+  const all = _rnGridRows(ref);
+  const rows = _rnGridSorted(all.filter(r => cleared ? r.note.status === 'cleared' : r.note.status !== 'cleared'));
+  const nOpen = all.filter(r => r.note.status !== 'cleared').length, nCleared = all.length - nOpen;
+  const cols = [['note', 'Review note', '1fr'], ['cell', 'Cell', '150px'], ['by', 'Added by', '130px'], ['added', 'Added', '150px']]
+    .concat(cleared ? [['clearedBy', 'Cleared by', '130px'], ['clearedAt', 'Cleared', '150px']] : []);
+  const tpl = cols.map(c => c[2] === '1fr' ? 'minmax(220px,1fr)' : c[2]).join(' ');
+  const arrow = k => _rnGridState.sortKey === k ? (_rnGridState.sortDir === 'asc' ? ' ▲' : ' ▼') : '';
+  const seg = (v, label, n) => `<button type="button" data-rng-status="${v}" class="btn-s" style="font-size:10px;padding:1px 9px;${_rnGridState.status === v ? 'background:#fff;color:var(--wf-navy);border-color:#fff;font-weight:700' : 'background:transparent;color:#fff;border-color:rgba(255,255,255,0.5)'}">${label} (${n})</button>`;
+  win.innerHTML = `
+    <div class="rng-head" style="background:var(--wf-navy);color:#fff;padding:9px 12px;display:flex;align-items:center;gap:10px;cursor:move;user-select:none;flex-shrink:0;border-radius:var(--radius-lg) var(--radius-lg) 0 0">
+      <div style="font-size:13px;font-weight:600;flex:1">Review notes</div>
+      <div style="display:inline-flex;gap:4px">${seg('open', 'Open', nOpen)}${seg('cleared', 'Cleared', nCleared)}</div>
+      <button type="button" class="rng-close" title="Close" style="background:transparent;border:none;color:#fff;font-size:15px;cursor:pointer;padding:0 2px">✕</button>
+    </div>
+    <div style="flex:1;min-height:0;overflow:auto">
+      <div style="display:grid;grid-template-columns:${tpl};min-width:${cleared ? 960 : 700}px;position:sticky;top:0;background:var(--bg-secondary);border-bottom:0.5px solid var(--border-light);z-index:1">
+        ${cols.map(c => `<div data-rng-sort="${c[0]}" title="Click to sort" style="padding:6px 10px;font-size:10px;font-weight:600;text-transform:uppercase;letter-spacing:0.3px;color:var(--text-secondary);cursor:pointer;user-select:none">${c[1]}${arrow(c[0])}</div>`).join('')}
+      </div>
+      ${rows.length ? rows.map((r, i) => `<div style="display:grid;grid-template-columns:${tpl};min-width:${cleared ? 960 : 700}px;border-bottom:0.5px solid var(--border-light);font-size:11.5px;align-items:start">
+        <div style="padding:6px 10px;white-space:pre-wrap;word-break:break-word;color:var(--text-primary)">${_massBadge(r.note)}${escHtml(r.note.text)}${(r.note.responses || []).length ? `<div style="font-size:10px;color:var(--text-tertiary);margin-top:2px">${(r.note.responses || []).length} repl${(r.note.responses || []).length === 1 ? 'y' : 'ies'}</div>` : ''}</div>
+        <div style="padding:6px 10px"><span data-rng-cell="${i}" style="color:var(--wf-navy);text-decoration:underline;cursor:pointer">${escHtml(r.cell)}</span></div>
+        <div style="padding:6px 10px">${escHtml(r.note.author || '')}</div>
+        <div style="padding:6px 10px;color:var(--text-secondary)">${escHtml(r.note.ts || '')}</div>
+        ${cleared ? `<div style="padding:6px 10px">${escHtml(r.note.clearedByName || '')}</div><div style="padding:6px 10px;color:var(--text-secondary)">${escHtml(r.note.clearedAt || '')}</div>` : ''}
+      </div>`).join('') : `<div style="padding:24px;text-align:center;font-size:12px;color:var(--text-tertiary)">${all.length ? `No ${cleared ? 'cleared' : 'open'} review notes.` : 'No review notes on this Testwork Grid yet.'}</div>`}
+    </div>`;
+  win.querySelector('.rng-close').onclick = () => win.remove();
+  win.querySelectorAll('[data-rng-status]').forEach(b => b.onclick = () => { _rnGridState.status = b.dataset.rngStatus; _rnGridRender(); });
+  win.querySelectorAll('[data-rng-sort]').forEach(h => h.onclick = () => {
+    const k = h.dataset.rngSort;
+    if (_rnGridState.sortKey === k) _rnGridState.sortDir = _rnGridState.sortDir === 'asc' ? 'desc' : 'asc';
+    else { _rnGridState.sortKey = k; _rnGridState.sortDir = (k === 'added' || k === 'clearedAt') ? 'desc' : 'asc'; }
+    _rnGridRender();
+  });
+  win.querySelectorAll('[data-rng-cell]').forEach(el => el.onclick = () => { const r = rows[Number(el.dataset.rngCell)]; if (r) _openPopoverForCell(ref, r.a, r.s); });
+}
+function openReviewNotesGrid() {
+  const ref = (typeof getWPRef === 'function' ? getWPRef() : null) || currentAttrWPRef;
+  if (!ref) return;
+  const old = document.getElementById('wf-rn-grid-win'); if (old) old.remove();
+  _rnGridState.ref = ref;
+  const win = document.createElement('div');
+  win.id = 'wf-rn-grid-win';
+  const w = Math.min(980, window.innerWidth - 40), h = Math.min(520, window.innerHeight - 60);
+  win.style.cssText = `position:fixed;left:${Math.max(10, (window.innerWidth - w) / 2)}px;top:${Math.max(10, (window.innerHeight - h) / 2)}px;width:${w}px;height:${h}px;min-width:420px;min-height:200px;max-width:98vw;max-height:96vh;z-index:10005;background:var(--bg-primary);border-radius:var(--radius-lg);box-shadow:0 20px 48px rgba(0,0,0,0.28);display:flex;flex-direction:column;resize:both;overflow:hidden`;
+  document.body.appendChild(win);
+  // Drag by the header (it is rebuilt on every render, so listen on the window itself)
+  win.addEventListener('mousedown', ev => {
+    if (ev.button !== 0 || !ev.target.closest('.rng-head') || ev.target.closest('button')) return;
+    ev.preventDefault();
+    const r0 = win.getBoundingClientRect(), ox = ev.clientX - r0.left, oy = ev.clientY - r0.top;
+    const move = e => {
+      win.style.left = Math.max(-(win.offsetWidth - 80), Math.min(window.innerWidth - 80, e.clientX - ox)) + 'px';
+      win.style.top = Math.max(0, Math.min(window.innerHeight - 40, e.clientY - oy)) + 'px';
+    };
+    const up = () => { document.removeEventListener('mousemove', move); document.removeEventListener('mouseup', up); };
+    document.addEventListener('mousemove', move); document.addEventListener('mouseup', up);
+  });
+  _rnGridRender();
+}
+
+function _newChangeSetId() { return 'cs_' + Date.now().toString(36) + '_' + Math.random().toString(36).slice(2, 6); }
+function _cellEffective(ref, ai, fi) {
+  const row = (_attrSampleResultsCache[ref] || []).find(r => Number(r.attribute_index) === ai && Number(r.sample_row_index) === fi);
+  return { result: (row && (row.override_result || row.ai_result)) || null, note: (row && (row.override_note != null && row.override_note !== '' ? row.override_note : row.ai_note)) || '', ai: (row && row.ai_note) || '' };
+}
+const _resWord = r => r === 'pass' ? 'Pass' : r === 'fail' ? 'Fail' : (r ? String(r) : 'blank');
+// Adds (or, if this cell already has a note from the same change set, extends) a system change note.
+function _addChangeNote(ref, ai, fi, sentence, csId, size) {
+  const list = _cellNotesFor(ref, ai, fi);
+  const prefix = size > 1 ? `Mass update (${size} cells): ` : '';
+  const existing = list.find(n => n.system && n.changeSetId === csId);
+  if (existing) { existing.text += ' ' + sentence; }
+  else {
+    const n = _rnNewNote(prefix + sentence);
+    n.system = true; n.changeSetId = csId; n.changeSetSize = size;
+    list.push(n);
+  }
+  _rnScheduleSave(ref);
+}
+// Other still-open notes from the same change set (any cell of this workpaper) that the current user may clear.
+function _changeSetSiblings(ref, note) {
+  const out = [];
+  if (!note || !note.changeSetId) return out;
+  const byKey = cellReviewNotes[ref] || {};
+  Object.keys(byKey).forEach(key => (byKey[key] || []).forEach(n => {
+    if (n !== note && n.changeSetId === note.changeSetId && n.status !== 'cleared' && _rnCanClearNote(n)) {
+      const [a, f] = key.split(':').map(Number); out.push({ note: n, a, s: f });
+    }
+  }));
+  return out.sort((x, y) => x.s - y.s || x.a - y.a);
+}
+// Asks whether to clear the note on just this cell or on every cell in the same update. Resolves 'all' | 'one' | null.
+function _promptClearChangeSet(ref, note, siblings) {
+  return new Promise(resolve => {
+    const lists = _cellListsFor(ref);
+    const ov = document.createElement('div');
+    ov.style.cssText = 'position:fixed;inset:0;background:rgba(0,0,0,0.4);z-index:10090;display:flex;align-items:center;justify-content:center';
+    const n = siblings.length + 1;
+    const first = String(note.text || '').replace(/^Mass update \(\d+ cells\):\s*/, '').split(/(?<=\.)\s/)[0].replace(/\.$/, '');
+    ov.innerHTML = `<div style="background:var(--bg-primary);border-radius:var(--radius-lg);width:min(440px,92vw);max-height:80vh;display:flex;flex-direction:column;box-shadow:0 20px 48px rgba(0,0,0,0.25)">
+      <div style="padding:14px 18px 8px;font-size:13px;font-weight:600">Clear this note on all ${n} cells from the same update?</div>
+      <div style="padding:0 18px;font-size:12px;line-height:1.5;color:var(--text-secondary)">This note came from one mass update${first ? ': “' + escHtml(first) + '”' : ''}. The same note is still open on ${siblings.length} other cell${siblings.length !== 1 ? 's' : ''}:</div>
+      <div style="padding:8px 18px;overflow-y:auto;min-height:0;display:flex;flex-wrap:wrap;gap:4px;align-content:flex-start">
+        ${siblings.map(x => `<span style="font-size:11px;padding:2px 8px;border-radius:10px;background:var(--bg-secondary);border:0.5px solid var(--border-light)">${escHtml(_cellChipText(lists, { a: x.a, s: x.s }))}</span>`).join('')}
+      </div>
+      <div style="padding:10px 18px 14px;display:flex;gap:8px;justify-content:flex-end;flex-wrap:wrap">
+        <button class="btn-s csp-cancel">Cancel</button>
+        <button class="btn-s csp-one">Only this cell</button>
+        <button class="btn-p csp-all">Clear all ${n}</button>
+      </div></div>`;
+    document.body.appendChild(ov);
+    const done = v => { ov.remove(); resolve(v); };
+    ov.querySelector('.csp-cancel').onclick = () => done(null);
+    ov.querySelector('.csp-one').onclick = () => done('one');
+    ov.querySelector('.csp-all').onclick = () => done('all');
+  });
+}
 function _cellKey(ai, fi) { return `${ai}:${fi}`; }
 function _cellNotesFor(ref, ai, fi) {
   if (!cellReviewNotes[ref]) cellReviewNotes[ref] = {};
@@ -15313,10 +15555,31 @@ function _cellNoteTriangleHtml(ref, ai, fi) {
   return `<svg width="9" height="9" viewBox="0 0 10 10" style="position:absolute;top:1px;right:1px;pointer-events:none" role="img" aria-label="${escAttr(label)}"><title>${escAttr(label)}</title>${shape}</svg>`;
 }
 
-function _renderCellNotesSection(ref, ai, fi, containerEl) {
+// Attach toolbar for a cell note or one of its responses — same choices as the section-level Review Notes
+// window: link a workpaper/sample file already on the workpaper, or upload a new one.
+function _cellRnAttachToolbarHtml(ref, noteId, respId) {
+  const files = [];
+  (inMemoryFiles[ref]?.workpaper || []).forEach(f => files.push({ bucket: 'workpaper', name: f.name }));
+  (inMemoryFiles[ref]?.sample    || []).forEach(f => files.push({ bucket: 'sample',    name: f.name }));
+  const options = files.map(f => `<option value="${f.bucket}|${escAttr(f.name)}">${escHtml(f.name)}</option>`).join('');
+  const a = `data-cell-rn-note="${noteId}" data-cell-rn-resp="${respId || ''}"`;
+  return `<div style="display:flex;align-items:center;gap:4px;margin-top:4px;flex-wrap:wrap">
+    <select ${a} data-cell-rn-linksel style="font-size:10px;padding:1px 4px;border:0.5px solid var(--border-light);border-radius:4px;background:var(--bg-secondary);max-width:160px"><option value="">Link a workpaper/sample file…</option>${options}</select>
+    <button type="button" class="btn-s" ${a} data-cell-rn-link style="font-size:9px;padding:1px 6px">Link</button>
+    <label class="btn-s" style="font-size:9px;padding:1px 6px;cursor:pointer;margin:0">Upload<input type="file" ${a} data-cell-rn-upload style="display:none"></label>
+  </div>`;
+}
+
+// Which notes are listed: 'all' | 'open' | 'cleared' (remembered per cell for this session).
+const _cellNotesFilter = {};
+function _renderCellNotesSection(ref, ai, fi, containerEl, opts) {
   if (!containerEl) return;
-  const notes = _cellNotesFor(ref, ai, fi);
-  const rerender = () => _renderCellNotesSection(ref, ai, fi, containerEl);
+  _rnScheduleSave(ref);
+  const allNotes = _cellNotesFor(ref, ai, fi);
+  const fkey = ref + '|' + _cellKey(ai, fi);
+  const filter = _cellNotesFilter[fkey] || 'all';
+  const notes = allNotes.filter(n => filter === 'all' || (filter === 'cleared' ? n.status === 'cleared' : n.status !== 'cleared'));
+  const rerender = () => { _renderCellNotesSection(ref, ai, fi, containerEl, opts); if (opts && opts.onChange) opts.onChange(); };
 
   const notesHtml = notes.map(note => {
     const canClear = _rnCanClearNote(note);
@@ -15337,14 +15600,16 @@ function _renderCellNotesSection(ref, ai, fi, containerEl) {
       : '';
     const responsesHtml = (note.responses || []).map(r => `
       <div style="margin-left:16px;margin-top:6px;padding-left:8px;border-left:2px solid var(--border-light)">
-        <div style="font-size:10px;color:var(--text-secondary)"><strong>${escHtml(r.author)}</strong> · ${escHtml(r.ts)}</div>
+        <div style="font-size:10px;color:var(--text-secondary)">${(_rnCanApproveClearance(note) && r.approved === undefined) ? `<input type="checkbox" class="rn-clearance-bulk-cb" data-note-id="${note.id}" data-resp-id="${r.id}" style="margin-right:6px;width:13px;height:13px;vertical-align:middle">` : ''}<strong>${escHtml(r.author)}</strong> · ${escHtml(r.ts)}</div>
         <div style="font-size:11px;color:var(--text-primary);white-space:pre-wrap">${escHtml(r.text)}</div>
+        ${_rnAttachmentsHtml(ref, r.attachments)}
+        ${_cellRnAttachToolbarHtml(ref, note.id, r.id)}
         <div class="rn-clearance-approval" data-resp-id="${r.id}"></div>
       </div>`).join('');
     return `
       <div class="cell-rn-note" data-note-id="${note.id}" style="border:0.5px solid var(--border-light);border-radius:var(--radius-md);padding:8px;margin-bottom:8px;background:var(--bg-secondary)">
         <div style="display:flex;align-items:flex-start;justify-content:space-between;gap:6px">
-          <div style="font-size:10px;color:var(--text-secondary)"><strong>${escHtml(note.author)}</strong> · ${escHtml(note.ts)}</div>
+          <div style="font-size:10px;color:var(--text-secondary)">${_massBadge(note)}<strong>${escHtml(note.author)}</strong> · ${escHtml(note.ts)}</div>
           <div style="text-align:right;flex-shrink:0">
             <div style="display:inline-flex;border:0.5px solid var(--border-light);border-radius:10px;overflow:hidden" title="${segTitle}">
               <span data-cell-rn-toggle="${note.id}" style="font-size:9px;padding:2px 8px;letter-spacing:0.3px;${segCursor};${openSegStyle}">OPEN</span>
@@ -15354,6 +15619,8 @@ function _renderCellNotesSection(ref, ai, fi, containerEl) {
           </div>
         </div>
         <textarea data-cell-rn-text="${note.id}" placeholder="Enter a review note…" style="width:100%;margin-top:6px;min-height:44px;box-sizing:border-box;font-size:11px;font-family:inherit;border:1px solid rgba(0,0,0,0.15);border-radius:4px;padding:5px 7px;resize:vertical">${escHtml(note.text)}</textarea>
+        ${_rnAttachmentsHtml(ref, note.attachments)}
+        ${_cellRnAttachToolbarHtml(ref, note.id, null)}
         <div style="margin-top:4px">${responsesHtml}</div>
         ${(note.text || '').trim() ? `<button class="btn-s" data-cell-rn-respond="${note.id}" style="font-size:9px;padding:2px 8px;margin-top:6px">Create Response</button>
         <div data-cell-rn-response-wrap="${note.id}" style="margin-top:4px"></div>` : ''}
@@ -15361,11 +15628,58 @@ function _renderCellNotesSection(ref, ai, fi, containerEl) {
   }).join('');
 
   containerEl.innerHTML = `
-    <div style="font-size:9.5px;color:var(--text-tertiary);text-transform:uppercase;letter-spacing:0.3px;margin:4px 0 3px">Review Notes</div>
-    ${notesHtml || '<div style="font-size:11px;color:var(--text-tertiary);font-style:italic;margin-bottom:6px">No review notes on this cell yet.</div>'}
+    <div style="font-size:9.5px;color:var(--text-primary);text-transform:uppercase;letter-spacing:0.3px;margin:4px 0 3px">Review Notes</div>
+    ${allNotes.length ? `<div style="display:flex;align-items:center;gap:4px;margin-bottom:6px"><span style="font-size:10px;color:var(--text-tertiary);margin-right:2px">Show:</span>${[['all', 'All'], ['open', 'Open'], ['cleared', 'Cleared']].map(([v, l]) => `<button type="button" data-cell-rn-filter="${v}" class="btn-s" style="font-size:10px;padding:1px 7px;${filter === v ? 'background:var(--wf-navy);color:#fff;border-color:var(--wf-navy)' : ''}">${l}</button>`).join('')}</div>` : ''}
+    <div class="cell-rn-bulk" style="display:none;border:0.5px solid var(--border-light);border-radius:var(--radius-md);padding:8px;margin-bottom:8px;background:#fffbeb">
+      <div class="cell-rn-bulk-count" style="font-size:10px;font-weight:600;color:var(--text-tertiary);margin-bottom:6px">0 selected</div>
+      <textarea class="cell-rn-bulk-note" placeholder="Add a note (optional)" style="width:100%;min-height:32px;box-sizing:border-box;font-size:11px;font-family:inherit;border:1px solid rgba(0,0,0,0.15);border-radius:4px;padding:5px 7px;resize:none;margin-bottom:6px"></textarea>
+      <div style="display:flex;gap:6px"><button type="button" class="btn-s cell-rn-bulk-approve" style="font-size:10px;padding:3px 10px;color:#166534">Approve selected</button><button type="button" class="btn-s cell-rn-bulk-reject" style="font-size:10px;padding:3px 10px;color:#991b1b">Reject selected</button></div>
+    </div>
+    ${notesHtml || `<div style="font-size:11px;color:var(--text-tertiary);font-style:italic;margin-bottom:6px">${allNotes.length ? `No ${filter} review notes on this cell.` : 'No review notes on this cell yet.'}</div>`}
     <button class="btn-s" data-cell-rn-add style="font-size:9px;padding:2px 8px">Add note</button>
   `;
 
+  // Attachments (link an existing file / upload a new one) on a note or a response
+  const _attachTo = (noteId, respId, att) => {
+    const note = _cellFindNote(ref, ai, fi, noteId); if (!note) return;
+    const target = respId ? (note.responses || []).find(r => r.id === respId) : note; if (!target) return;
+    (target.attachments = target.attachments || []).push(att);
+    rerender();
+  };
+  containerEl.querySelectorAll('[data-cell-rn-link]').forEach(btn => btn.onclick = () => {
+    const sel = containerEl.querySelector(`[data-cell-rn-linksel][data-cell-rn-note="${btn.dataset.cellRnNote}"][data-cell-rn-resp="${btn.dataset.cellRnResp}"]`);
+    if (!sel || !sel.value) return;
+    const [source, name] = sel.value.split('|');
+    _attachTo(btn.dataset.cellRnNote, btn.dataset.cellRnResp || null, { name, source, fileKey: name });
+  });
+  containerEl.querySelectorAll('[data-cell-rn-upload]').forEach(inp => inp.onchange = async () => {
+    const file = inp.files[0]; if (!file) return;
+    await processUploadedFiles([file], 'workpaper');
+    _attachTo(inp.dataset.cellRnNote, inp.dataset.cellRnResp || null, { name: file.name, source: 'workpaper', fileKey: file.name });
+  });
+  // Bulk approve / reject of clearances (same bar as the section-level window)
+  {
+    const bar = containerEl.querySelector('.cell-rn-bulk');
+    const cbs = () => [...containerEl.querySelectorAll('.rn-clearance-bulk-cb')];
+    const refreshBar = () => { bar.style.display = cbs().length ? 'block' : 'none'; bar.querySelector('.cell-rn-bulk-count').textContent = `${cbs().filter(c => c.checked).length} selected`; };
+    cbs().forEach(cb => cb.addEventListener('change', refreshBar));
+    refreshBar();
+    const applyBulk = approved => {
+      const checked = cbs().filter(c => c.checked); if (!checked.length) return;
+      const reason = approved ? null : (prompt('Reason for rejecting these clearances (optional):') || '');
+      checked.forEach(cb => {
+        const note = _cellFindNote(ref, ai, fi, cb.dataset.noteId);
+        const resp = note && (note.responses || []).find(r => r.id === cb.dataset.respId);
+        if (note && resp && _rnCanApproveClearance(note)) _rnSetClearanceApproval(resp, approved, reason);
+      });
+      const txt = (bar.querySelector('.cell-rn-bulk-note').value || '').trim();
+      if (txt) _cellNotesFor(ref, ai, fi).push(_rnNewNote(txt));
+      rerender();
+    };
+    bar.querySelector('.cell-rn-bulk-approve').onclick = () => applyBulk(true);
+    bar.querySelector('.cell-rn-bulk-reject').onclick = () => applyBulk(false);
+  }
+  containerEl.querySelectorAll('[data-cell-rn-filter]').forEach(b => b.onclick = () => { _cellNotesFilter[fkey] = b.dataset.cellRnFilter; _renderCellNotesSection(ref, ai, fi, containerEl, opts); });
   notes.forEach(note => {
     (note.responses || []).forEach(r => {
       const slot = containerEl.querySelector(`.rn-clearance-approval[data-resp-id="${r.id}"]`);
@@ -15374,11 +15688,19 @@ function _renderCellNotesSection(ref, ai, fi, containerEl) {
   });
 
   containerEl.querySelectorAll('[data-cell-rn-toggle]').forEach(el => {
-    el.onclick = () => {
+    el.onclick = async () => {
       const note = _cellFindNote(ref, ai, fi, el.dataset.cellRnToggle);
-      if (!note || !_rnCanClearNote(note)) { if (note) alert('Only the person who wrote this review note, or an admin, can change its status.'); return; }
+      if (!note || !_rnCanClearNote(note)) { if (note) alert(note.system ? 'The person who made this change cannot clear its review note — another reviewer or an admin must.' : 'Only the person who wrote this review note, or an admin, can change its status.'); return; }
       if (note.status === 'open') {
-        note.status = 'cleared'; note.clearedBy = _currentDisplayUser?.user_id || null; note.clearedByName = _admCurrentUserName(); note.clearedAt = nowStamp();
+        let also = [];
+        const sibs = _changeSetSiblings(ref, note);
+        if (sibs.length) {
+          const choice = await _promptClearChangeSet(ref, note, sibs);
+          if (!choice) return;
+          if (choice === 'all') also = sibs.map(x => x.note);
+        }
+        const stamp = nowStamp(), by = _currentDisplayUser?.user_id || null, byName = _admCurrentUserName();
+        [note, ...also].forEach(n => { n.status = 'cleared'; n.clearedBy = by; n.clearedByName = byName; n.clearedAt = stamp; });
       } else {
         note.status = 'open'; note.clearedBy = null; note.clearedByName = null; note.clearedAt = null;
       }
@@ -15421,6 +15743,7 @@ function _renderCellNotesSection(ref, ai, fi, containerEl) {
     // guard for the section-level Review Notes window).
     if (!_guardWpEdit(ref)) return;
     _cellNotesFor(ref, ai, fi).push(_rnNewNote(''));
+    if (_cellNotesFilter[fkey] === 'cleared') _cellNotesFilter[fkey] = 'all'; // a brand-new note is open — keep it visible
     rerender();
   };
 }
@@ -15659,6 +15982,7 @@ function _rnSaveNoteText(ref, sectionId, noteId, value) {
   const note = _rnFindNote(ref, sectionId, noteId);
   if (!note) return;
   note.text = value;
+  _rnScheduleSave(ref);
   // The corner dot only lights up once a note actually has text — update
   // it here so typing (then blurring out of) a note reflects immediately,
   // without needing to close and reopen the notes window.
@@ -15796,6 +16120,7 @@ function _renderNoteBlock(ref, sectionId, note) {
 }
 
 function renderReviewNotesList(ref, sectionId) {
+  _rnScheduleSave(ref);
   const container = document.getElementById('notes-entries-container');
   if (!container) return;
   container.innerHTML = '';
@@ -28832,7 +29157,7 @@ function placeInteractiveAnnotations(fileResult, attributes, exMap, fi, currentF
     // determination stays visible on hover rather than disappearing
     // once overridden, in case a later Analyze run changed it.
     if (overrideRow?.override_result && overrideRow.override_result !== aiResult) {
-      tickEl.title = `Overridden to ${overrideRow.override_result} — AI's own current determination: ${aiResult}`;
+      tickEl.title = `Changed to ${overrideRow.override_result} — AI's own current determination: ${aiResult}`;
     }
     // Real, new, per explicit request — "OVR" -> "Override", shown only
     // when a real Analyze-created result (overrideRow.ai_result) is
@@ -28990,7 +29315,7 @@ function placeLegendOverlay(fileResult, attributes, exMap, fi, ref) {
     // Real, new, per explicit request — "OVR" -> "Override", shown only
     // when a real Analyze-created result (overrideRow.ai_result) is
     // actually being overridden.
-    const ovrTag  = (overrideRow?.override_result && overrideRow?.ai_result) ? ' Override' : '';
+    const ovrTag  = '';
     const label   = (attr.attrRef || attr.num || String(ai+1)) + '. ' + attr.title;
     const pageNum = (match?.page && match.page > 0) ? '  Pg ' + match.page : '';
     const section = (match?.section || '').slice(0, 20);
@@ -28999,7 +29324,7 @@ function placeLegendOverlay(fileResult, attributes, exMap, fi, ref) {
     const locStr  = loc ? '  ' + loc : '';
     lines.push(tick + '  ' + label + exRef + ovrTag + pageNum + locStr);
     const noteText = overrideRow?.override_result
-      ? `Overridden to ${overrideRow.override_result}${overrideRow.override_note ? ' — ' + overrideRow.override_note : ''}` +
+      ? `Changed to ${overrideRow.override_result}${overrideRow.override_note ? ' — ' + overrideRow.override_note : ''}` +
         (aiResult !== overrideRow.override_result ? ` (AI originally: ${aiResult}${match?.note ? ' — ' + match.note : ''})` : '')
       : match?.note;
     if (noteText) lines.push('     ' + noteText.slice(0, 90));
@@ -42246,9 +42571,9 @@ function _openAttrResultsModal(ref, attributeIndex, attrRefLabel, attrTitle, onl
       const aiNoteHtml = '';
       const _linkedItems = onlySampleRowIndex != null ? _itemsForCell(ref, attributeIndex, fi, null, _buildCellItemIndex(ref)).filter(e => e.ref) : [];
       const _typeCol = { exception: ['#fef2f2', '#b91c1c', '#fecaca'], finding: ['#fffbeb', '#b45309', '#fde68a'], recommendation: ['#eff6ff', '#1e40af', '#bfdbfe'] };
-      const linkedItemsHtml = onlySampleRowIndex != null ? `<div style="margin:2px 0 8px">
-        <div style="font-size:9.5px;color:var(--text-tertiary);text-transform:uppercase;letter-spacing:0.3px;margin-bottom:3px">Linked exceptions, findings and recommendations</div>
-        <div style="display:flex;flex-wrap:wrap;gap:4px">${_linkedItems.map(e => { const c = _typeCol[e.type || 'exception'] || _typeCol.exception; const nm = e.name || e.desc || ''; return `<span title="${escAttr(nm)}" style="display:inline-flex;align-items:center;gap:4px;font-size:11px;background:${c[0]};color:${c[1]};border:0.5px solid ${c[2]};border-radius:10px;padding:2px 4px 2px 8px;max-width:100%"><span class="wf-open-item" data-ref="${escAttr(e.ref)}" role="button" tabindex="0" title="Open ${escAttr(e.ref)} to review or edit" style="display:inline-flex;align-items:center;gap:4px;cursor:pointer;min-width:0"><strong style="text-decoration:underline">${escHtml(e.ref)}</strong>${nm ? `<span style="color:var(--text-primary);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:240px">${escHtml(nm.length > 48 ? nm.slice(0, 48) + '…' : nm)}</span>` : ''}</span><button type="button" class="wf-unlink" data-ref="${escAttr(e.ref)}" title="Unlink ${escAttr(e.ref)} from this cell" style="border:none;background:transparent;cursor:pointer;color:inherit;padding:0 3px;font-size:13px;line-height:1">&times;</button></span>`; }).join('')}<button type="button" class="wf-link-item" title="Create a new Exception, Finding or Recommendation linked to this cell" style="font-size:11px;border:1px dashed rgba(0,0,0,0.3);background:transparent;border-radius:10px;padding:2px 9px;cursor:pointer;color:var(--text-secondary)">+ Add new E, F or R…</button><button type="button" class="wf-link-existing" title="Link this cell to an existing Exception, Finding or Recommendation" style="font-size:11px;border:1px dashed rgba(0,0,0,0.3);background:transparent;border-radius:10px;padding:2px 9px;cursor:pointer;color:var(--text-secondary)">+ Link existing…</button></div></div>` : '';
+      const linkedItemsHtml = onlySampleRowIndex != null ? `<div style="margin:14px 0 8px">
+        <div style="font-size:9.5px;color:var(--text-primary);text-transform:uppercase;letter-spacing:0.3px;margin-bottom:3px">Linked exceptions, findings and recommendations</div>
+        <div style="display:flex;flex-wrap:wrap;gap:4px">${_linkedItems.map(e => { const c = _typeCol[e.type || 'exception'] || _typeCol.exception; const nm = e.name || e.desc || ''; return `<span title="${escAttr(nm)}" style="display:inline-flex;align-items:center;gap:4px;font-size:11px;background:${c[0]};color:${c[1]};border:0.5px solid ${c[2]};border-radius:10px;padding:2px 4px 2px 8px;max-width:100%"><span class="wf-open-item" data-ref="${escAttr(e.ref)}" role="button" tabindex="0" title="Open ${escAttr(e.ref)} to review or edit" style="display:inline-flex;align-items:center;gap:4px;cursor:pointer;min-width:0"><strong style="text-decoration:underline">${escHtml(e.ref)}</strong>${nm ? `<span style="color:var(--text-primary);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:240px">${escHtml(nm.length > 48 ? nm.slice(0, 48) + '…' : nm)}</span>` : ''}</span><button type="button" class="wf-unlink" data-ref="${escAttr(e.ref)}" title="Unlink ${escAttr(e.ref)} from this cell" style="border:none;background:transparent;cursor:pointer;color:inherit;padding:0 3px;font-size:13px;line-height:1">&times;</button></span>`; }).join('')}<button type="button" class="wf-link-item" title="Create a new Exception, Finding or Recommendation linked to this cell" style="font-size:11px;border:1px dashed rgba(0,0,0,0.3);background:transparent;border-radius:10px;padding:2px 9px;cursor:pointer;color:var(--text-secondary)">Add new</button><button type="button" class="wf-link-existing" title="Link this cell to an existing Exception, Finding or Recommendation" style="font-size:11px;border:1px dashed rgba(0,0,0,0.3);background:transparent;border-radius:10px;padding:2px 9px;cursor:pointer;color:var(--text-secondary)">+ Link existing…</button></div></div>` : '';
 
       // Real, new, per explicit request (reverses the earlier fold) —
       // the tick mark explanation itself is now ALWAYS visible and
@@ -42306,7 +42631,9 @@ function _openAttrResultsModal(ref, attributeIndex, attrRefLabel, attrTitle, onl
         ${rationaleHtml}
         ${aiNoteHtml}
         ${onlySampleRowIndex != null ? '' : placeHtml}
+        ${onlySampleRowIndex != null ? '<div class="wf-cell-notes-host" style="margin-top:14px;border-top:0.5px solid var(--border-light);padding-top:10px"></div>' : ''}
       `;
+      { const _nh = body.querySelector('.wf-cell-notes-host'); if (_nh) _renderCellNotesSection(ref, attributeIndex, Number(fi), _nh, { onChange: () => { try { renderAnalysisResultsGrid(ref); } catch (e) {} } }); }
       body.querySelector('.attr-modal-place-toggle')?.addEventListener('click', function() {
         const wrap = body.querySelector('.attr-modal-place-wrap');
         wrap.style.display = '';
@@ -42498,6 +42825,9 @@ function _openAttrResultsModal(ref, attributeIndex, attrRefLabel, attrTitle, onl
     if (entries.length) {
       okBtn.disabled = true;
       okBtn.textContent = 'Saving…';
+      const _csId = _newChangeSetId();
+      const _before = {};
+      entries.forEach(([fi]) => { _before[fi] = _cellEffective(ref, attributeIndex, Number(fi)); });
       await Promise.all(entries.map(([fi, change]) =>
         _postOverride(ref, attributeIndex, Number(fi), change.result, _noteWithEvidence(change.note, change.evidence), change.rationale)
       ));
@@ -42512,6 +42842,18 @@ function _openAttrResultsModal(ref, attributeIndex, attrRefLabel, attrTitle, onl
       // rest of this session — degrading gracefully to the note text
       // alone (still human-readable) after a reload, since only the note
       // itself is actually persisted.
+      // A reviewable note for each cell whose result or tick mark explanation actually changed.
+      entries.forEach(([fi, change]) => {
+        try {
+          const b = _before[fi] || {}, parts = [];
+          if (change.result !== undefined && change.result !== b.result) parts.push(`Result changed from ${_resWord(b.result)} to ${_resWord(change.result)}.`);
+          // An empty override note means "the system's own explanation, not edited".
+          const newNote = String(change.note || '').trim() || String(b.ai || '').trim(), oldNote = String(b.note || '').trim();
+          if (newNote !== oldNote) parts.push(`Tick mark explanation edited${oldNote ? ' (was: “' + oldNote.slice(0, 200) + (oldNote.length > 200 ? '…' : '') + '”)' : ''}.`);
+          if (parts.length && String(change.rationale || '').trim()) parts.push('Rationale: ' + String(change.rationale).trim());
+          if (parts.length) _addChangeNote(ref, attributeIndex, Number(fi), parts.join(' '), _csId, entries.length);
+        } catch (e) { console.warn('[Change note]', e.message); }
+      });
       entries.forEach(([fi, change]) => {
         if (!change.evidence?.sourceFile) return;
         const fileResult = _wpAnalysisResults[ref]?.[Number(fi)];

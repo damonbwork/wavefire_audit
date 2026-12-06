@@ -1792,6 +1792,29 @@ async function initDB() {
         console.log('DB: permanent ids ready (' + attrFixed + ' workpaper(s) got attribute ids; ' + linked + ' item(s) got cell ids)');
       } catch (idErr) { console.warn('DB: permanent id / cell backfill skipped:', idErr.message); }
       console.log('DB: workpaper_exceptions ready; backfilled ' + bfItems + ' item(s) from ' + bf.rows.length + ' workpaper(s)');
+      // Review notes — one row per note (section-level and per-cell), so two reviewers editing different
+      // notes on the same workpaper never overwrite each other. `data` holds the whole note object as the
+      // browser uses it (text, status, clearance details, responses, attachments).
+      try {
+        await pool.query(`
+          CREATE TABLE IF NOT EXISTS review_notes (
+            tenant_id    TEXT NOT NULL,
+            workpaper_id UUID NOT NULL REFERENCES workpapers(id) ON DELETE CASCADE,
+            scope        TEXT NOT NULL CHECK (scope IN ('section','cell')),
+            scope_key    TEXT NOT NULL,
+            note_id      TEXT NOT NULL,
+            position     INTEGER NOT NULL DEFAULT 0,
+            data         JSONB NOT NULL,
+            created_by   TEXT,
+            updated_by   TEXT,
+            created_at   TIMESTAMPTZ DEFAULT NOW(),
+            updated_at   TIMESTAMPTZ DEFAULT NOW(),
+            PRIMARY KEY (tenant_id, workpaper_id, scope, scope_key, note_id)
+          );
+          CREATE INDEX IF NOT EXISTS idx_review_notes_wp ON review_notes(tenant_id, workpaper_id);
+        `);
+        console.log('DB: review_notes ready');
+      } catch (rnErr) { console.warn('DB: review_notes table skipped:', rnErr.message); }
       // Copy any data from a legacy "desc" column if it still exists
       const col = await pool.query(`
         SELECT column_name FROM information_schema.columns
@@ -7104,6 +7127,65 @@ app.post('/api/workpapers/:ref/exceptions', async (req, res) => {
     if (err.status === 404) return res.status(404).json({ error: err.message });
     return fail(res, err, 'POST /api/workpapers/:ref/exceptions:');
   }
+});
+
+// ── Review notes (section-level and per-cell) ────────────────────────────
+// GET returns { section: { <sectionId>: [note, ...] }, cell: { "<attr>:<sample>": [note, ...] } }.
+// PUT applies only the notes that changed: { upserts: [{ scope, scopeKey, position, note }], deletes: [{ scope, scopeKey, noteId }] }.
+const _RN_SCOPES = ['section', 'cell'];
+app.get('/api/workpapers/:ref/review-notes', async (req, res) => {
+  if (!pool) return res.json({ section: {}, cell: {} });
+  try {
+    const wpId = await _resolveWorkpaperId(req.currentTenantId, req.params.ref);
+    if (!wpId) return res.json({ section: {}, cell: {} });
+    const { rows } = await pool.query(
+      `SELECT scope, scope_key, data, created_by FROM review_notes
+        WHERE tenant_id=$1 AND workpaper_id=$2 ORDER BY scope, scope_key, position, created_at`, [req.currentTenantId, wpId]);
+    const out = { section: {}, cell: {} };
+    rows.forEach(r => { (out[r.scope][r.scope_key] = out[r.scope][r.scope_key] || []).push(Object.assign({}, r.data, { _createdBy: r.created_by })); });
+    res.json(out);
+  } catch (err) { return fail(res, err, 'GET /api/workpapers/:ref/review-notes:'); }
+});
+
+app.put('/api/workpapers/:ref/review-notes', async (req, res) => {
+  if (!pool) return res.status(503).json({ error: 'No database' });
+  const body = req.body || {};
+  const ups = Array.isArray(body.upserts) ? body.upserts : [];
+  const dels = Array.isArray(body.deletes) ? body.deletes : [];
+  if (ups.length + dels.length > 2000) return res.status(400).json({ error: 'too many notes in one request' });
+  const okKey = k => typeof k === 'string' && k.length > 0 && k.length <= 200;
+  for (const u of ups) {
+    if (!u || !_RN_SCOPES.includes(u.scope) || !okKey(u.scopeKey) || !u.note || typeof u.note !== 'object' || Array.isArray(u.note) || !okKey(u.note.id)) {
+      return res.status(400).json({ error: 'invalid note' });
+    }
+    if (JSON.stringify(u.note).length > 1000000) return res.status(400).json({ error: 'note too large' });
+  }
+  for (const d of dels) if (!d || !_RN_SCOPES.includes(d.scope) || !okKey(d.scopeKey) || !okKey(d.noteId)) return res.status(400).json({ error: 'invalid delete' });
+  try {
+    const wpId = await _resolveWorkpaperId(req.currentTenantId, req.params.ref);
+    if (!wpId) return res.status(404).json({ error: 'Workpaper not found: ' + req.params.ref });
+    const who = req.currentUser ? (req.currentUser.user_id || req.currentUser.login_id || null) : null;
+    const client = await pool.connect();
+    try {
+      await client.query('BEGIN');
+      for (const u of ups) {
+        const note = Object.assign({}, u.note); delete note._createdBy;
+        await client.query(
+          `INSERT INTO review_notes (tenant_id, workpaper_id, scope, scope_key, note_id, position, data, created_by, updated_by)
+           VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$8)
+           ON CONFLICT (tenant_id, workpaper_id, scope, scope_key, note_id)
+           DO UPDATE SET position=EXCLUDED.position, data=EXCLUDED.data, updated_by=EXCLUDED.updated_by, updated_at=NOW()`,
+          [req.currentTenantId, wpId, u.scope, u.scopeKey, note.id, Number.isFinite(u.position) ? Math.trunc(u.position) : 0, JSON.stringify(note), who]);
+      }
+      for (const d of dels) {
+        await client.query('DELETE FROM review_notes WHERE tenant_id=$1 AND workpaper_id=$2 AND scope=$3 AND scope_key=$4 AND note_id=$5',
+          [req.currentTenantId, wpId, d.scope, d.scopeKey, d.noteId]);
+      }
+      await client.query('COMMIT');
+    } catch (e) { await client.query('ROLLBACK').catch(() => {}); throw e; }
+    finally { client.release(); }
+    res.json({ ok: true, saved: ups.length, deleted: dels.length });
+  } catch (err) { return fail(res, err, 'PUT /api/workpapers/:ref/review-notes:'); }
 });
 
 app.delete('/api/workpapers/:ref/exceptions/:itemRef', async (req, res) => {
