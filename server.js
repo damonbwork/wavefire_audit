@@ -1862,6 +1862,8 @@ async function initDB() {
         await pool.query(`ALTER TABLE sample_files ADD COLUMN IF NOT EXISTS released_at TIMESTAMPTZ`);
         await pool.query(`ALTER TABLE sample_files ADD COLUMN IF NOT EXISTS released_reason TEXT`);
         await pool.query(`ALTER TABLE sample_files ADD COLUMN IF NOT EXISTS released_by TEXT`);
+        // What WaveFire last wrote for a generated file, so an edit made outside the app is detectable after a reload.
+        await pool.query(`ALTER TABLE sample_files ADD COLUMN IF NOT EXISTS wf_fingerprint TEXT`);
         await pool.query(`CREATE INDEX IF NOT EXISTS idx_sample_files_version_of ON sample_files (tenant_id, ref, version_of) WHERE version_of IS NOT NULL`);
         // What each generated annotated PDF was last built from, so a stale one can be spotted and rebuilt.
         await pool.query(`
@@ -8297,6 +8299,10 @@ app.post('/api/sample-files/:ref', sampleFileUpload.single('file'), async (req, 
       if (rows[0] && rows[0].file_id) await pool.query(`UPDATE sample_files SET released_at=NULL, released_reason=NULL, released_by=NULL WHERE file_id=$1`, [rows[0].file_id]);
     } catch (relErr) { if (relErr.code !== '42703') console.error('[sample-files] Could not clear release mark:', relErr.message); }
 
+    try {
+      if (rows[0] && rows[0].file_id && req.body.wfFingerprint) await pool.query(`UPDATE sample_files SET wf_fingerprint=$1 WHERE file_id=$2`, [String(req.body.wfFingerprint).slice(0, 100), rows[0].file_id]);
+    } catch (fpErr) { if (fpErr.code !== '42703') console.error('[sample-files] Could not save the file fingerprint:', fpErr.message); }
+
     // Now that the new object and the database row are both confirmed
     // good, clean up the old object — best-effort; a failure here doesn't
     // fail the whole upload, since the new file is already correctly
@@ -8343,6 +8349,20 @@ app.post('/api/sample-files/:ref/release-all', async (req, res) => {
       [req.currentTenantId, ref, reason, String(req.body.by || '').slice(0, 120)]);
     res.json({ ok: true, released: r.rowCount });
   } catch (err) { return fail(res, err, 'POST /api/sample-files/:ref/release-all:'); }
+});
+// The fingerprint WaveFire recorded when it last wrote each generated file.
+app.get('/api/sample-files/:ref/fingerprints', async (req, res) => {
+  if (!pool) return res.json([]);
+  try {
+    const ref = await _sfRefFor(req);
+    const { rows } = await pool.query(
+      `SELECT file_category, filename, wf_fingerprint FROM sample_files WHERE tenant_id=$1 AND ref=$2 AND archived=false AND version_of IS NULL AND wf_fingerprint IS NOT NULL`,
+      [req.currentTenantId, ref]);
+    res.json(rows);
+  } catch (err) {
+    if (err.code === '42703') return res.json([]);
+    return fail(res, err, 'GET /api/sample-files/:ref/fingerprints:');
+  }
 });
 // For the file lists: how many earlier versions each current file has, and which current files are released.
 app.get('/api/sample-files/:ref/version-info', async (req, res) => {

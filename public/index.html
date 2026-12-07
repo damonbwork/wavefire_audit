@@ -27970,6 +27970,7 @@ const _SYNC_SUFFIX_LABELS = [
   [/_annotated_bi\.pdf$/i,  'Burned-in (bi)'],
   [/_annotated_ff\.pdf$/i,  'Form-field (ff)'],
   [/_annotated_sn\.pdf$/i,  'Sticky Note (sn)'],
+  [/_annotated_mn\.pdf$/i,  'Tick mark + comment (mn)'],
 ];
 function _syncMechanismLabel(name) {
   const found = _SYNC_SUFFIX_LABELS.find(([re]) => re.test(name || ''));
@@ -28037,7 +28038,7 @@ function _resultFromAnnotColor(dict, PDFName) {
 // respectively), never a picture of text. Returns null for `bi` (or an
 // unrecognized mechanism) — nothing readable exists to return.
 async function _extractPdfMarkTexts(fileBytes, mechanism) {
-  if (mechanism !== 'sn' && mechanism !== 'ff' && mechanism !== 'bi2') return null;
+  if (mechanism !== 'sn' && mechanism !== 'ff' && mechanism !== 'bi2' && mechanism !== 'mn') return null;
   const PDFLib = await loadPdfLib();
   const { PDFDocument, PDFName } = PDFLib;
   const doc = await PDFDocument.load(fileBytes, { ignoreEncryption: true });
@@ -28063,7 +28064,7 @@ async function _extractPdfMarkTexts(fileBytes, mechanism) {
   // sn / bi2 — both are real PDF annotation objects on a page's own
   // /Annots array, distinguished by Subtype (/Text for sn, /Stamp for
   // bi2), with their current text sitting in a real /Contents entry.
-  const wantSubtype = mechanism === 'sn' ? 'Text' : 'Stamp';
+  const wantSubtype = mechanism === 'bi2' ? 'Stamp' : 'Text';
   doc.getPages().forEach(page => {
     const annotsKey = PDFName.of('Annots');
     const annotsRaw = page.node.lookup(annotsKey);
@@ -28148,7 +28149,7 @@ async function _checkFileSyncStatus(ref, entry) {
       // actually has a genuinely readable result signal (sn's /C
       // color; see _resultFromAnnotColor's own comment for why ff/bi2
       // can't offer this).
-      if (result !== undefined) {
+      if (result !== undefined && result !== null) {
         const expectedResult = saved?.override_result || saved?.ai_result || match.result || null;
         if (expectedResult && result !== expectedResult) {
           diffs.push({ kind: 'result', ai, fi, attrLabel, currentPdfResult: result, expectedResult });
@@ -28158,12 +28159,14 @@ async function _checkFileSyncStatus(ref, entry) {
       // 3) Exception/Finding/Recommendation reference.
       const expectedRef = gridRefByCell[`${fi}-${ai}`] || '';
       if ((exRef || '') !== expectedRef) {
-        diffs.push({ kind: 'ref', ai, fi, attrLabel, currentPdfRef: exRef || '(none)', expectedRef: expectedRef || '(none)' });
+        diffs.push({ kind: 'ref', ai, fi, attrLabel, currentPdfRef: exRef || '(none)', expectedRef: expectedRef || '(none)', addRefs: _wfTokens(exRef).filter(t => !_wfTokens(expectedRef).includes(t)), dropRefs: _wfTokens(expectedRef).filter(t => !_wfTokens(exRef).includes(t)) });
       }
     });
   });
-  if (!diffs.length) return { entry, mechanism, diffs: [], fingerprintOnly: true }; // bytes changed but nothing this feature tracks actually differs (e.g. a cosmetic edit)
-  return { entry, mechanism, diffs };
+  let newAnns = [];
+  try { newAnns = _wfFilterUnassigned(ref, entry, await _extractNewAnnotations(buf, mechanism), attributes); } catch (e) {}
+  if (!diffs.length && !newAnns.length) return { entry, mechanism, diffs: [], newAnns: [], fingerprintOnly: true }; // bytes changed but nothing this feature tracks actually differs (e.g. a cosmetic edit)
+  return { entry, mechanism, diffs, newAnns };
 }
 
 // Real, new, per explicit request — a word/punctuation-level diff
@@ -28338,6 +28341,13 @@ async function _openReconcileGrid(ref) {
 
   const body = modal.querySelector('.recon-body'), tools = modal.querySelector('.recon-tools');
   const statusEl = modal.querySelector('.recon-status'), applyBtn = modal.querySelector('.recon-apply');
+  _wfNewAnnotationsAll(ref).then(na => {
+    if (!na.length || !tools.isConnected) return;
+    const n = na.reduce((t, x) => t + x.anns.length, 0);
+    const b = document.createElement('button'); b.className = 'btn-s'; b.style.cssText = 'font-size:10px;padding:3px 8px;margin-left:8px';
+    b.textContent = `${n} new annotation${n === 1 ? '' : 's'} to assign...`; b.onclick = () => _openNewAnnotationsPrompt(ref);
+    modal.querySelector('.recon-report').before(b);
+  }).catch(() => {});
   let groups;
   try { groups = await _reconcileCollect(ref); }
   catch (e) { console.error('[Reconcile]', e); body.textContent = 'Could not compare the PDFs — see console.'; return; }
@@ -28400,7 +28410,7 @@ async function _openReconcileGrid(ref) {
   applyBtn.onclick = async () => {
     const rows = shownRows();
     applyBtn.disabled = true; applyBtn.textContent = 'Applying…';
-    const mechs = new Set(), backedUp = new Set();
+    const mechs = new Set(), backedUp = new Set(), mnEntries = new Set();
     let failed = 0;
     for (const row of rows) {
       const g = groups.find(x => x.fi === row.fi);
@@ -28411,6 +28421,8 @@ async function _openReconcileGrid(ref) {
           const result = (c.result !== undefined ? c.result : row.grid.result) || 'pass';
           const saved = await _postOverride(ref, row.ai, row.fi, result, c.note || '', null, { silent: true });
           if (!saved) throw new Error('save rejected');
+          // The PDF's tag differs from the grid's: record it (link an existing item, create one, or unlink).
+          if (c.ref !== undefined && c.ref !== row.grid.ref && g.cols[w] && g.cols[w].edited) await _wfRecordRefs(ref, row.ai, row.fi, c.ref, row.grid.ref, c.note || '');
         }
         // Which PDFs must be re-burned: the ones that differ (grid wins) or all of this sample's (PDF wins).
         g.cols.forEach((col, ci) => {
@@ -28418,6 +28430,7 @@ async function _openReconcileGrid(ref) {
           if (!cell) return;
           if (w !== 'grid' || cell.state === 'diff') {
             mechs.add(col.mech);
+            if (col.mech === 'mn') mnEntries.add(col.entry);
             if (col.edited && cell.state === 'diff' && !backedUp.has(col.entry.name)) {
               backedUp.add(col.entry.name);
               col.entry.file.arrayBuffer().then(b => { (_reconcileBackups[ref] = _reconcileBackups[ref] || []).push({ name: col.entry.name, bytes: b }); });
@@ -28435,6 +28448,7 @@ async function _openReconcileGrid(ref) {
       if (mechs.has('sn'))  await _makeAcrobatAnnotatedCopyAfterAnalyze(ref);
       if (mechs.has('bi2')) await _autoBurnGroupedAnnotatedFilesAfterAnalyze(ref);
       if (mechs.has('bi'))  await _autoBurnAnnotatedFilesAfterAnalyze(ref);
+      for (const me of mnEntries) await _wfRebuildEdited(ref, me);
     } catch (e) { failed++; console.error('[Reconcile] re-burn failed', e.message); }
     renderAnalysisResultsGrid(ref);
     refreshFileList(ref, 'sample');
@@ -28493,7 +28507,7 @@ async function _openSyncReport(ref) {
   }
 
   const body = modal.querySelector('.sync-report-body');
-  const changed = results.filter(r => r.mechanism === 'bi' || (r.diffs && r.diffs.length) || r.readError);
+  const changed = results.filter(r => r.mechanism === 'bi' || (r.diffs && r.diffs.length) || (r.newAnns && r.newAnns.length) || r.readError);
   if (!changed.length) {
     body.innerHTML = `<div style="font-style:italic">Everything is in sync — every annotated file still matches what WaveFire last generated.</div>`;
     return;
@@ -28520,8 +28534,8 @@ async function _openSyncReport(ref) {
             <div style="font-weight:600;margin-bottom:3px">Attribute ${escHtml(d.attrLabel)} — ${escHtml(label)}</div>
             <div style="color:var(--text-tertiary)">WaveFire's grid: <span style="color:var(--text-primary)">${diffHtml.aHtml}</span></div>
             <div style="color:var(--text-tertiary)">This PDF: <span style="color:var(--text-primary)">${diffHtml.bHtml}</span></div>
-            <div style="color:#9a3412;margin-top:3px">A Ref alone has no name/description to create or match a grid row automatically — add, delete, or reclassify the corresponding row in the Exceptions/Findings/Recommendations grid directly, or use "Keep WaveFire's version" below to restore this file's own marker.</div>
-            <div style="margin-top:5px"><button class="btn-s sync-keep" data-ri="${ri}" style="font-size:10px;padding:3px 8px">Keep WaveFire's version</button></div>
+            <div style="color:#9a3412;margin-top:3px">${d.addRefs && d.addRefs.length ? 'Tag added in the PDF: ' + escHtml(d.addRefs.join(', ')) + '. ' : ''}${d.dropRefs && d.dropRefs.length ? 'Tag removed in the PDF: ' + escHtml(d.dropRefs.join(', ')) + '. ' : ''}Recording links an existing item to this cell, opens the New item window for a tag with no item yet, or unlinks a removed tag.</div>
+            <div style="margin-top:5px;display:flex;gap:6px;flex-wrap:wrap"><button class="btn-s sync-ref-rec" data-ri="${ri}" data-di="${di}" style="font-size:10px;padding:3px 8px;background:#1e40af;color:#fff;border-color:#1e40af">Record the PDF's tags in the grid</button><button class="btn-s sync-keep" data-ri="${ri}" style="font-size:10px;padding:3px 8px">Keep WaveFire's version</button></div>
           </div>`;
         }
         // note / result — a real, editable resolution: the highlighted
@@ -28552,6 +28566,7 @@ async function _openSyncReport(ref) {
           </div>
         </div>`;
       }).join('')}
+      ${r.newAnns && r.newAnns.length ? `<div style="border-top:0.5px solid var(--border-light);padding-top:6px;margin-top:6px;font-size:11px">${r.newAnns.length} annotation${r.newAnns.length === 1 ? '' : 's'} added outside WaveFire that ${r.newAnns.length === 1 ? 'is' : 'are'} not tied to an attribute. <button class="btn-s sync-assign" style="font-size:10px;padding:3px 8px;margin-left:6px">Assign to a sample and attribute...</button></div>` : ''}
     </div>`;
   }).join('');
 
@@ -28574,6 +28589,7 @@ async function _openSyncReport(ref) {
       if (r.mechanism === 'ff')  await _autoFormFieldFilesAfterAnalyze(ref);
       if (r.mechanism === 'sn')  await _makeAcrobatAnnotatedCopyAfterAnalyze(ref);
       if (r.mechanism === 'bi2') await _autoBurnGroupedAnnotatedFilesAfterAnalyze(ref);
+      if (r.mechanism === 'mn')  await _wfRebuildEdited(ref, r.entry);
       refreshFileList(ref, 'sample');
       btn.textContent = 'Saved to both';
     } catch (e) {
@@ -28587,6 +28603,18 @@ async function _openSyncReport(ref) {
     const editor = btn.closest('.sync-diff-row').querySelector('.sync-edit-value');
     return editor.value;
   })));
+  body.querySelectorAll('.sync-assign').forEach(btn => btn.onclick = () => _openNewAnnotationsPrompt(ref));
+  body.querySelectorAll('.sync-ref-rec').forEach(btn => {
+    btn.onclick = async () => {
+      const r = changed[Number(btn.dataset.ri)], d = r.diffs[Number(btn.dataset.di)];
+      btn.disabled = true; btn.textContent = 'Recording...';
+      try {
+        const notes = await _wfRecordRefs(ref, d.ai, d.fi, d.currentPdfRef === '(none)' ? '' : d.currentPdfRef, d.expectedRef === '(none)' ? '' : d.expectedRef, '');
+        await _wfReburnForResult(ref, r);
+        btn.textContent = 'Recorded: ' + (notes.join('; ') || 'no change');
+      } catch (e) { console.error('[SyncCheck] record failed:', e); btn.textContent = 'Failed - see console'; }
+    };
+  });
   body.querySelectorAll('.sync-keep, .sync-restore').forEach(btn => {
     btn.onclick = async () => {
       const r = changed[Number(btn.dataset.ri || btn.dataset.idx)];
@@ -28596,6 +28624,7 @@ async function _openSyncReport(ref) {
         if (r.mechanism === 'ff')  await _autoFormFieldFilesAfterAnalyze(ref);
         if (r.mechanism === 'sn')  await _makeAcrobatAnnotatedCopyAfterAnalyze(ref);
         if (r.mechanism === 'bi2') await _autoBurnGroupedAnnotatedFilesAfterAnalyze(ref);
+        if (r.mechanism === 'mn')  await _wfRebuildEdited(ref, r.entry);
         refreshFileList(ref, 'sample');
         btn.textContent = 'Restored';
       } catch (e) {
@@ -36409,7 +36438,12 @@ async function _appendEfrSummaryPage(PDFLib, bytes, ref, src, wpResults) {
     const eff = wpResults || _wpAnalysisResults[ref] || [];
     const idx = _annSourceSamples(eff, src);
     const items = _annItemsFor(ref, src, idx).slice().sort((a, b) => (a.num || 0) - (b.num || 0));
-    if (!items.length) return bytes;
+    if (!items.length) {
+      PDFLib = PDFLib || await loadPdfLib();
+      const d0 = await PDFLib.PDFDocument.load(bytes, { ignoreEncryption: true });
+      _wfSetIdentity(PDFLib, d0, _wfIdentityFor(ref, src, eff));
+      return await d0.save();
+    }
     PDFLib = PDFLib || await loadPdfLib();
     const { PDFDocument, StandardFonts, rgb } = PDFLib;
     const doc = await PDFDocument.load(bytes, { ignoreEncryption: true });
@@ -36452,11 +36486,258 @@ async function _appendEfrSummaryPage(PDFLib, bytes, ref, src, wpResults) {
       if (e.desc) line(e.desc, { indent: 8 });
       if (e.mgmtResponse) line('Management response: ' + e.mgmtResponse, { indent: 8 });
     });
+    _wfSetIdentity(PDFLib, doc, _wfIdentityFor(ref, src, eff));
     return await doc.save();
   } catch (err) {
     console.error('[EFR summary page] Could not add the summary page:', err.message);
     return bytes;
   }
+}
+
+// ── Identity mark, re-uploaded edits and new annotations ──────────────────────────────────────────
+// Every generated PDF carries a small identity record in its document properties: which workpaper and source
+// file it came from, when, and which samples, attributes and Exceptions/Findings/Recommendations it covers.
+// Properties can be stripped by a "print to PDF" or an optimiser, so recognising a file also falls back to its name.
+function _wfIdentityFor(ref, src, eff) {
+  const attrs = (wpTestAttributes[ref] || []).filter(a => a.title);
+  const samples = [], attrRefs = new Set();
+  (eff || []).forEach(fr => {
+    const hit = (fr.results || []).filter(r => r.sourceFile === src);
+    if (!hit.length) return;
+    samples.push(fr.sampleDesc || fr.fileName || '');
+    hit.forEach(r => { const i = attrs.findIndex(x => x.title === r.title); if (i >= 0) attrRefs.add(String(attrs[i].attrRef || attrs[i].num || (i + 1))); });
+  });
+  let efr = [];
+  try { efr = _annItemsFor(ref, src, _annSourceSamples(eff, src)).map(e => e.ref).filter(Boolean); } catch (e) {}
+  return { v: 1, app: 'WaveFire', ref, src, at: new Date().toISOString(), samples, attrs: [...attrRefs], efr };
+}
+function _wfSetIdentity(PDFLib, doc, ident) {
+  try { doc.getInfoDict().set(PDFLib.PDFName.of('WaveFire'), PDFLib.PDFHexString.fromText(JSON.stringify(ident))); } catch (e) { console.warn('[Identity] could not stamp:', e.message); }
+}
+async function _wfReadIdentity(bytes) {
+  try {
+    const PDFLib = await loadPdfLib();
+    const doc = await PDFLib.PDFDocument.load(bytes, { ignoreEncryption: true, updateMetadata: false });
+    const v = doc.getInfoDict().get(PDFLib.PDFName.of('WaveFire'));
+    const o = v && v.decodeText ? JSON.parse(v.decodeText()) : null;
+    return o && o.app === 'WaveFire' ? o : null;
+  } catch (e) { return null; }
+}
+function _wfInfoToast(msg) {
+  document.querySelectorAll('.wf-info-toast').forEach(el => el.remove());
+  const t = document.createElement('div');
+  t.className = 'wf-info-toast';
+  t.style.cssText = 'position:fixed;bottom:20px;right:20px;z-index:10040;background:var(--wf-navy);color:#fff;border-radius:var(--radius-md);box-shadow:0 8px 24px rgba(0,0,0,0.3);padding:12px 14px;max-width:360px;font-size:12px;line-height:1.45;cursor:pointer';
+  t.textContent = msg; t.onclick = () => t.remove();
+  document.body.appendChild(t); setTimeout(() => t.remove(), 12000);
+}
+
+// A PDF uploaded to Sample Files: is it one of WaveFire's own files coming back after an edit elsewhere?
+async function _wfRecognizeUpload(ref, file) {
+  if (!/\.pdf$/i.test(file.name) && file.type !== 'application/pdf') return null;
+  const gen = (inMemoryFiles[ref] && inMemoryFiles[ref].sample || []).filter(e => e._annotatedFrom);
+  if (!gen.length) return null;
+  const buf = await file.arrayBuffer();
+  const id = await _wfReadIdentity(buf);
+  let target = gen.find(e => e.name === file.name);
+  if (!target && id && id.ref === ref) {
+    const mech = _mechanismFromFilename(file.name);
+    const cands = gen.filter(e => e._annotatedFrom === id.src);
+    target = (mech && cands.find(e => _mechanismFromFilename(e.name) === mech)) || (cands.length === 1 ? cands[0] : null);
+  }
+  if (!target) return null;
+  const hash = await _daSha256Hex(buf);
+  return { target, identity: id, unchanged: !!target._wfFingerprint && hash === target._wfFingerprint, byIdentity: !!id };
+}
+async function _wfAfterEditedUpload(ref, entry) {
+  try {
+    const st = await _checkFileSyncStatus(ref, entry);
+    const nDiff = st && st.diffs ? st.diffs.length : 0, nAnn = st && st.newAnns ? st.newAnns.length : 0;
+    if (st && (nDiff || st.mechanism === 'bi' || st.readError)) { _openReconcileGrid(ref); return; }
+    if (nAnn) { _openNewAnnotationsPrompt(ref); return; }
+    _wfInfoToast(`${entry.name} was recognised as WaveFire's file. No changes to tick marks or Exception/Finding/Recommendation tags were found.`);
+  } catch (e) { console.error('[Upload] check after re-upload failed:', e.message); }
+}
+
+// Annotations in a PDF that WaveFire did not write (a different author, or text WaveFire did not format).
+async function _extractNewAnnotations(buf, mech) {
+  if (mech === 'bi' || mech === 'ff') return [];
+  const { PDFDocument, PDFName } = await loadPdfLib();
+  const doc = await PDFDocument.load(buf, { ignoreEncryption: true });
+  const SKIP = new Set(['Link', 'Widget', 'Popup']), MARKUP = new Set(['Highlight', 'Underline', 'StrikeOut', 'Squiggly', 'Square', 'Circle', 'Line', 'Ink', 'FreeText', 'Stamp', 'Text', 'Polygon', 'PolyLine', 'Caret']);
+  const out = [];
+  doc.getPages().forEach((page, pi) => {
+    const raw = page.node.lookup(PDFName.of('Annots'));
+    if (!raw || !raw.asArray) return;
+    raw.asArray().forEach(r => {
+      try {
+        const d = doc.context.lookup(r);
+        if (!d || typeof d.get !== 'function') return;
+        const st = d.get(PDFName.of('Subtype')), sub = st ? st.toString().replace(/^\//, '') : '';
+        if (SKIP.has(sub)) return;
+        const t = d.get(PDFName.of('T')), author = t && t.decodeText ? t.decodeText() : '';
+        if (author === 'Wavefire') return;
+        const c = d.get(PDFName.of('Contents')), text = (c && c.decodeText ? c.decodeText() : '').trim();
+        if (!text && !MARKUP.has(sub)) return;
+        out.push({ page: pi + 1, subtype: sub, author, text, parsed: _parseMarkBracket(text) });
+      } catch (e) {}
+    });
+  });
+  return out;
+}
+function _wfAnnKey(a) { return a.page + '|' + a.subtype + '|' + a.text; }
+function _wfFilterUnassigned(ref, entry, anns, attributes) {
+  const attrs = attributes || (wpTestAttributes[ref] || []).filter(a => a.title);
+  const ign = entry._wfIgnoredAnn || new Set();
+  return (anns || []).filter(a => {
+    if (ign.has(_wfAnnKey(a))) return false;
+    // A mark that names one of this workpaper's attributes is already handled as an edit of that attribute's tick mark.
+    return !(a.parsed && attrs.some(x => String(x.attrRef || x.num) === String(a.parsed.attrNum)));
+  });
+}
+async function _wfNewAnnotationsAll(ref) {
+  const out = [];
+  for (const e of (inMemoryFiles[ref] && inMemoryFiles[ref].sample || [])) {
+    if (!e._annotatedFrom || !e._wfFingerprint || !e.file) continue;
+    const mech = _mechanismFromFilename(e.name);
+    if (!mech || mech === 'bi' || mech === 'ff') continue;
+    try {
+      const buf = await e.file.arrayBuffer();
+      if ((await _daSha256Hex(buf)) === e._wfFingerprint) continue;
+      const anns = _wfFilterUnassigned(ref, e, await _extractNewAnnotations(buf, mech));
+      if (anns.length) out.push({ entry: e, mech, anns });
+    } catch (x) {}
+  }
+  return out;
+}
+
+// Records an Exception/Finding/Recommendation tag seen on (or missing from) a mark: links an existing item to the cell,
+// opens the New item window when the tag names no item yet, and removes the cell from an item whose tag was taken off.
+function _wfTokens(s) { return String(s || '').match(/[A-Za-z]+\d+/g) || []; }
+async function _wfRecordRefs(ref, ai, fi, pdfRef, gridRef, text) {
+  const want = _wfTokens(pdfRef), have = _wfTokens(gridRef), notes = [];
+  const items = () => wpExceptions[ref] || [];
+  const find = t => items().findIndex(e => String(e.ref || '').toLowerCase() === t.toLowerCase());
+  const cellsOf = ex => {
+    const res = _itemCells(ref, ex), raw = Array.isArray(ex.cells) ? ex.cells.filter(Boolean) : [];
+    const base = raw.length ? raw : res.map(c => ({ a: c.a, s: c.s }));
+    return { res, base };
+  };
+  for (const t of want.filter(x => !have.includes(x))) {
+    const idx = find(t);
+    if (idx >= 0) {
+      const { res, base } = cellsOf(items()[idx]);
+      if (!res.some(c => c.a === ai && c.s === fi)) _setItemCells(ref, idx, base.concat([{ a: ai, s: fi }]));
+      notes.push('linked ' + t);
+    } else {
+      const attr = (wpTestAttributes[ref] || []).filter(a => a.title)[ai];
+      const it = await _openNewItemModal(ref, { cells: [{ a: ai, s: fi }], name: attr ? attr.title : '', desc: text || '' });
+      notes.push(it ? 'created ' + (it.ref || t) : 'no item created for ' + t);
+    }
+  }
+  for (const t of have.filter(x => !want.includes(x))) {
+    const idx = find(t);
+    if (idx < 0) continue;
+    const { res, base } = cellsOf(items()[idx]);
+    const next = base.filter((c, i) => !(res[i] && res[i].a === ai && res[i].s === fi));
+    if (next.length !== base.length) { _setItemCells(ref, idx, next); notes.push('unlinked ' + t); }
+    else notes.push(t + ' covers this cell through an all-samples or all-attributes link; change it in the Exceptions section');
+  }
+  try { renderExceptions(ref); renderAnalysisResultsGrid(ref); } catch (e) {}
+  return notes;
+}
+
+// Rebuild one edited file from the grid (after its changes were recorded). The rebuilt file is WaveFire's again.
+async function _wfRebuildEdited(ref, entry) {
+  entry.uploadedBy = 'Wavefire'; delete entry._wfFpKeep; entry._heldForReconcile = false;
+  const fails = await _reburnCandidatesForFile(ref, [entry]);
+  refreshFileList(ref, 'sample');
+  return !fails.length;
+}
+async function _wfReburnForResult(ref, r) {
+  if (r.mechanism === 'ff')  await _autoFormFieldFilesAfterAnalyze(ref);
+  else if (r.mechanism === 'sn')  await _makeAcrobatAnnotatedCopyAfterAnalyze(ref);
+  else if (r.mechanism === 'bi2') await _autoBurnGroupedAnnotatedFilesAfterAnalyze(ref);
+  else if (r.mechanism === 'bi')  await _autoBurnAnnotatedFilesAfterAnalyze(ref);
+  else if (r.mechanism === 'mn')  await _wfRebuildEdited(ref, r.entry);
+  refreshFileList(ref, 'sample');
+}
+
+// Prompt for annotations WaveFire cannot place: the person says which sample and attribute each belongs to.
+async function _openNewAnnotationsPrompt(ref) {
+  document.querySelectorAll('.wfna-overlay').forEach(el => el.remove());
+  const groups = await _wfNewAnnotationsAll(ref);
+  if (!groups.length) { _wfInfoToast('No new annotations to assign.'); return; }
+  const attrs = (wpTestAttributes[ref] || []).filter(a => a.title), wpRes = _wpAnalysisResults[ref] || [];
+  const overlay = document.createElement('div');
+  overlay.className = 'wfna-overlay';
+  overlay.style.cssText = 'position:fixed;inset:0;background:rgba(0,0,0,0.45);z-index:10035;display:flex;align-items:center;justify-content:center';
+  const modal = document.createElement('div');
+  modal.style.cssText = 'background:var(--bg-primary);border-radius:var(--radius-lg);width:min(780px,95vw);max-height:86vh;display:flex;flex-direction:column;box-shadow:0 20px 48px rgba(0,0,0,0.22)';
+  const state = groups.map(g => ({ g, pending: g.anns.length, added: 0, kept: 0 }));
+  const sampleOpts = g => wpRes.map((fr, fi) => ({ fi, fr })).filter(x => (x.fr.results || []).some(r => r.sourceFile === g.entry._annotatedFrom))
+    .map(x => `<option value="${x.fi}">${escHtml(x.fr.sampleDesc || x.fr.fileName || 'Sample ' + (x.fi + 1))}</option>`).join('');
+  const attrOpts = attrs.map((a, i) => `<option value="${i}">${escHtml((a.attrRef || a.num || String(i + 1)) + ' - ' + a.title)}</option>`).join('');
+  modal.innerHTML = `
+    <div style="background:var(--wf-navy);color:#fff;padding:14px 18px;border-radius:var(--radius-lg) var(--radius-lg) 0 0;flex-shrink:0">
+      <div style="font-size:14px;font-weight:600">New annotations to assign</div>
+      <div style="font-size:11px;opacity:0.75;margin-top:2px">These were added to a WaveFire PDF outside WaveFire and are not tied to an attribute. Choose the sample and attribute each belongs to, and its text is added to that cell's explanation.</div>
+    </div>
+    <div class="wfna-body" style="overflow:auto;flex:1;padding:12px 18px;font-size:12px">${groups.map((g, gi) => `
+      <div style="font-weight:600;margin:6px 0 4px">${escHtml(g.entry.name)}</div>
+      ${g.anns.map((a, ai) => `
+      <div class="wfna-row" data-gi="${gi}" data-ai="${ai}" style="border:0.5px solid var(--border-light);border-radius:var(--radius-md);padding:8px 10px;margin-bottom:8px">
+        <div style="color:var(--text-tertiary);font-size:11px">Page ${a.page} - ${escHtml(a.subtype || 'annotation')}${a.author ? ' - ' + escHtml(a.author) : ''}</div>
+        <div style="margin:3px 0 6px;white-space:pre-wrap">${a.text ? escHtml(a.text) : '<em style="color:var(--text-tertiary)">(no text)</em>'}</div>
+        <div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center">
+          <select class="wfna-s" style="font-size:11px;padding:3px 6px;max-width:200px"><option value="">Sample...</option>${sampleOpts(g)}</select>
+          <select class="wfna-a" style="font-size:11px;padding:3px 6px;max-width:260px"><option value="">Attribute...</option>${attrOpts}</select>
+          <button class="btn-p wfna-add" disabled style="font-size:10px;padding:3px 8px">Add to grid</button>
+          <button class="btn-s wfna-keep" style="font-size:10px;padding:3px 8px">Keep in PDF only</button>
+          <span class="wfna-msg" style="font-size:11px;color:var(--text-tertiary)"></span>
+        </div>
+      </div>`).join('')}`).join('')}
+    </div>
+    <div style="padding:12px 18px;border-top:0.5px solid var(--border-light);display:flex;justify-content:flex-end"><button class="btn-s wfna-close">Close</button></div>`;
+  overlay.appendChild(modal);
+  overlay.addEventListener('mousedown', ev => { if (ev.target === overlay) overlay.remove(); });
+  modal.querySelector('.wfna-close').onclick = () => overlay.remove();
+  document.body.appendChild(overlay);
+
+  const finishGroup = async (st, msgEl) => {
+    if (st.pending > 0 || st.kept > 0 || !st.added) return;
+    // Rebuild only if nothing else in the file is still waiting to be reconciled; otherwise the grid does it.
+    const status = await _checkFileSyncStatus(ref, st.g.entry);
+    if (status && status.diffs && status.diffs.length) { msgEl.textContent += ' Other edits in this file still need review in the reconcile grid.'; return; }
+    msgEl.textContent = (await _wfRebuildEdited(ref, st.g.entry)) ? 'Added. The PDF now shows it as a WaveFire mark.' : 'Added, but the PDF could not be rebuilt.';
+  };
+  modal.querySelectorAll('.wfna-row').forEach(row => {
+    const st = state[Number(row.dataset.gi)], a = st.g.anns[Number(row.dataset.ai)];
+    const sSel = row.querySelector('.wfna-s'), aSel = row.querySelector('.wfna-a'), add = row.querySelector('.wfna-add'), keep = row.querySelector('.wfna-keep'), msg = row.querySelector('.wfna-msg');
+    if (sSel.options.length === 2) sSel.selectedIndex = 1;
+    const ready = () => { add.disabled = !(sSel.value !== '' && aSel.value !== ''); };
+    sSel.onchange = aSel.onchange = ready; ready();
+    add.onclick = async () => {
+      const fi = Number(sSel.value), ai = Number(aSel.value);
+      add.disabled = keep.disabled = sSel.disabled = aSel.disabled = true;
+      try {
+        const saved = _findOverrideFor(ref, ai, fi), match = _cellMatch(ref, ai, fi);
+        if (!match) { msg.textContent = 'That attribute has no result for this sample.'; add.disabled = keep.disabled = sSel.disabled = aSel.disabled = false; return; }
+        const curRes = saved?.override_result || saved?.ai_result || match.result || 'pass';
+        const curNote = (saved?.override_note || saved?.ai_note || match.note || '').trim();
+        const text = ((a.parsed ? a.parsed.rest : a.text) || '').trim() || `(annotation without text, page ${a.page})`;
+        await _postOverride(ref, ai, fi, curRes, curNote ? curNote + ' ' + text : text);
+        renderAnalysisResultsGrid(ref);
+        st.pending--; st.added++; msg.textContent = 'Added to the grid.';
+        await finishGroup(st, msg);
+      } catch (e) { msg.textContent = 'Could not save - see console.'; console.error('[NewAnn]', e); }
+    };
+    keep.onclick = () => {
+      (st.g.entry._wfIgnoredAnn = st.g.entry._wfIgnoredAnn || new Set()).add(_wfAnnKey(a));
+      st.pending--; st.kept++; add.disabled = keep.disabled = sSel.disabled = aSel.disabled = true;
+      msg.textContent = 'Left in the PDF only. WaveFire will not rebuild this file over it.';
+    };
+  });
 }
 
 // ── Versions: what is kept, what the file lists show, and where to find it ──
@@ -36548,6 +36829,7 @@ function _annIsStaleEntry(ref, f, memo) {
   return fp !== cur;
 }
 function _nameBadgesHtml(ref, f, stale) {
+  if (f._heldForReconcile) return ` <span class="ann-held-badge" style="color:#9a3412;font-weight:600;font-size:11px" title="This file was changed outside WaveFire since WaveFire last wrote it, so it was not overwritten."><i class="ti ti-git-compare" style="font-size:11px"></i> Edited outside WaveFire — <a onclick="_openReconcileGrid('${escHtml(escJs(ref))}')" style="cursor:pointer;text-decoration:underline">reconcile</a> before it can update</span>`;
   if (f._regen) return ' <span class="regen-hourglass" title="Updating this file…" style="color:#b45309"><i class="ti ti-hourglass-high"></i></span>';
   if (stale) return ` <span class="ann-stale-badge" style="color:#b45309;font-weight:600;font-size:11px" title="Something this file is built from changed — results, explanations, or exceptions, findings and recommendations${f._regenError ? ' (the last automatic update failed: ' + escAttr(f._regenError) + ')' : ''}."><i class="ti ti-alert-triangle" style="font-size:11px"></i> Out of date — <a onclick="_annRegenNow('${escHtml(escJs(ref))}')" style="cursor:pointer;text-decoration:underline">update</a></span>`;
   return '';
@@ -36612,7 +36894,16 @@ async function _annRun(ref) {
 }
 // Rebuilds EVERY auto-generated variant of one sample file together (all-or-none), from the untouched original.
 async function _annRegenSource(ref, src) {
-  const derivs = _annAutoDerivs(ref).filter(f => f._annotatedFrom === src);
+  const all = _annAutoDerivs(ref).filter(f => f._annotatedFrom === src);
+  if (!all.length) return;
+  // A file someone edited outside WaveFire is NOT overwritten: it waits for "Reconcile PDF to Wavefire", where the
+  // person decides whether the PDF's edit or WaveFire's version wins. The rest of that sample file's variants are rebuilt.
+  for (const d of all) {
+    let st = null; try { st = await _checkFileSyncStatus(ref, d); } catch (e) {}
+    d._heldForReconcile = !!(st && (st.mechanism === 'bi' || st.readError || (st.diffs && st.diffs.length) || (st.newAnns && st.newAnns.length)));
+  }
+  const derivs = all.filter(d => !d._heldForReconcile);
+  if (derivs.length < all.length) { _annFailAt[ref + '|' + src] = Date.now(); refreshFileList(ref, 'sample'); }
   if (!derivs.length) return;
   derivs.forEach(d => { d._regen = true; d._regenError = null; });
   refreshFileList(ref, 'sample');
@@ -37130,7 +37421,7 @@ async function _checkSyncOnViewerClose(ref, idx) {
     if (!entry || !entry._annotatedFrom || !entry._wfFingerprint) return; // not a WaveFire-authored annotated file — nothing to check
     const result = await _checkFileSyncStatus(ref, entry);
     if (!result) return; // unchanged
-    const hasRealFinding = result.mechanism === 'bi' || result.readError || (result.diffs && result.diffs.length);
+    const hasRealFinding = result.mechanism === 'bi' || result.readError || (result.diffs && result.diffs.length) || (result.newAnns && result.newAnns.length);
     if (!hasRealFinding) return;
     _showSyncToast(ref, entry.name);
   } catch (e) {
@@ -39067,6 +39358,15 @@ async function _addFilesToStore(files, bucket, ref) {
   if (!files.length) return;
   await Promise.all(files.map(async file => {
     const uploaderName = _admCurrentUserName();
+    // A PDF that WaveFire generated, edited elsewhere and uploaded back replaces its earlier copy and is checked for changes.
+    let rec = null;
+    if (bucket === 'sample') { try { rec = await _wfRecognizeUpload(ref, file); } catch (e) { rec = null; } }
+    if (rec && rec.unchanged) { _wfInfoToast(`${file.name} is identical to the file WaveFire generated, so nothing was changed.`); return; }
+    if (rec) {
+      const arr = inMemoryFiles[ref].sample, at = arr.indexOf(rec.target);
+      if (at >= 0) arr.splice(at, 1);
+      if (file.name !== rec.target.name) file = new File([file], rec.target.name, { type: 'application/pdf' });
+    }
     const entry = {
       file,
       name: file.name,
@@ -39080,6 +39380,12 @@ async function _addFilesToStore(files, bucket, ref) {
         return `${date} at ${time}`;
       })(),
     };
+    if (rec) {
+      entry._annotatedFrom = rec.target._annotatedFrom;
+      entry._wfFpKeep = rec.target._wfFingerprint || 'unknown-baseline';
+      entry._heldForReconcile = true;
+      logEvent(ref, `${file.name} recognised as a WaveFire-generated file edited outside WaveFire; replaced the earlier copy`);
+    }
     inMemoryFiles[ref][bucket].push(entry);
     logEvent(ref, `File added to ${bucket === 'sample' ? 'Sample Files' : 'Workpaper Files'}: ${file.name} (${formatFileSize(file.size)})`);
 
@@ -39101,6 +39407,7 @@ async function _addFilesToStore(files, bucket, ref) {
     // say why the original attempt failed, not just that the file
     // still isn't there.
     _scheduleUnsavedFileSafetyCheck(ref, bucket, entry, persistReason);
+    if (rec && !persistReason) _wfAfterEditedUpload(ref, entry);
   }));
   refreshFileList(ref, bucket);
 }
@@ -39176,7 +39483,12 @@ async function _persistSampleFileToBackend(ref, entry, uploaderName, fileCategor
     formData.append('uploadedBy', uploaderName);
     formData.append('fileCategory', fileCategory || 'sample');
     // Generated files that were released (downloaded, reviewed, signed off, saved) are kept as a version when replaced.
-    if (uploaderName === 'Wavefire') formData.append('archiveIfReleased', 'true');
+    if (uploaderName === 'Wavefire' || entry._wfFpKeep) formData.append('archiveIfReleased', 'true');
+    // What WaveFire last wrote (or, for a file edited elsewhere and uploaded back, the baseline it is compared against).
+    let _fpSend = null;
+    if (uploaderName === 'Wavefire') { try { _fpSend = await _daSha256Hex(await entry.file.arrayBuffer()); } catch (e) {} }
+    else if (entry._wfFpKeep) _fpSend = entry._wfFpKeep;
+    if (_fpSend && fileCategory !== 'workpaper') formData.append('wfFingerprint', _fpSend);
     // Sends the entry's own real provenance, if it has any — completes
     // the actual, durable fix: previously this field existed only in
     // browser memory and was never sent to the backend at all, so even
@@ -39211,6 +39523,8 @@ async function _persistSampleFileToBackend(ref, entry, uploaderName, fileCategor
       } catch (fpErr) {
         console.error('[SyncCheck] Could not fingerprint', entry.name, ':', fpErr.message);
       }
+    } else if (entry._wfFpKeep) {
+      entry._wfFingerprint = entry._wfFpKeep;
     }
   } catch(e) {
     errorReason = e.message;
@@ -39319,6 +39633,14 @@ async function _loadSampleFilesFromBackend(ref) {
         _annotatedFrom: f.annotated_from || null,
       });
     });
+    try {
+      const fr = await fetch('/api/sample-files/' + encodeURIComponent(ref) + '/fingerprints');
+      const fps = fr.ok ? await fr.json() : [];
+      (Array.isArray(fps) ? fps : []).forEach(x => {
+        const e = (inMemoryFiles[ref].sample || []).find(y => y.name === x.filename && x.file_category !== 'workpaper');
+        if (e && !e._wfFingerprint && x.wf_fingerprint) e._wfFingerprint = x.wf_fingerprint;
+      });
+    } catch (fe) { console.warn('[Fingerprints] could not load:', fe.message); }
     _annFilesLoaded[ref] = true;
     refreshFileList(ref, 'sample');
     refreshFileList(ref, 'workpaper');
@@ -46438,4 +46760,4 @@ async function syncFoundationsFromDB() {
 </script>
 
 
-</body></html>
+</body></html>
