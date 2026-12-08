@@ -4146,6 +4146,9 @@ to the facility name.  If not found return an empty cell</textarea>
             <button class="btn-s" onclick="_openReconcileGrid(getWPRef())" style="font-size:12px;padding:3px 10px" title="Compare every annotated sample file's pass/fail, tick mark explanations, and Exception/Finding/Recommendation markers against what WaveFire's own grid currently believes">
               <i class="ti ti-git-compare"></i> Reconcile PDF to Wavefire (pass/fail, tick mark explanations, and exceptions, findings and recommendations)
             </button>
+            <button class="btn-s" onclick="openOverrideReport()" style="font-size:12px;padding:3px 10px" title="List every cell where the AI's result or explanation was overridden, with the rationale, who and when">
+              <i class="ti ti-report"></i> Override Report
+            </button>
           </div>
         </div><!-- /sect-card analysis grid -->
 
@@ -13437,6 +13440,7 @@ function _gmCellInfo(ref, ai, fi) {
     ai, fi, saved,
     aiResult: saved?.ai_result || match?.result || null,       // Wavefire AI's own original result
     current: saved?.override_result || match?.result || null,  // what the grid shows now (null = blank)
+    note: (saved?.override_note || saved?.ai_note || match?.note || '').trim(), // the tick mark explanation the grid shows now
     hasExc: _itemsForCell(ref, ai, fi).length > 0,
   };
 }
@@ -13500,6 +13504,7 @@ function _openBulkResultModal() {
   if (!cells.length) return;
   const label = r => r === 'pass' ? 'Pass' : 'Fail';
   let chosen = null, rationale = '';
+  let explText = '', explAppend = true; // optional tick mark explanation for every selected cell; append (default) or replace
   const _csId = _newChangeSetId();
   let stagedLinks = []; // indexes of existing items the selected cells will be linked to when OK is pressed
   const _hasExc = c => c.hasExc || stagedLinks.length > 0;
@@ -13572,9 +13577,22 @@ function _openBulkResultModal() {
     return n;
   };
   const refreshCells = () => { cells.forEach((c, i) => { const n = _gmCellInfo(ref, c.ai, c.fi); if (n) cells[i] = n; }); stepChoose(); };
+  // The explanation a cell will end up with: the entered text added after the existing one, or replacing it.
+  const newNoteFor = c => !explText ? (c.saved?.override_note || '') : (explAppend && c.note ? c.note + ' ' + explText : explText);
+  const grabText = () => {
+    const rEl = modal.querySelector('.bulk-reason'); if (rEl) rationale = rEl.value;
+    explText = modal.querySelector('.bulk-expl').value;
+    explAppend = modal.querySelector('.bulk-append').checked;
+  };
+  // Cells whose existing tick mark explanation would be overwritten by a replace.
+  const owCount = list => list.filter(c => c.note).length;
+  const owHtml = (n, of) => n ? `<strong>Warning:</strong> ${n} of the ${of} selected cell${of !== 1 ? 's' : ''} ${n !== 1 ? 'have' : 'has'} an existing tick mark explanation that will be overwritten.` : '';
+  const explWord = () => explAppend ? 'Text added to the tick mark explanation.' : 'Tick mark explanation replaced.';
+
   // Step 1 — Pass / Fail + the one optional reason
   const stepChoose = () => {
     const blankNow = cells.filter(c => !c.current).length;
+    const rp = chosen ? planFor(chosen) : null, showReason = !!(rp && rp.change.length); // the rationale field appears only once a Pass / Fail choice would change a cell's current result
     const sel = r => chosen === r
       ? (r === 'pass' ? 'border:1px solid #16a34a;background:rgba(22,163,74,0.15)' : 'border:1px solid #dc2626;background:rgba(220,38,38,0.15)')
       : 'border:1px solid rgba(0,0,0,0.15);background:#fff';
@@ -13584,15 +13602,18 @@ function _openBulkResultModal() {
           <button class="bulk-pass" style="flex:1;padding:8px 0;border-radius:4px;cursor:pointer;font-weight:700;color:#16a34a;${sel('pass')}">Pass</button>
           <button class="bulk-fail" style="flex:1;padding:8px 0;border-radius:4px;cursor:pointer;font-weight:700;color:#dc2626;${sel('fail')}">Fail</button>
         </div>
-        <div style="font-size:9.5px;color:var(--text-tertiary);text-transform:uppercase;letter-spacing:0.3px;margin-bottom:3px">Reason (optional) — why are you changing the AI's results?</div>
-        <textarea class="bulk-reason" placeholder="Specify the rationale for changing the pass/fail designation for the selected cells" style="width:100%;min-height:60px;box-sizing:border-box;font-size:11px;font-family:inherit;border:1px solid rgba(0,0,0,0.15);border-radius:4px;padding:5px 7px;resize:none">${escHtml(rationale)}</textarea>
-        <div style="font-size:10.5px;color:var(--text-tertiary);margin-top:6px">This mass update process can modify the pass/fail designation for the selected testwork grid cells and modify the linked exceptions, finding and recommendations but cannot be used to modify tick mark explanations.</div>
+        ${showReason ? `<div style="font-size:9.5px;color:var(--text-tertiary);text-transform:uppercase;letter-spacing:0.3px;margin-bottom:3px">Rationale (optional): why is the existing pass/fail designation being overwritten? ${plural(rp.change.length, 'cell')} will change to ${label(chosen)}</div>
+        <textarea class="bulk-reason" placeholder="Explain why the existing pass/fail designation is being overwritten" style="width:100%;min-height:60px;box-sizing:border-box;font-size:11px;font-family:inherit;border:1px solid rgba(0,0,0,0.15);border-radius:4px;padding:5px 7px;resize:none">${escHtml(rationale)}</textarea>` : ''}
+        <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;margin:12px 0 3px"><div style="font-size:9.5px;color:var(--text-tertiary);text-transform:uppercase;letter-spacing:0.3px">Tick mark explanation (optional)</div><label style="display:flex;align-items:center;gap:5px;font-size:11px;color:var(--text-secondary);cursor:pointer;white-space:nowrap"><input type="checkbox" class="bulk-append" ${explAppend ? 'checked' : ''}> append to existing tick mark explanation</label></div>
+        <textarea class="bulk-expl" placeholder="Text for the tick mark explanation on each selected cell" style="width:100%;min-height:60px;box-sizing:border-box;font-size:11px;font-family:inherit;border:1px solid rgba(0,0,0,0.15);border-radius:4px;padding:5px 7px;resize:none">${escHtml(explText)}</textarea>
+        <div class="bulk-ow" style="display:none;margin-top:6px;padding:6px 9px;border:0.5px solid #fcd34d;background:#fffbeb;border-radius:6px;font-size:11.5px;color:#b45309"></div>
+        <div style="font-size:10.5px;color:var(--text-tertiary);margin-top:6px">This mass update process can modify the pass/fail designation and the tick mark explanation for the selected testwork grid cells, and modify the linked exceptions, findings and recommendations. With the box checked, your text is added after each cell's own explanation; unchecked, it replaces it.</div>
         <div style="border-top:0.5px solid var(--border-light);margin-top:12px;padding-top:10px"><div style="font-size:11.5px;color:var(--text-secondary);margin-bottom:6px">Link to one or more existing Exceptions, Findings or Recommendations</div><button class="btn-s bulk-link-existing" style="font-size:11px">Link</button><div class="bulk-linked" style="margin-top:8px;display:flex;flex-direction:column;gap:3px">${linkedItemsHtml()}</div></div>
-      </div>` + foot(`<button class="btn-s bulk-cancel">Cancel</button><button class="btn-p bulk-ok" ${(chosen || stagedLinks.length) ? '' : 'disabled style="opacity:0.5;cursor:not-allowed"'}>OK</button>`);
-    modal.querySelector('.bulk-pass').onclick = () => { rationale = modal.querySelector('.bulk-reason').value; chosen = 'pass'; stepChoose(); };
-    modal.querySelector('.bulk-fail').onclick = () => { rationale = modal.querySelector('.bulk-reason').value; chosen = 'fail'; stepChoose(); };
+      </div>` + foot(`<button class="btn-s bulk-cancel">Cancel</button><button class="btn-p bulk-ok" ${(chosen || stagedLinks.length || explText.trim()) ? '' : 'disabled style="opacity:0.5;cursor:not-allowed"'}>OK</button>`);
+    modal.querySelector('.bulk-pass').onclick = () => { grabText(); chosen = 'pass'; stepChoose(); };
+    modal.querySelector('.bulk-fail').onclick = () => { grabText(); chosen = 'fail'; stepChoose(); };
     modal.querySelector('.bulk-link-existing').onclick = () => {
-      rationale = modal.querySelector('.bulk-reason').value;
+      grabText();
       (async () => {
         const idxs = await _chooseExistingItem(ref, `Link ${cells.length} cell${cells.length !== 1 ? 's' : ''} to which Exceptions, Findings or Recommendations?`, { multi: true });
         if (idxs && idxs.length) { idxs.forEach(i => { if (!stagedLinks.includes(i)) stagedLinks.push(i); }); stepChoose(); }
@@ -13603,9 +13624,22 @@ function _openBulkResultModal() {
       el.addEventListener('mouseleave', () => _sampleEyeHide());
     });
     modal.querySelector('.bulk-cancel').onclick = close;
+    const syncOw = () => {
+      const w = modal.querySelector('.bulk-ow'), n = owCount(cells);
+      const show = !modal.querySelector('.bulk-append').checked && modal.querySelector('.bulk-expl').value.trim() && n;
+      w.style.display = show ? 'block' : 'none'; w.innerHTML = show ? owHtml(n, cells.length) : '';
+    };
+    syncOw();
+    modal.querySelector('.bulk-append').onchange = syncOw;
+    modal.querySelector('.bulk-expl').oninput = () => {
+      syncOw();
+      const ok = modal.querySelector('.bulk-ok'), en = !!(chosen || stagedLinks.length || modal.querySelector('.bulk-expl').value.trim());
+      ok.disabled = !en; ok.style.opacity = en ? '' : '0.5'; ok.style.cursor = en ? '' : 'not-allowed';
+    };
     modal.querySelector('.bulk-ok').onclick = () => {
-      rationale = modal.querySelector('.bulk-reason').value.trim();
+      grabText(); rationale = modal.querySelector('.bulk-reason') ? rationale.trim() : ''; explText = explText.trim();
       if (chosen) { stepConfirm(); return; }
+      if (explText) { stepExplOnly(); return; }
       if (!stagedLinks.length) return;
       applyStaged(); _gmClear(); close();
     };
@@ -13615,15 +13649,17 @@ function _openBulkResultModal() {
   const stepConfirm = () => {
     const p = planFor(chosen);
     const L = label(chosen);
-    if (!p.change.length) {
+    if (!p.change.length && !explText) {
       modal.innerHTML = head('Nothing to change') + `<div style="padding:16px 18px;font-size:12.5px">All ${plural(cells.length, 'selected cell')} already ${cells.length !== 1 ? 'are' : 'is'} ${L}.</div>` + foot(`<button class="btn-p bulk-cancel">Close</button>`);
       modal.querySelector('.bulk-cancel').onclick = () => { applyStaged(); close(); };
       return;
     }
-    const lines = [`You are about to update <strong>${plural(p.change.length, 'cell')}</strong> to <strong style="color:${chosen === 'pass' ? '#16a34a' : '#dc2626'}">${L}</strong>.`];
+    const lines = p.change.length ? [`You are about to update <strong>${plural(p.change.length, 'cell')}</strong> to <strong style="color:${chosen === 'pass' ? '#16a34a' : '#dc2626'}">${L}</strong>.`] : [`You are about to update the tick mark explanation on <strong>${plural(cells.length, 'cell')}</strong>. The result stays ${L}.`];
     if (p.blank) lines.push(`${plural(p.blank, 'currently blank cell')} will also be assigned ${L}.`);
-    if (p.unchanged) lines.push(`${plural(p.unchanged, 'cell')} already ${L} will be left as ${p.unchanged !== 1 ? 'they are' : 'it is'}.`);
-    lines.push('Each cell keeps its own tick mark explanation.');
+    if (p.unchanged && p.change.length) lines.push(`${plural(p.unchanged, 'cell')} already ${L} will keep that result${explText ? '' : ' and be left as ' + (p.unchanged !== 1 ? 'they are' : 'it is')}.`);
+    lines.push(explText
+      ? (explAppend ? `Your text will be added after the existing tick mark explanation on all ${plural(cells.length, 'selected cell')}.` : `<span style="color:#b45309">Your text will <strong>replace</strong> the tick mark explanation on all ${plural(cells.length, 'selected cell')}. ${owCount(cells) ? owHtml(owCount(cells), cells.length) : 'None of them has an explanation yet, so nothing will be overwritten.'}</span>`)
+      : 'Each cell keeps its own tick mark explanation.');
     let failOpts = false;
     if (chosen === 'fail' && p.noExc) {
       failOpts = true;
@@ -13640,10 +13676,10 @@ function _openBulkResultModal() {
         <textarea class="fm-desc" rows="2" placeholder="Description…" ${failMode === 'none' ? 'disabled' : ''} style="width:100%;box-sizing:border-box;font-size:12px;padding:5px 7px;border:1px solid var(--border);border-radius:5px;font-family:inherit;resize:vertical">${escHtml(failDesc)}</textarea></div>`);
     }
     if (chosen === 'pass') { const f2p = _failToPassHits(ref, p.change.map(c => ({ ai: c.ai, fi: c.fi, target: 'pass' }))); if (f2p.length) lines.push(_failToPassWarningHtml(ref, f2p)); }
-    if (rationale && p.overridesAi) lines.push(`Your reason will be attached to ${plural(p.overridesAi, 'cell')} where this differs from Wavefire AI's result.`);
-    else if (rationale) lines.push(`Your reason will not be saved: none of these cells differ from Wavefire AI's own result.`);
+    if (rationale && p.change.length) lines.push(`Your rationale will be saved on ${plural(p.change.length, 'cell')} whose result is changing.`);
+    else if (rationale) lines.push(`Your rationale will not be saved: no cell's result is changing.`);
     modal.innerHTML = head('Confirm update') + `<div style="padding:16px 18px;font-size:12.5px;line-height:1.5;display:flex;flex-direction:column;gap:8px;overflow-y:auto">${lines.map(l => `<div>${l}</div>`).join('')}</div>` +
-      foot(`<button class="btn-s bulk-back">Back</button><button class="btn-p bulk-go">Update ${plural(p.change.length, 'cell')}</button>`);
+      foot(`<button class="btn-s bulk-back">Back</button><button class="btn-p bulk-go">Update ${plural(explText ? cells.length : p.change.length, 'cell')}</button>`);
     modal.querySelector('.bulk-back').onclick = stepChoose;
     if (failOpts) {
       const syncFail = () => {
@@ -13665,9 +13701,56 @@ function _openBulkResultModal() {
     modal.querySelector('.bulk-go').onclick = () => stepApply(p);
   };
 
+  // Explanation only (no Pass / Fail chosen): every selected cell that has a result keeps it and gets the text.
+  const stepExplOnly = () => {
+    const targets = cells.filter(c => c.current), skipped = cells.length - targets.length;
+    if (!targets.length) {
+      modal.innerHTML = head('Nothing to change') + `<div style="padding:16px 18px;font-size:12.5px">None of the selected cells has a result yet. Choose Pass or Fail so the explanation has a result to go with.</div>` + foot(`<button class="btn-p bulk-back">Back</button>`);
+      modal.querySelector('.bulk-back').onclick = stepChoose;
+      return;
+    }
+    const lines = [`You are about to update the tick mark explanation on <strong>${plural(targets.length, 'cell')}</strong>. The results stay as they are.`,
+      explAppend ? 'Your text will be added after the existing tick mark explanation on each cell.' : `<span style="color:#b45309">Your text will <strong>replace</strong> the tick mark explanation on each cell. ${owCount(targets) ? owHtml(owCount(targets), targets.length) : 'None of them has an explanation yet, so nothing will be overwritten.'}</span>`];
+    if (skipped) lines.push(`${plural(skipped, 'selected cell')} with no result yet will be skipped.`);
+    modal.innerHTML = head('Confirm update') + `<div style="padding:16px 18px;font-size:12.5px;line-height:1.5;display:flex;flex-direction:column;gap:8px;overflow-y:auto">${lines.map(l => `<div>${l}</div>`).join('')}</div>` +
+      foot(`<button class="btn-s bulk-back">Back</button><button class="btn-p bulk-go">Update ${plural(targets.length, 'cell')}</button>`);
+    modal.querySelector('.bulk-back').onclick = stepChoose;
+    modal.querySelector('.bulk-go').onclick = async () => {
+      const failed = [], syncFailed = [];
+      let done = 0;
+      const attrLabel = i => { const a = (wpTestAttributes[ref] || []).filter(x => x.title)[i]; return a ? (a.attrRef || a.num || String(i + 1)) : String(i + 1); };
+      const paint = () => { modal.innerHTML = head(`Updating ${plural(targets.length, 'cell')}…`) + `<div style="padding:18px"><div style="font-size:12.5px;margin-bottom:10px">${done} of ${targets.length}</div><div style="height:8px;background:var(--bg-secondary);border-radius:4px;overflow:hidden"><div style="height:100%;width:${Math.round(done / targets.length * 100)}%;background:var(--wf-navy)"></div></div></div>`; };
+      paint();
+      for (const c of targets) {
+        const note = newNoteFor(c), where = `Attribute ${attrLabel(c.ai)}, sample ${c.fi + 1}`;
+        let row = null;
+        try { row = await _postOverride(ref, c.ai, c.fi, c.current, note, c.saved?.override_rationale || '', { silent: true }); } catch (e) { row = null; }
+        if (!row) failed.push(where);
+        else {
+          try { _addChangeNote(ref, c.ai, c.fi, explWord(), _csId, targets.length); } catch (e) {}
+          try { await _syncOverrideToAnnotatedFiles(ref, c.ai, c.fi, c.current, note, true); } catch (e) { console.error('[BulkResult] annotated-file sync failed:', e.message); syncFailed.push(where); }
+        }
+        done++; paint();
+      }
+      try { logEvent(ref, `Bulk update: tick mark explanation ${explAppend ? 'added to' : 'replaced on'} ${targets.length - failed.length} of ${targets.length} grid cells`); } catch (e) {}
+      const linkedStaged = applyStaged();
+      _gmClear();
+      renderAnalysisResultsGrid(ref);
+      const list = arr => `<ul style="margin:6px 0 0 18px;padding:0;font-size:11.5px">${arr.slice(0, 12).map(x => `<li>${escHtml(x)}</li>`).join('')}${arr.length > 12 ? `<li>…and ${arr.length - 12} more</li>` : ''}</ul>`;
+      modal.innerHTML = head(failed.length ? 'Finished with problems' : 'Done') + `<div style="padding:16px 18px;font-size:12.5px;line-height:1.5;overflow-y:auto">
+        <div>Tick mark explanation ${explAppend ? 'added to' : 'replaced on'} ${plural(targets.length - failed.length, 'cell')}.</div>
+        ${linkedStaged ? `<div style="margin-top:6px">Linked to ${plural(linkedStaged, 'existing item')}.</div>` : ''}
+        ${failed.length ? `<div style="margin-top:8px;color:#b91c1c"><strong>${plural(failed.length, 'cell')} could not be saved</strong> and ${failed.length !== 1 ? 'were' : 'was'} left unchanged:${list(failed)}</div>` : ''}
+        ${syncFailed.length ? `<div style="margin-top:8px;color:#b45309"><strong>Saved, but the annotated PDF was not updated</strong> for ${plural(syncFailed.length, 'cell')}:${list(syncFailed)}</div>` : ''}
+      </div>` + foot(`<button class="btn-p bulk-cancel">Close</button>`);
+      modal.querySelector('.bulk-cancel').onclick = close;
+    };
+  };
+
   // Step 3 — apply, one cell at a time, with a progress count
   const stepApply = async p => {
-    const total = p.change.length;
+    const targets = explText ? cells : p.change; // with an explanation, every selected cell gets it, including cells already at the chosen result
+    const total = targets.length;
     const failed = [], syncFailed = [];
     let done = 0;
     const paint = () => {
@@ -13675,20 +13758,20 @@ function _openBulkResultModal() {
     };
     paint();
     const attrLabel = i => { const a = (wpTestAttributes[ref] || []).filter(x => x.title)[i]; return a ? (a.attrRef || a.num || String(i + 1)) : String(i + 1); };
-    for (const c of p.change) {
-      const note = c.saved?.override_note || '';
-      const reason = (c.aiResult && c.aiResult !== chosen ? rationale : '') || c.saved?.override_rationale || '';
+    for (const c of targets) {
+      const note = newNoteFor(c);
+      const reason = (c.current !== chosen ? rationale : '') || c.saved?.override_rationale || '';
       let row = null;
       try { row = await _postOverride(ref, c.ai, c.fi, chosen, note, reason, { silent: true }); } catch (e) { row = null; }
       if (!row) failed.push(`Attribute ${attrLabel(c.ai)}, sample ${c.fi + 1}`);
       else {
-        try { _addChangeNote(ref, c.ai, c.fi, `Result changed from ${_resWord(c.current)} to ${_resWord(chosen)}.` + (reason ? ' Rationale: ' + reason : ''), _csId, total); } catch (e) {}
+        try { _addChangeNote(ref, c.ai, c.fi, [c.current !== chosen ? `Result changed from ${_resWord(c.current)} to ${_resWord(chosen)}.` + (reason ? ' Rationale: ' + reason : '') : '', explText ? explWord() : ''].filter(Boolean).join(' '), _csId, total); } catch (e) {}
         try { await _syncOverrideToAnnotatedFiles(ref, c.ai, c.fi, chosen, note, true); }
         catch (e) { console.error('[BulkResult] annotated-file sync failed:', e.message); syncFailed.push(`Attribute ${attrLabel(c.ai)}, sample ${c.fi + 1}`); }
       }
       done++; paint();
     }
-    try { logEvent(ref, `Bulk update: ${total - failed.length} of ${total} grid cells set to ${label(chosen)}${rationale ? ' — ' + rationale : ''}`); } catch (e) {}
+    try { logEvent(ref, `Bulk update: ${total - failed.length} of ${total} grid cells set to ${label(chosen)}${rationale ? ' — ' + rationale : ''}${explText ? ' — tick mark explanation ' + (explAppend ? 'added to' : 'replaced') : ''}`); } catch (e) {}
     let createdItems = 0, linkedExisting = 0;
     if (chosen === 'fail' && failMode !== 'none') {
       const targets = p.change.filter(c => !_hasExc(c) && !failed.includes(`Attribute ${attrLabel(c.ai)}, sample ${c.fi + 1}`));
@@ -14167,7 +14250,7 @@ function _openCellQuickPopover(cellEl, ref, ai, fi, attrRefLabel, attrTitle) {
       <button class="cqp-pass" style="flex:1;padding:4px 0;border-radius:4px;cursor:pointer;font-weight:700;border:1px solid ${currentResult === 'pass' ? '#16a34a' : 'rgba(0,0,0,0.15)'};background:${currentResult === 'pass' ? 'rgba(22,163,74,0.15)' : '#fff'};color:#16a34a">Pass</button>
       <button class="cqp-fail" style="flex:1;padding:4px 0;border-radius:4px;cursor:pointer;font-weight:700;border:1px solid ${currentResult === 'fail' ? '#dc2626' : 'rgba(0,0,0,0.15)'};background:${currentResult === 'fail' ? 'rgba(220,38,38,0.15)' : '#fff'};color:#dc2626">Fail</button>
     </div>
-    ${isOverridingAiResult ? `<textarea class="cqp-rationale" placeholder="Override rationale (optional) — why are you changing the AI's result?" style="width:100%;min-height:36px;box-sizing:border-box;font-size:11px;font-family:inherit;border:1px solid rgba(0,0,0,0.15);border-radius:4px;padding:5px 7px;resize:vertical;margin-bottom:6px"></textarea>` : ''}
+    ${isOverridingAiResult ? `<textarea class="cqp-rationale" placeholder="Rationale (optional) — why is the existing pass/fail designation being overwritten?" style="width:100%;min-height:36px;box-sizing:border-box;font-size:11px;font-family:inherit;border:1px solid rgba(0,0,0,0.15);border-radius:4px;padding:5px 7px;resize:vertical;margin-bottom:6px"></textarea>` : ''}
     <!-- Real, new, per explicit request (reverses the earlier fold) —
          the tick mark explanation itself is now ALWAYS visible and
          editable here, showing any existing value, regardless of
@@ -15625,6 +15708,79 @@ function _rnGridRender() {
     _rnScheduleSave(ref); renderAnalysisResultsGrid(ref); _rnGridRender();
   };
 }
+// ── Override Report: every cell where a person overrode the AI's result or explanation, or recorded a rationale ──
+// Header row first; a header-only result means there is nothing to report. Shown in a window only: it is deliberately
+// not written into the attached Testwork .xlsx.
+function _overrideReportAoa(ref) {
+  const attrs = (wpTestAttributes[ref] || []).filter(a => a.title);
+  const results = _wpAnalysisResults[ref] || [];
+  const W = r => r === 'pass' ? 'Pass' : r === 'fail' ? 'Fail' : r === 'pass_exception' ? 'Pass with Exception' : r === 'na' ? 'N/A' : (r || '');
+  const out = [['Attribute', 'Sample', 'AI result', 'Result now', 'Result changed', 'AI explanation', 'Explanation now', 'Explanation changed', 'Rationale', 'Overridden by', 'Date']];
+  const rows = (_attrSampleResultsCache[ref] || []).filter(r => r && (r.override_result || r.override_note || r.override_rationale));
+  rows.slice().sort((a, b) => (a.attribute_index - b.attribute_index) || (a.sample_row_index - b.sample_row_index)).forEach(r => {
+    const a = attrs[r.attribute_index], fr = results[r.sample_row_index];
+    const aiRes = r.ai_result || '', now = r.override_result || aiRes;
+    const aiNote = r.ai_note || '', noteNow = r.override_note || aiNote;
+    let when = ''; try { when = r.overridden_at ? new Date(r.overridden_at).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' }) : ''; } catch (e) {}
+    out.push([a ? ((a.attrRef || a.num) ? (a.attrRef || a.num) + '. ' : '') + a.title : 'Attribute ' + (r.attribute_index + 1),
+      (fr && fr.sampleDesc) || 'Sample ' + (r.sample_row_index + 1),
+      aiRes ? W(aiRes) : '(none)', W(now), (aiRes && now !== aiRes) ? 'Yes' : (aiRes ? 'No' : 'Set by user'),
+      aiNote, noteNow, (r.override_note && r.override_note !== aiNote) ? 'Yes' : 'No',
+      r.override_rationale || '', r.overridden_by || '', when]);
+  });
+  return out;
+}
+function openOverrideReport() {
+  const ref = (typeof getWPRef === 'function' ? getWPRef() : null) || currentAttrWPRef;
+  if (!ref) return;
+  document.getElementById('wf-ovr-report')?.remove();
+  const aoa = _overrideReportAoa(ref), head = aoa[0], all = aoa.slice(1);
+  const ov = document.createElement('div');
+  ov.id = 'wf-ovr-report';
+  ov.style.cssText = 'position:fixed;inset:0;background:rgba(0,0,0,0.35);z-index:9000;display:flex;align-items:center;justify-content:center';
+  const colW = [115, 85, 55, 65, 75, 140, 140, 80, 190, 80, 80];
+  ov.innerHTML = `<div style="background:#fff;border-radius:10px;box-shadow:0 10px 40px rgba(0,0,0,0.3);width:min(1200px,calc(100vw - 40px));height:min(620px,calc(100vh - 60px));display:flex;flex-direction:column;font-size:12px">
+    <div style="display:flex;align-items:center;gap:10px;padding:12px 16px;border-bottom:0.5px solid var(--border-light)">
+      <div style="font-size:14px;font-weight:600;flex:1">Override Report</div>
+      <input class="ovr-q" placeholder="Search…" style="font-size:12px;padding:4px 8px;border:1px solid rgba(0,0,0,0.15);border-radius:4px;width:200px">
+      <label style="display:flex;align-items:center;gap:4px;white-space:nowrap"><input type="checkbox" class="ovr-chg"> Result changed only</label>
+      <label style="display:flex;align-items:center;gap:4px;white-space:nowrap"><input type="checkbox" class="ovr-rat"> With rationale only</label>
+      <span class="ovr-count" style="color:var(--text-tertiary);white-space:nowrap"></span>
+    </div>
+    <div class="ovr-body" style="flex:1;overflow:auto"></div>
+    <div style="display:flex;gap:8px;justify-content:flex-end;padding:10px 16px;border-top:0.5px solid var(--border-light)">
+      <button class="btn-s ovr-dl" style="font-size:12px"><i class="ti ti-download"></i> Download (.xlsx)</button>
+      <button class="btn-p ovr-close" style="font-size:12px">Close</button>
+    </div></div>`;
+  document.body.appendChild(ov);
+  const q = s => ov.querySelector(s);
+  const visible = () => {
+    const t = q('.ovr-q').value.trim().toLowerCase(), chg = q('.ovr-chg').checked, rat = q('.ovr-rat').checked;
+    return all.filter(r => (!chg || r[4] === 'Yes' || r[4] === 'Set by user') && (!rat || r[8]) && (!t || r.join(' ').toLowerCase().includes(t)));
+  };
+  const render = () => {
+    const rows = visible();
+    q('.ovr-count').textContent = `${rows.length} of ${all.length}`;
+    q('.ovr-body').innerHTML = !all.length
+      ? '<div style="padding:24px;color:var(--text-tertiary)">No cell on this Testwork Grid has been overridden yet.</div>'
+      : `<table style="border-collapse:collapse;width:max-content;min-width:100%"><thead><tr>${head.map((h, i) => `<th style="position:sticky;top:0;background:#f3f4f6;text-align:left;padding:6px 8px;border-bottom:1px solid var(--border-light);min-width:${colW[i]}px;white-space:normal">${escHtml(h)}</th>`).join('')}</tr></thead><tbody>${
+        rows.map(r => `<tr>${r.map((c, i) => `<td style="vertical-align:top;padding:6px 8px;border-bottom:0.5px solid var(--border-light);max-width:${colW[i] + 120}px;${i === 8 && c ? 'background:#fffbeb;' : ''}${(i === 3 && r[4] === 'Yes') ? 'font-weight:600;' : ''}white-space:pre-wrap">${escHtml(String(c))}</td>`).join('')}</tr>`).join('')}</tbody></table>`;
+  };
+  ['.ovr-q', '.ovr-chg', '.ovr-rat'].forEach(sel => { q(sel).oninput = render; q(sel).onchange = render; });
+  q('.ovr-close').onclick = () => ov.remove();
+  ov.addEventListener('mousedown', e => { if (e.target === ov) ov.remove(); });
+  q('.ovr-dl').onclick = () => {
+    try {
+      const ws = XLSX.utils.aoa_to_sheet([head].concat(visible()));
+      ws['!cols'] = colW.map(w => ({ wch: Math.round(w / 6) }));
+      const wb = XLSX.utils.book_new(); XLSX.utils.book_append_sheet(wb, ws, 'Override Report');
+      const d = new Date(), pad = n => String(n).padStart(2, '0');
+      XLSX.writeFile(wb, `${ref}_OverrideReport_${d.getFullYear()}${pad(d.getMonth() + 1)}${pad(d.getDate())}_${pad(d.getHours())}${pad(d.getMinutes())}.xlsx`);
+    } catch (e) { if (typeof showToast === 'function') showToast('Could not create the file: ' + e.message); }
+  };
+  render();
+}
+
 function openReviewNotesGrid() {
   const ref = (typeof getWPRef === 'function' ? getWPRef() : null) || currentAttrWPRef;
   if (!ref) return;
@@ -27689,6 +27845,7 @@ function _openOverridePopup(overlay, tickEl, opts) {
     'box-shadow:0 4px 16px rgba(0,0,0,0.25);width:260px;font-family:inherit;font-size:11px';
 
   let selected = row?.override_result || aiResult;
+  const startedAs = selected; // the result when the popup opened
 
   function render() {
     const hasOverride = !!row?.override_result;
@@ -27698,7 +27855,7 @@ function _openOverridePopup(overlay, tickEl, opts) {
     // from it. Only relevant once `selected` genuinely differs from the
     // AI's own result — i.e., an override is actually in effect or being
     // staged right now.
-    const isOverridingAi = !!(aiResult && selected && selected !== aiResult);
+    const isOverridingAi = !!((aiResult && selected && selected !== aiResult) || (startedAs && selected && selected !== startedAs)); // also whenever the user changes the current result, whoever set it
     popup.innerHTML = `
       <div style="background:#39618b;color:#fff;padding:6px 10px;border-radius:4px 4px 0 0;font-size:11px;font-weight:700;display:flex;justify-content:space-between;align-items:center">
         <span>Override — ${escHtml(label)}</span>
@@ -27722,7 +27879,7 @@ function _openOverridePopup(overlay, tickEl, opts) {
         <textarea id="ovr-note" placeholder="Tick mark explanation (optional)" style="width:100%;min-height:44px;
           box-sizing:border-box;font-size:10px;font-family:inherit;border:1px solid rgba(0,0,0,0.15);
           border-radius:4px;padding:5px 7px;resize:vertical;margin-bottom:${isOverridingAi ? '6px' : '0'}">${escHtml(row?.override_note || '')}</textarea>
-        ${isOverridingAi ? `<textarea id="ovr-rationale" placeholder="Override rationale (optional) — why are you changing the AI's result?" style="width:100%;min-height:36px;
+        ${isOverridingAi ? `<textarea id="ovr-rationale" placeholder="Rationale (optional) — why is the existing pass/fail designation being overwritten?" style="width:100%;min-height:36px;
           box-sizing:border-box;font-size:10px;font-family:inherit;border:1px solid rgba(0,0,0,0.15);
           border-radius:4px;padding:5px 7px;resize:vertical">${escHtml(row?.override_rationale || '')}</textarea>` : ''}
         <div style="display:flex;gap:6px;margin-top:8px;justify-content:flex-end">
@@ -36019,7 +36176,10 @@ async function exportMTemplateShortXlsx(ref, wp, attachOnly) {
       dataRow.push(cell(notesForRow.join('; '), { font: plainFont, alignment: leftAlign, border: allBorders }));
     }
     if (includeFileNames) {
-      dataRow.push(cell((fileResult && fileResult.fileName) || '', { font: plainFont, alignment: leftAlign, border: allBorders }));
+      // Only the file(s) that actually evidenced THIS sample's marks, the same set the live Testwork Grid shows in its
+      // Sample File(s) column. fileResult.fileName is the joined list of every attached file that each row is tested
+      // against, so it must never be written as "this row's files". Blank when no mark names a file.
+      dataRow.push(cell(_evidenceFilesForSample(fileResult).join(', '), { font: plainFont, alignment: leftAlign, border: allBorders }));
     }
     rows.push(dataRow);
   });
@@ -36408,6 +36568,15 @@ function _effectiveWpResultsAll(ref) {
   });
 }
 function _annMarksOf(r) { return (r.marks && r.marks.length) ? r.marks : [r]; }
+// The sample files that evidenced one sample row: the unique source file of each of its results and of every mark under
+// them (manual tick marks add marks), in first-seen order. Never falls back to fileResult.fileName.
+function _evidenceFilesForSample(fileResult) {
+  const out = [], seen = new Set();
+  ((fileResult && fileResult.results) || []).forEach(r => {
+    [r.sourceFile].concat((r.marks || []).map(m => m && m.sourceFile)).forEach(f => { if (f && !seen.has(f)) { seen.add(f); out.push(f); } });
+  });
+  return out;
+}
 // The samples whose results cite this sample file, and the E/F/R items tied to those samples or to the file itself.
 function _annSourceSamples(eff, src) {
   const idx = [];
@@ -43582,7 +43751,10 @@ function _openAttrResultsModal(ref, attributeIndex, attrRefLabel, attrTitle, onl
       // shown once the effective result genuinely differs from the AI's
       // own original — i.e., an override is actually in effect or being
       // staged right now.
-      const isActuallyOverridingAi = !!(aiOriginalResult && effective && effective !== aiOriginalResult);
+      // Also shown whenever the user changes the cell's current result in this window, whoever set that result before
+      // (the AI, or an earlier override, or a person who entered it by hand).
+      const isChangingValue = !!(savedEffective && effective && effective !== savedEffective);
+      const isActuallyOverridingAi = !!((aiOriginalResult && effective && effective !== aiOriginalResult) || isChangingValue);
       // Real, new, per explicit request — since the copy above no longer
       // says "override the AI's result," this notes explicitly whether
       // the currently-selected Pass/Fail came from a person or from
@@ -43605,8 +43777,8 @@ function _openAttrResultsModal(ref, attributeIndex, attrRefLabel, attrTitle, onl
         ? `<div style="font-size:10px;color:var(--text-tertiary);margin-bottom:6px">${[sourceLabel, explStatus].filter(Boolean).join(' · ')}${revertBtnHtml}</div>`
         : '';
       const rationaleHtml = isActuallyOverridingAi ? `
-        <div style="font-size:9.5px;color:var(--text-tertiary);text-transform:uppercase;letter-spacing:0.3px;margin-bottom:3px">Override rationale (optional) — why are you changing the AI's result?</div>
-        <textarea class="attr-modal-rationale" placeholder="e.g. I disagree with how Analyze read this document, because..." style="width:100%;min-height:36px;
+        <div style="font-size:9.5px;color:var(--text-tertiary);text-transform:uppercase;letter-spacing:0.3px;margin-bottom:3px">Rationale (optional) — why is the existing pass/fail designation being overwritten?</div>
+        <textarea class="attr-modal-rationale" placeholder="Explain why the existing pass/fail designation is being overwritten" style="width:100%;min-height:36px;
           box-sizing:border-box;font-size:11px;font-family:inherit;border:1px solid rgba(0,0,0,0.15);
           border-radius:4px;padding:5px 7px;resize:vertical;margin-bottom:8px">${escHtml(rationaleVal)}</textarea>` : '';
 
