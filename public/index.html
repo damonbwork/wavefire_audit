@@ -4132,7 +4132,6 @@ to the facility name.  If not found return an empty cell</textarea>
               <i class="ti ti-paperclip"></i>Attach to Workpaper Files
             </button>
             <span id="testwork-xlsx-stale" style="display:none;align-items:center;gap:4px;font-size:11px;color:#b45309" title="Something in this workpaper changed after the attached results file was generated."><i class="ti ti-alert-triangle"></i>The attached workpaper file is out of date — <a onclick="_annRegenNow(getWPRef())" style="cursor:pointer;text-decoration:underline">update it</a></span>
-            <label style="display:inline-flex;align-items:center;gap:4px;font-size:11px;color:var(--text-secondary);cursor:pointer" title="When on, the attached results file and the annotated sample PDFs are rebuilt in the background as soon as something they are built from changes. Files you downloaded, reviewed or saved as a version are kept as earlier versions."><input type="checkbox" class="auto-regen-toggle" checked onchange="_setAutoRegen(this.checked)" style="cursor:pointer;accent-color:var(--wf-navy)">Auto-update generated files</label>
             <button class="btn-s" id="testwork-clear-all-btn" onclick="clearTestworkGrid()" style="font-size:12px;padding:3px 10px" title="Clear the entire Testwork Grid for this workpaper — every tested result and pass/fail override. Exceptions, Findings, Recommendations, and attached/annotated files are not affected.">
               <svg xmlns="http://www.w3.org/2000/svg" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/><path d="M10 11v6"/><path d="M14 11v6"/><path d="M9 6V4a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2"/></svg>
               Clear Testwork Grid
@@ -36535,14 +36534,6 @@ function _fnvHex(payload) {
   const f = seed => { let h = seed >>> 0; for (let i = 0; i < payload.length; i++) { h ^= payload.charCodeAt(i); h = Math.imul(h, 16777619) >>> 0; } return h.toString(16).padStart(8, '0'); };
   return f(2166136261) + f(84696351) + '-' + payload.length;
 }
-function _autoRegenOn() { try { return localStorage.getItem('wf_auto_regen') !== '0'; } catch (e) { return true; } }
-function _setAutoRegen(on) {
-  try { localStorage.setItem('wf_auto_regen', on ? '1' : '0'); } catch (e) {}
-  _autoRegenUi();
-  const ref = (typeof getWPRef === 'function') ? getWPRef() : null;
-  if (ref) _annKick(ref, true);
-}
-function _autoRegenUi() { document.querySelectorAll('.auto-regen-toggle').forEach(cb => { cb.checked = _autoRegenOn(); }); }
 
 // The Testwork results as the grid shows them now: every reviewer override applied the same way the single-cell
 // "sync to annotated files" step applies one (the override becomes the cell's one mark, noting what the AI found).
@@ -37039,9 +37030,9 @@ function _annKick(ref, force) {
   if (!_annReady(ref)) return;
   let jobs = [], xStale = false;
   try { jobs = _annStaleJobs(ref, false); xStale = !!_xlsxExportState[ref] && _xlsxIsStale(ref); } catch (e) { console.warn('[AutoUpdate] check failed:', e.message); return; }
-  const sig = jobs.join('|') + '#' + xStale + '#' + _autoRegenOn();
+  const sig = jobs.join('|') + '#' + xStale;
   if (sig !== E.sig) { E.sig = sig; refreshFileList(ref, 'sample'); _xlsxStaleRefresh(ref); }
-  if (!_autoRegenOn() || !_canEditLockedWp(ref)) return;
+  if (!_canEditLockedWp(ref)) return;
   const xsAllowed = xStale && !(_annFailAt['x|' + ref] && now - _annFailAt['x|' + ref] < 60000);
   if (!jobs.length && !xsAllowed && !_annNeedsBaseline(ref)) return;
   _annRun(ref);
@@ -37123,7 +37114,6 @@ function _annOnOpen(ref) {
   _annFpLoaded[ref] = false;
   _loadFileVersionInfo(ref);
   _loadAnnRegenState(ref).then(() => _annKick(ref));
-  _autoRegenUi();
   const E = _annEng[ref] || (_annEng[ref] = { busy: false, again: false, lastCheck: 0, timer: null, sig: '' });
   if (!E.openTimer) E.openTimer = setTimeout(() => { E.openTimer = null; _annKick(ref); }, 10100);
 }
