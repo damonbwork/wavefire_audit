@@ -9070,16 +9070,34 @@ function navAttributeTick(dir) {
 // tick mark in this new file, jumps straight to it; if not, the
 // selector still correctly shows the carried-over selection, just
 // with nothing to scroll to yet in this specific file.
-function _jumpToSelectedAttributeTick() {
-  if (_currentAnnotationAttrIndex === null || _currentAnnotationAttrIndex === undefined) { _currentAttrTickSubIdx = 0; _attrCurMark = null; _updateAttributeNavUI(); return; }
-  const list = _attrMarkList(_currentAnnotationAttrIndex), src = _attrCurSrc();
+function _jumpToSelectedAttributeTick(_try) {
+  const src = _attrCurSrc();
   const pend = _attrPending && _attrPending.file === src ? _attrPending : null;
+  const hasAttr = _currentAnnotationAttrIndex !== null && _currentAnnotationAttrIndex !== undefined;
+  const list = hasAttr ? _attrMarkList(_currentAnnotationAttrIndex) : [];
   let pos = list.findIndex(m => m.file === src);
   if (pend) { const k = list.findIndex(m => m.file === pend.file && m.id === pend.id); if (k >= 0) pos = k; }
-  _currentAttrTickSubIdx = pos; _attrCurMark = pos >= 0 ? list[pos] : null;
-  _updateAttributeNavUI();
-  if (pend) { _attrPending = null; setTimeout(() => _attrScrollTo(pend), 300); }
-  else if (pos >= 0) setTimeout(() => _attrScrollTo(list[pos]), 300);
+  if (pos >= 0) {
+    _currentAttrTickSubIdx = pos; _attrCurMark = list[pos];
+    _updateAttributeNavUI();
+    if (pend) { _attrPending = null; setTimeout(() => _attrScrollTo(pend), 300); }
+    else setTimeout(() => _attrScrollTo(list[pos]), 300);
+    return;
+  }
+  // Nothing carried over (no attribute selected, or the selected one has no tick mark in this file): open on the first
+  // tick mark in the header list. The results can still be loading, so look again a few times before giving up.
+  const entries = _rvTickEntries();
+  if (entries.length) {
+    const e = entries[0], full = _attrMarkList(e.i), target = full.filter(m => m.file === src)[e.k];
+    _currentAnnotationAttrIndex = e.i;
+    _currentAttrTickSubIdx = target ? full.indexOf(target) : 0; _attrCurMark = target || null;
+    _updateAttributeNavUI();
+    if (target) setTimeout(() => _attrScrollTo(target), 300);
+    return;
+  }
+  _currentAttrTickSubIdx = hasAttr ? pos : 0; _attrCurMark = null; _updateAttributeNavUI();
+  const n = (_try || 0) + 1;
+  if (n <= 6 && src) setTimeout(() => { if (_attrCurSrc() === src && !_attrCurMark) _jumpToSelectedAttributeTick(n); }, 500);
 }
 
 // Burns every annotation currently visible in the viewer overlay into the
@@ -15979,6 +15997,20 @@ function _rvWireModalGeometry(ov) {
 
 // After a tick mark is placed the annotated copies are rebuilt; the viewer still shows the old bytes. Reopen the same kind
 // of file (the rebuilt copy), keep the reader's place, bring the new tick mark into view and select it in the header list.
+// Re-opens the file the reviewer is showing (same place on the page) after its annotated copies were rebuilt elsewhere.
+async function _rvRefreshOpenViewer(ref) {
+  const bodyEl = document.getElementById('file-preview-body');
+  if (!bodyEl || !bodyEl.offsetParent || _fpRef !== ref || _fpBucket !== 'sample') return;
+  const cur = (inMemoryFiles[ref]?.sample || [])[_fpIdx];
+  if (!cur) return;
+  const name = cur.name, keep = bodyEl.scrollTop, mark = _attrCurMark, ai = _currentAnnotationAttrIndex;
+  const idx = (inMemoryFiles[ref]?.sample || []).findIndex(f => f.name === name);
+  if (idx < 0) return;
+  await previewMemFile(ref, 'sample', idx);
+  _currentAnnotationAttrIndex = ai; _attrCurMark = mark;
+  try { _updateAttributeNavUI(); } catch (e) {}
+  setTimeout(() => { const b2 = document.getElementById('file-preview-body'); if (b2) b2.scrollTop = keep; }, 900);
+}
 async function _rvReloadViewer(ref, openName, src, page, nx, ny, ai) {
   try {
     if (!openName || _fpRef !== ref || _fpBucket !== 'sample') return;
@@ -16025,7 +16057,7 @@ function _rvOpenTickModal(opts) {
   if (tk) { // editing a tick mark that is already on the page: its cell is fixed, its result and explanation can change
     ai = tk.ai; fi = tk.fi;
     const mk = (((rows[fi] || {}).results || []).find(r => r.title === (attrs[ai] || {}).title) || {}).marks;
-    const m0 = mk && mk[tk.markIdx]; if (m0) { result = m0.result || 'pass'; text = m0.note || ''; }
+    if (tk.aiMark) { result = tk.result || 'pass'; text = tk.note || ''; } else { const m0 = mk && mk[tk.markIdx]; if (m0) { result = m0.result || 'pass'; text = m0.note || ''; } }
   }
   document.querySelectorAll('.rv-tick-overlay').forEach(x => x.remove());
   const ov = document.createElement('div');
@@ -16080,9 +16112,9 @@ function _rvOpenTickModal(opts) {
     ov.querySelector('.rvt-cancel').onclick = close;
     const del = ov.querySelector('.rvt-del');
     if (del && tk) del.onclick = async () => {
-      if (!confirm('Delete this tick mark? Its explanation is removed from every annotated copy. The cell keeps its pass/fail result.')) return;
+      if (!confirm(tk.aiMark ? 'Delete this AI tick mark? Its explanation is removed from every annotated copy of this file. The cell keeps its pass/fail result. Run Analyze again to bring the AI tick marks back.' : 'Delete this tick mark? Its explanation is removed from every annotated copy. The cell keeps its pass/fail result.')) return;
       close();
-      if (await _deletePlacedTickMark(ref, ai, fi, tk.markIdx)) { await _rvReloadViewer(ref, opts.openName, src, page, nx, ny, ai); _rvRenderCommentMarkers(); }
+      if (await (tk.aiMark ? _deleteAiTickMark(ref, ai, fi, tk.aiIdx, tk.folded) : _deletePlacedTickMark(ref, ai, fi, tk.markIdx))) { await _rvReloadViewer(ref, opts.openName, src, page, nx, ny, ai); _rvRenderCommentMarkers(); }
     };
     else if (del) del.onclick = async () => { if (!confirm('Delete this comment?')) return; if (await _gcDelete(ref, editing.id)) { close(); _rvRenderCommentMarkers(); if (document.getElementById('wf-gc-window')) openGeneralComments(); } };
     ov.querySelector('.rvt-ok').onclick = async () => {
@@ -16104,7 +16136,8 @@ function _rvOpenTickModal(opts) {
       close();
       // Link the chosen items to this cell first, so the rebuilt PDFs already show them on the tick mark.
       if (staged.length) { const cl = [{ a: ai, s: fi }]; staged.forEach(k => { try { _addCellsToItem(ref, k, cl); } catch (e) {} }); try { renderExceptions(ref); } catch (e) {} }
-      const ok = tk ? await _editPlacedTickMark(ref, ai, fi, tk.markIdx, result, note, (prev && prev !== result) ? rationale.trim() : '')
+      const ok = tk && tk.aiMark ? await _editAiTickMark(ref, ai, fi, result, note, (prev && prev !== result) ? rationale.trim() : '', tk.aiNote)
+                    : tk ? await _editPlacedTickMark(ref, ai, fi, tk.markIdx, result, note, (prev && prev !== result) ? rationale.trim() : '')
                     : await _placeManualTickMark(ref, ai, fi, result, note, { sourceFile: src, page, nx, ny }, (prev && prev !== result) ? rationale.trim() : '');
       if (!ok) return;
       try { const ha = (wpTestAttributes[ref] || []).indexOf(attrs[ai]); if (ha >= 0) { _currentAnnotationAttrIndex = ha; _attrCurMark = null; _updateAttributeNavUI(); } } catch (e) {}
@@ -16140,7 +16173,7 @@ function _rvRenderCommentMarkers(tries) {
   });
 }
 
-// ── Reviewer: tick marks on the form-field (ff) and sticky-note (sn) copies ──
+// ── Reviewer: clickable tick marks on the burned-in (bi), Stamp (bi2), form-field (ff) and sticky-note (sn) copies ──
 // The viewer draws a PDF page as a plain image, which leaves out the form fields and sticky notes those two copies keep
 // their tick marks in. So the marks are drawn here over the page from WaveFire's own data (where each was placed, its
 // result and explanation), and clicking one opens it for editing. Burned-in and Stamp copies already show their marks
@@ -16155,14 +16188,14 @@ function _rvTickLayerMarks(ref, src) {
     if (gi < 0) return;
     const er = ((eff[fi] && eff[fi].results) || []).find(x => x.title === r.title) || r;
     const raw = r.marks || [];
-    _annMarksOf(er).forEach(m => {
+    _annMarksOf(er).forEach((m, n) => {
       if (!m || m.sourceFile !== src) return;
       const placed = m.nx != null;
       const rawIdx = placed ? raw.findIndex(x => x && x.nx === m.nx && x.ny === m.ny && x.page === m.page && x.sourceFile === m.sourceFile) : -1;
       const para = Math.max(1, m.paragraph || (gi + 1));
       out.push({ fi, gi, title: r.title, ref: attrs[gi].attrRef || attrs[gi].num || String(gi + 1), page: Number(m.page) || 1,
         nx: placed ? m.nx : 0.02, ny: placed ? m.ny : 1 - Math.min(0.92, (para + 1) / Math.max(attrs.length + 3, 10)),
-        result: m.result || '', note: m.note || '', placed, rawIdx, items: ((cellItems.get(gi + ':' + fi) || []).map(e => e.ref).filter(Boolean)) });
+        result: m.result || '', note: m.note || '', aiNote: _ovShownNote('', r.marks, r), n, folded: er !== r, placed, rawIdx, items: ((cellItems.get(gi + ':' + fi) || []).map(e => e.ref).filter(Boolean)) });
     });
   }));
   return out;
@@ -16172,7 +16205,7 @@ function _rvRenderTickLayer(tries) {
   if (!body || !ov || _fpBucket !== 'sample') return;
   const entry = (inMemoryFiles[_fpRef]?.sample || [])[_fpIdx];
   ov.querySelectorAll('.rv-tick-marker').forEach(m => m.remove());
-  if (!entry || !entry._annotatedFrom || !/_annotated_(ff|sn)(_|\.)/i.test(entry.name)) return;
+  if (!entry || !entry._annotatedFrom || !/_annotated_(bi2|bi|ff|sn)(_|\.)/i.test(entry.name)) return;
   const canvases = body.querySelectorAll('canvas.preview-page-canvas');
   if (!canvases.length || !(parseInt(ov.style.height) > 0)) { if ((tries || 0) < 25) setTimeout(() => _rvRenderTickLayer((tries || 0) + 1), 200); return; }
   const src = entry._annotatedFrom, orr = ov.getBoundingClientRect();
@@ -16185,14 +16218,13 @@ function _rvRenderTickLayer(tries) {
     const el = document.createElement('div');
     el.className = 'rv-tick-marker';
     el.title = `${_rvResultLabel(t.result) || 'Tick mark'} — Attribute ${t.ref} ${t.title}${tag}\\n${t.note}\\n\\n${t.placed ? 'Click to edit' : 'Click to open this cell (position is approximate)'}`.replace(/\\n/g, '\n');
-    el.style.cssText = `position:absolute;left:${left}px;top:${top - 11}px;z-index:61;display:flex;align-items:flex-start;gap:4px;cursor:pointer;pointer-events:all !important;max-width:320px`;
-    el.innerHTML = `<span style="flex:none;width:22px;height:22px;border-radius:50%;background:${col};color:#fff;font:700 13px/22px sans-serif;text-align:center;box-shadow:0 1px 4px rgba(0,0,0,.35);${t.placed ? '' : 'outline:1.5px dashed #fff;outline-offset:-3px'}">${glyph}</span>` +
-      `<span style="background:rgba(255,255,255,.95);border:1px solid ${col};border-radius:4px;padding:1px 5px;font:10px/1.3 sans-serif;color:#222;max-height:46px;overflow:hidden">[${escHtml(t.ref)}]${escHtml(tag)} ${escHtml(t.note.slice(0, 110))}</span>`;
+    // An invisible click target over the tick the PDF already shows; nothing is drawn on top of it.
+    el.style.cssText = `position:absolute;left:${left - 4}px;top:${top - 11}px;width:26px;height:22px;z-index:61;cursor:pointer;background:transparent;pointer-events:all !important`;
     el.addEventListener('mousedown', e => e.stopPropagation());
     el.addEventListener('click', e => {
       e.stopPropagation();
       if (t.placed && t.rawIdx >= 0) _rvOpenTickModal({ ref: _fpRef, src, openName: entry.name, tick: { ai: t.gi, fi: t.fi, markIdx: t.rawIdx, page: t.page, nx: t.nx, ny: t.ny } });
-      else { const a = (wpTestAttributes[_fpRef] || []).filter(x => x.title)[t.gi]; _openAttrResultsModal(_fpRef, t.gi, a.attrRef || a.num || String(t.gi + 1), a.title, t.fi); }
+      else _rvOpenTickModal({ ref: _fpRef, src, openName: entry.name, tick: { aiMark: true, aiIdx: t.n, folded: t.folded, ai: t.gi, fi: t.fi, markIdx: -1, page: t.page, nx: t.nx, ny: t.ny, result: t.result, note: t.note, aiNote: t.aiNote } });
     });
     ov.appendChild(el);
   });
@@ -16207,6 +16239,49 @@ async function _editPlacedTickMark(ref, ai, fi, markIdx, result, note, rationale
   if (!mark) return false;
   mark.result = result; mark.note = note;
   if (markIdx === entry.marks.length - 1) { entry.result = result; entry.note = note; await _postOverride(ref, ai, fi, result, note, rationale); }
+  await _persistCellMarks(ref, ai, fi);
+  renderAnalysisResultsGrid(ref);
+  return true;
+}
+// An AI tick mark is changed the way the Testwork Grid changes a cell: as the reviewer's override of the cell's result and
+// explanation. Leaving the explanation as the AI wrote it keeps it the system's own text.
+async function _editAiTickMark(ref, ai, fi, result, note, rationale, aiNote) {
+  if (!_guardWpEdit(ref)) return false;
+  const same = String(note || '').trim() === String(aiNote || '').trim();
+  const row = await _postOverride(ref, ai, fi, result, same ? '' : String(note || '').trim(), rationale);
+  if (!row) return false;
+  renderAnalysisResultsGrid(ref);
+  return true;
+}
+// Saves a cell's tick marks (the AI's and the ones placed by hand) to the database. Only the marks are written; the AI's own
+// result and explanation, and any override, are left as they are.
+async function _persistCellMarks(ref, ai, fi) {
+  try {
+    const attr = (wpTestAttributes[ref] || []).filter(a => a.title)[ai];
+    const entry = attr && ((_wpAnalysisResults[ref] || [])[fi] || {}).results && _wpAnalysisResults[ref][fi].results.find(r => r.title === attr.title);
+    if (!entry) return;
+    const res = await fetch('/api/workpapers/' + encodeURIComponent(ref) + '/attribute-sample-results/bulk', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ results: [{ attributeIndex: ai, sampleRowIndex: fi, marksOnly: true, marks: entry.marks || [] }] }),
+    });
+    if (!res.ok) console.warn('[TickMarks] could not save marks:', res.status);
+  } catch (e) { console.warn('[TickMarks] could not save marks:', e.message); }
+}
+// Removes an AI tick mark. When the cell has been overridden its AI marks show as one tick, and that removes all of them.
+async function _deleteAiTickMark(ref, ai, fi, n, folded) {
+  if (!_guardWpEdit(ref)) return false;
+  const attr = (wpTestAttributes[ref] || []).filter(a => a.title)[ai];
+  const entry = attr && ((_wpAnalysisResults[ref] || [])[fi] || {}).results && _wpAnalysisResults[ref][fi].results.find(r => r.title === attr.title);
+  if (!entry) return false;
+  if (Array.isArray(entry.marks) && entry.marks.length) {
+    if (folded) entry.marks = entry.marks.filter(m => m && m.nx != null);
+    else if (entry.marks[n] && entry.marks[n].nx == null) entry.marks.splice(n, 1);
+    else return false;
+    const last = entry.marks[entry.marks.length - 1];
+    if (last) { entry.result = last.result; entry.note = last.note; entry.sourceFile = last.sourceFile; entry.page = last.page; }
+    else entry.sourceFile = '';
+  } else entry.sourceFile = '';
+  await _persistCellMarks(ref, ai, fi);
   renderAnalysisResultsGrid(ref);
   return true;
 }
@@ -16218,6 +16293,7 @@ async function _deletePlacedTickMark(ref, ai, fi, markIdx) {
   entry.marks.splice(markIdx, 1);
   const last = entry.marks[entry.marks.length - 1];
   if (last) { entry.result = last.result; entry.note = last.note; entry.sourceFile = last.sourceFile; entry.page = last.page; }
+  await _persistCellMarks(ref, ai, fi);
   renderAnalysisResultsGrid(ref);
   return true;
 }
@@ -29440,7 +29516,7 @@ async function _syncOverrideToAnnotatedFiles(ref, attributeIndex, sampleRowIndex
   const firstMark = (match.marks && match.marks[0]) || {};
   const syntheticMark = {
     result: overrideResult,
-    note: `[Overridden by ${userName}]${overrideNote ? ' ' + overrideNote : ''} — AI originally found: ${aiSummary}`,
+    note: _ovShownNote(overrideNote, match.marks, match),
     sourceFile: firstMark.sourceFile || match.sourceFile || originalNames[0],
     page: firstMark.page || match.page || 1,
     paragraph: firstMark.paragraph || match.paragraph || (attributeIndex + 1),
@@ -29720,6 +29796,7 @@ async function _placeManualTickMark(ref, ai, fi, result, note, evidence, rationa
   entry.paragraph  = mark.paragraph;
 
   await _postOverride(ref, ai, fi, result, note, rationale);
+  await _persistCellMarks(ref, ai, fi);
 
   try {
     const jobs = [];
@@ -37122,6 +37199,14 @@ function _fnvHex(payload) {
 
 // The Testwork results as the grid shows them now: every reviewer override applied the same way the single-cell
 // "sync to annotated files" step applies one (the override becomes the cell's one mark, noting what the AI found).
+// The text a PDF shows for an overridden tick mark: just the explanation. The reviewer's own words when there are any
+// (without the "Evidenced by" line the override note carries), otherwise the explanation the system wrote.
+function _ovShownNote(overrideNote, aiMarks, r) {
+  const own = String(overrideNote || '').replace(/^Evidenced by:[^\n]*(\n|$)/, '').trim();
+  if (own) return own;
+  const ai = (aiMarks && aiMarks.length ? aiMarks.map(m => m && m.note) : [r && r.note]).filter(Boolean).join('; ');
+  return ai;
+}
 function _effectiveWpResultsAll(ref) {
   const wpResults = _wpAnalysisResults[ref] || [];
   const attributes = (wpTestAttributes[ref] || []).filter(a => a.title);
@@ -37144,7 +37229,7 @@ function _effectiveWpResultsAll(ref) {
         if (out[lastIdx].result !== row.override_result) out[lastIdx] = { ...out[lastIdx], result: row.override_result, overridden: true };
         if (rest.length) {
           const aiSum0 = rest.map(m => `${m.result}${m.note ? ' - ' + m.note : ''}`).join('; '), f0 = rest[0] || {};
-          out.unshift({ result: row.override_result, note: `[Overridden by ${row.overridden_by || 'a reviewer'}]${row.override_note ? ' ' + row.override_note : ''} — AI originally found: ${aiSum0}`,
+          out.unshift({ result: row.override_result, note: _ovShownNote(row.override_note, rest, r),
             sourceFile: f0.sourceFile || r.sourceFile || '', page: f0.page || r.page || 1, paragraph: f0.paragraph || r.paragraph || (ai + 1), overridden: true });
         }
         return { ...r, marks: out };
@@ -37152,7 +37237,7 @@ function _effectiveWpResultsAll(ref) {
       const orig = (r.marks && r.marks.length) ? r.marks : null;
       const aiSummary = orig ? orig.map(m => `${m.result}${m.note ? ' - ' + m.note : ''}`).join('; ') : `${r.result || 'error'}${r.note ? ' - ' + r.note : ''}`;
       const first = (orig && orig[0]) || {};
-      const syn = { result: row.override_result, note: `[Overridden by ${row.overridden_by || 'a reviewer'}]${row.override_note ? ' ' + row.override_note : ''} — AI originally found: ${aiSummary}`,
+      const syn = { result: row.override_result, note: _ovShownNote(row.override_note, orig, r),
         sourceFile: first.sourceFile || r.sourceFile || '', page: first.page || r.page || 1, paragraph: first.paragraph || r.paragraph || (ai + 1), overridden: true };
       return { ...r, marks: [syn] };
     });
@@ -44729,6 +44814,7 @@ function _openAttrResultsModal(ref, attributeIndex, attrRefLabel, attrTitle, onl
     }
     overlay.remove();
     if (currentAttrWPRef === ref) renderTestAttributes(ref);
+    if (entries.length) { try { await _rvRefreshOpenViewer(ref); } catch (e) {} }
   };
   overlay.addEventListener('mousedown', ev => { if (ev.target === overlay) closeModal(); });
 

@@ -6739,6 +6739,17 @@ app.post('/api/workpapers/:ref/attribute-sample-results/bulk', async (req, res) 
       const attributeIndex = Number(r.attributeIndex);
       const sampleRowIndex = Number(r.sampleRowIndex);
       if (!Number.isInteger(attributeIndex) || !Number.isInteger(sampleRowIndex)) continue;
+      if (r.marksOnly) { // tick marks only (placed, edited or deleted in the reviewer): leave the AI's result and explanation alone
+        await pool.query(
+          `INSERT INTO attribute_sample_results (tenant_id, workpaper_ref, attribute_index, sample_row_index, ai_marks, updated_at)
+           VALUES ($1,$2,$3,$4,$5,NOW())
+           ON CONFLICT (tenant_id, workpaper_ref, attribute_index, sample_row_index)
+           DO UPDATE SET ai_marks=$5, updated_at=NOW()`,
+          [req.currentTenantId, req.params.ref, attributeIndex, sampleRowIndex, JSON.stringify(r.marks || [])]
+        );
+        saved++;
+        continue;
+      }
       await pool.query(
         `INSERT INTO attribute_sample_results
            (tenant_id, workpaper_ref, attribute_index, sample_row_index, ai_result, ai_marks, ai_note, ai_updated_at, updated_at)
