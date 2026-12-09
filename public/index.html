@@ -4205,6 +4205,7 @@ Testwork Grid" to build a blank grid and record each result yourself.
             <span><strong>FF</strong> — Audit annotations are the Acrobat fillable form fields</span>
             <span><strong>SN</strong> — Audit annotations are sticky-note comments</span>
             <i class="ti ti-help-circle wf-help-icon" data-help-topic="sampleFileTypeDetails" onclick="event.stopPropagation();_toggleHelpPopup(this)" title="Click to explain these file types in more detail" style="cursor:pointer;color:var(--text-tertiary);font-size:15px;vertical-align:-2px"></i>
+            <span id="fail-noitem-chip" style="margin-left:auto;display:inline-flex;align-items:center"></span>
           </div>
         </div><!-- /sect-analyze -->
 
@@ -6032,7 +6033,7 @@ Testwork Grid" to build a blank grid and record each result yourself.
             <label class="analysis-opt-row"><input type="checkbox" id="aopt-narrative" class="analysis-opt-cb" onchange="_updateAnalysisOptionsSummary()"><span class="analysis-opt-label">Process / Control Narrative description</span><i id="aopt-narrative-dot" class="ti ti-circle-check" style="display:none;color:#16a34a;font-size:12px;margin-left:5px" title="Data available for this workpaper"></i></label>
             <label class="analysis-opt-row"><input type="checkbox" id="aopt-narrative-file" class="analysis-opt-cb" onchange="_updateAnalysisOptionsSummary()"><span class="analysis-opt-label">Process / Control Narrative attachment</span><i id="aopt-narrative-file-dot" class="ti ti-circle-check" style="display:none;color:#16a34a;font-size:12px;margin-left:5px" title="Data available for this workpaper"></i></label>
             <label class="analysis-opt-row"><input type="checkbox" id="aopt-testdesc" class="analysis-opt-cb" onchange="_updateAnalysisOptionsSummary()"><span class="analysis-opt-label">Test Description</span><i id="aopt-testdesc-dot" class="ti ti-circle-check" style="display:none;color:#16a34a;font-size:12px;margin-left:5px" title="Data available for this workpaper"></i></label>
-            <label class="analysis-opt-row"><input type="checkbox" id="aopt-attrdetails" class="analysis-opt-cb" onchange="_updateAnalysisOptionsSummary()"><span class="analysis-opt-label">Test Attribute Details <span style="font-size:9px;color:var(--text-tertiary);font-weight:400">(description, additional info, pass &amp; fail criteria)</span></span><i id="aopt-attrdetails-dot" class="ti ti-circle-check" style="display:none;color:#16a34a;font-size:12px;margin-left:5px" title="Data available for this workpaper"></i></label>
+            <label class="analysis-opt-row"><input type="checkbox" id="aopt-attrdetails" class="analysis-opt-cb" onchange="_updateAnalysisOptionsSummary()"><span class="analysis-opt-label">Test Attributes <span style="font-size:9px;color:var(--text-tertiary);font-weight:400">(description, additional info, pass &amp; fail criteria)</span></span><i id="aopt-attrdetails-dot" class="ti ti-circle-check" style="display:none;color:#16a34a;font-size:12px;margin-left:5px" title="Data available for this workpaper"></i></label>
           </div>
         </div>
 
@@ -12996,7 +12997,7 @@ function _openCellPicker(ref, initial, title, onOk, opts) {
         <button class="btn-s cp-fail" style="font-size:11px">Select all Fail cells</button>
         <button class="btn-s cp-pass" style="font-size:11px">Select all Pass cells</button>
         <button class="btn-s cp-clear" style="font-size:11px">Clear (no cells)</button>
-        <span style="font-size:10.5px;color:var(--text-tertiary);align-self:center">Click a cell to toggle it; Shift+click for a block; click a row or column label for the whole line.</span></div>
+        <span style="font-size:10.5px;color:var(--text-tertiary);align-self:center">(Ctrl+click) or (Shift+click) to select multiple cells.</span></div>
       <div style="overflow:auto;flex:1;user-select:none"><div style="display:flex;position:sticky;top:0;background:var(--bg-secondary);border-bottom:1px solid var(--border-light);z-index:1"><div style="width:150px;min-width:150px;border-right:0.5px solid var(--border-light)"></div>${head}</div>${rows}</div>
       <div style="padding:12px 18px;border-top:0.5px solid var(--border-light);display:flex;justify-content:flex-end;gap:8px"><button class="btn-s cp-cancel">Cancel</button><button class="btn-p cp-ok">OK</button></div>`;
     modal.querySelector('.cp-cancel').onclick = close;
@@ -15437,7 +15438,9 @@ function renderExceptionsToolbar(ref) {
   const failChip = failNoItem.length
     ? `<button class="btn-s" style="font-size:11px;color:#b45309;border-color:#fcd34d;background:#fffbeb" title="Click to select these cells in the Testwork Grid" onclick="_selectFailNoItem('${ref}')"><i class="ti ti-alert-triangle"></i> ${failNoItem.length} failed cell${failNoItem.length !== 1 ? 's' : ''} ha${failNoItem.length !== 1 ? 've' : 's'} no linked exception, finding or recommendation</button>`
     : '';
-  toolbar.innerHTML = failChip + deleteBtn +
+  const chipHost = document.getElementById('fail-noitem-chip'); // sits at the right end of the Testwork Grid legend
+  if (chipHost) chipHost.innerHTML = failChip;
+  toolbar.innerHTML = (chipHost ? '' : failChip) + deleteBtn +
     `<button class="btn-s" style="font-size:11px;padding:4px 10px" onclick="exportExceptions()"><i class="ti ti-download"></i>Export exceptions</button>` +
     `<button class="btn-p" style="font-size:11px;padding:4px 10px" onclick="addGridItem()"><i class="ti ti-plus"></i>Add</button>`;
 }
@@ -16004,14 +16007,14 @@ async function _rvReloadViewer(ref, openName, src, page, nx, ny, ai) {
 
 // The modal for a new tick mark / general comment, or for editing a general comment (opts.comment).
 function _rvOpenTickModal(opts) {
-  const ref = opts.ref, src = opts.src, editing = opts.comment || null;
+  const ref = opts.ref, src = opts.src, editing = opts.comment || null, tk = opts.tick || null;
   if (!ref || !_guardWpEdit(ref)) return;
   const attrs = (wpTestAttributes[ref] || []).filter(a => a.title);
   const rows = _wpAnalysisResults[ref] || [];
   const nSamples = Math.max(rows.length, ((wpSampleData[ref] || {}).rows || []).length);
   const sampleLabel = i => (rows[i] && rows[i].sampleDesc) || 'Sample ' + (i + 1);
   const cites = []; for (let i = 0; i < rows.length; i++) if ((rows[i].results || []).some(x => x.sourceFile === src || (x.marks || []).some(m => m && m.sourceFile === src))) cites.push(i);
-  const page = editing ? editing.page : opts.page, nx = editing ? editing.nx : opts.nx, ny = editing ? editing.ny : opts.ny;
+  const page = editing ? editing.page : (tk ? tk.page : opts.page), nx = editing ? editing.nx : (tk ? tk.nx : opts.nx), ny = editing ? editing.ny : (tk ? tk.ny : opts.ny);
   let ai = editing && editing.attributeIndex != null ? editing.attributeIndex : '';
   if (!editing && _currentAnnotationAttrIndex != null) { // the attribute chosen in the viewer header (its list includes untitled ones, this one does not)
     const ha = (wpTestAttributes[ref] || [])[_currentAnnotationAttrIndex], k = ha ? attrs.indexOf(ha) : -1;
@@ -16019,6 +16022,11 @@ function _rvOpenTickModal(opts) {
   }
   let fi = editing ? (editing.sampleRowIndex != null ? editing.sampleRowIndex : '') : (cites.length === 1 ? cites[0] : '');
   let result = 'pass', staged = [], text = editing ? editing.text : '', rationale = '';
+  if (tk) { // editing a tick mark that is already on the page: its cell is fixed, its result and explanation can change
+    ai = tk.ai; fi = tk.fi;
+    const mk = (((rows[fi] || {}).results || []).find(r => r.title === (attrs[ai] || {}).title) || {}).marks;
+    const m0 = mk && mk[tk.markIdx]; if (m0) { result = m0.result || 'pass'; text = m0.note || ''; }
+  }
   document.querySelectorAll('.rv-tick-overlay').forEach(x => x.remove());
   const ov = document.createElement('div');
   ov.className = 'rv-tick-overlay';
@@ -16032,13 +16040,13 @@ function _rvOpenTickModal(opts) {
     const full = ai !== '' && fi !== '', cur = curFor(), changing = full && cur && cur !== result;
     const btn = (on, col) => `border:1px solid ${on ? col : 'rgba(0,0,0,0.2)'};background:${on ? col : '#fff'};color:${on ? '#fff' : '#374151'}`;
     ov.innerHTML = `<div class="rvt-panel" style="background:var(--bg-primary);border-radius:var(--radius-lg);width:min(540px,94vw);max-height:90vh;display:flex;flex-direction:column;box-shadow:0 10px 40px rgba(0,0,0,0.3);position:relative;resize:both;overflow:hidden;min-width:380px;min-height:300px;max-width:98vw">
-      <div class="rvt-drag" title="Drag to move" style="background:var(--wf-navy);color:#fff;padding:14px 18px;border-radius:var(--radius-lg) var(--radius-lg) 0 0;font-size:13px;font-weight:600;cursor:move;user-select:none;flex-shrink:0">${editing ? 'Edit general comment' : 'Add tick mark'} <span style="font-weight:400;opacity:.75">— ${escHtml(src)}, page ${page}</span></div>
+      <div class="rvt-drag" title="Drag to move" style="background:var(--wf-navy);color:#fff;padding:14px 18px;border-radius:var(--radius-lg) var(--radius-lg) 0 0;font-size:13px;font-weight:600;cursor:move;user-select:none;flex-shrink:0">${tk ? 'Edit tick mark' : editing ? 'Edit general comment' : 'Add tick mark'} <span style="font-weight:400;opacity:.75">— ${escHtml(src)}, page ${page}</span></div>
       <div style="padding:14px 18px;overflow-y:auto;flex:1;min-height:0;font-size:12.5px;display:flex;flex-direction:column;gap:10px">
         <div style="display:flex;flex-direction:column;gap:10px">
           <label style="display:flex;flex-direction:column;gap:3px"><span style="font-size:10px;text-transform:uppercase;letter-spacing:.3px;color:var(--text-tertiary)">Attribute</span>
-            <select class="rvt-attr" style="width:100%;font-size:12px;padding:5px;border:1px solid rgba(0,0,0,0.2);border-radius:4px"><option value="">— None —</option>${attrs.map((a, i) => `<option value="${i}" ${String(ai) === String(i) ? 'selected' : ''}>${escHtml((a.attrRef || a.num ? (a.attrRef || a.num) + '. ' : '') + a.title)}</option>`).join('')}</select></label>
+            <select class="rvt-attr" ${tk ? 'disabled' : ''} style="width:100%;font-size:12px;padding:5px;border:1px solid rgba(0,0,0,0.2);border-radius:4px"><option value="">— None —</option>${attrs.map((a, i) => `<option value="${i}" ${String(ai) === String(i) ? 'selected' : ''}>${escHtml((a.attrRef || a.num ? (a.attrRef || a.num) + '. ' : '') + a.title)}</option>`).join('')}</select></label>
           <label style="display:flex;flex-direction:column;gap:3px"><span style="font-size:10px;text-transform:uppercase;letter-spacing:.3px;color:var(--text-tertiary)">Sample</span>
-            <select class="rvt-samp" style="width:100%;font-size:12px;padding:5px;border:1px solid rgba(0,0,0,0.2);border-radius:4px"><option value="">— None —</option>${Array.from({ length: nSamples }, (_, i) => `<option value="${i}" ${String(fi) === String(i) ? 'selected' : ''}>${escHtml(sampleLabel(i))}${cites.includes(i) ? '  (cites this file)' : ''}</option>`).join('')}</select></label>
+            <select class="rvt-samp" ${tk ? 'disabled' : ''} style="width:100%;font-size:12px;padding:5px;border:1px solid rgba(0,0,0,0.2);border-radius:4px"><option value="">— None —</option>${Array.from({ length: nSamples }, (_, i) => `<option value="${i}" ${String(fi) === String(i) ? 'selected' : ''}>${escHtml(sampleLabel(i))}${cites.includes(i) ? '  (cites this file)' : ''}</option>`).join('')}</select></label>
         </div>
         ${full ? '' : `<div style="padding:7px 10px;border:0.5px solid #fcd34d;background:#fffbeb;border-radius:6px;font-size:11.5px;color:#b45309"><strong>General comment.</strong> Without both an attribute and a sample this is saved as a general comment: no pass/fail, and it is not in the Testwork Grid or the Testwork file. An attribute or sample you pick is kept as a label only; it is not tied to a grid cell. You can still link an exception, finding or recommendation, tied to this file and page instead of a cell.</div>`}
         <div style="${full ? '' : 'opacity:.45;pointer-events:none'}"><div style="font-size:10px;text-transform:uppercase;letter-spacing:.3px;color:var(--text-tertiary);margin-bottom:3px">Pass / fail</div>
@@ -16052,8 +16060,8 @@ function _rvOpenTickModal(opts) {
           ${staged.length ? `<div style="font-size:10.5px;color:var(--text-tertiary);margin-top:4px">${full ? 'Linked to the grid cell when you click Add tick mark.' : 'Linked to this file and page when you save.'}</div>` : ''}</div>
       </div>
       <div style="display:flex;gap:8px;align-items:center;padding:12px 26px 20px 18px;border-top:0.5px solid var(--border-light);flex-shrink:0">
-        ${editing ? '<button class="btn-s rvt-del" style="font-size:12px;color:#b91c1c">Delete comment</button>' : ''}<span style="flex:1"></span>
-        <button class="btn-s rvt-cancel" style="font-size:12px">Cancel</button><button class="btn-p rvt-ok" style="font-size:12px">${full ? 'Add tick mark' : (editing ? 'Save comment' : 'Add comment')}</button></div></div>`;
+        ${editing || tk ? `<button class="btn-s rvt-del" style="font-size:12px;color:#b91c1c">${tk ? 'Delete tick mark' : 'Delete comment'}</button>` : ''}<span style="flex:1"></span>
+        <button class="btn-s rvt-cancel" style="font-size:12px">Cancel</button><button class="btn-p rvt-ok" style="font-size:12px">${tk ? 'Save tick mark' : full ? 'Add tick mark' : (editing ? 'Save comment' : 'Add comment')}</button></div></div>`;
     _rvWireModalGeometry(ov);
     ov.querySelector('.rvt-attr').onchange = e => { grab(); ai = e.target.value === '' ? '' : Number(e.target.value); render(); };
     ov.querySelector('.rvt-samp').onchange = e => { grab(); fi = e.target.value === '' ? '' : Number(e.target.value); render(); };
@@ -16071,7 +16079,12 @@ function _rvOpenTickModal(opts) {
     ov.querySelectorAll('.rvt-unstage').forEach(b => b.onclick = () => { grab(); staged = staged.filter(i => i !== Number(b.dataset.i)); render(); });
     ov.querySelector('.rvt-cancel').onclick = close;
     const del = ov.querySelector('.rvt-del');
-    if (del) del.onclick = async () => { if (!confirm('Delete this comment?')) return; if (await _gcDelete(ref, editing.id)) { close(); _rvRenderCommentMarkers(); if (document.getElementById('wf-gc-window')) openGeneralComments(); } };
+    if (del && tk) del.onclick = async () => {
+      if (!confirm('Delete this tick mark? Its explanation is removed from every annotated copy. The cell keeps its pass/fail result.')) return;
+      close();
+      if (await _deletePlacedTickMark(ref, ai, fi, tk.markIdx)) { await _rvReloadViewer(ref, opts.openName, src, page, nx, ny, ai); _rvRenderCommentMarkers(); }
+    };
+    else if (del) del.onclick = async () => { if (!confirm('Delete this comment?')) return; if (await _gcDelete(ref, editing.id)) { close(); _rvRenderCommentMarkers(); if (document.getElementById('wf-gc-window')) openGeneralComments(); } };
     ov.querySelector('.rvt-ok').onclick = async () => {
       grab();
       const note = text.trim(), isFull = ai !== '' && fi !== '';
@@ -16091,7 +16104,8 @@ function _rvOpenTickModal(opts) {
       close();
       // Link the chosen items to this cell first, so the rebuilt PDFs already show them on the tick mark.
       if (staged.length) { const cl = [{ a: ai, s: fi }]; staged.forEach(k => { try { _addCellsToItem(ref, k, cl); } catch (e) {} }); try { renderExceptions(ref); } catch (e) {} }
-      const ok = await _placeManualTickMark(ref, ai, fi, result, note, { sourceFile: src, page, nx, ny }, (prev && prev !== result) ? rationale.trim() : '');
+      const ok = tk ? await _editPlacedTickMark(ref, ai, fi, tk.markIdx, result, note, (prev && prev !== result) ? rationale.trim() : '')
+                    : await _placeManualTickMark(ref, ai, fi, result, note, { sourceFile: src, page, nx, ny }, (prev && prev !== result) ? rationale.trim() : '');
       if (!ok) return;
       try { const ha = (wpTestAttributes[ref] || []).indexOf(attrs[ai]); if (ha >= 0) { _currentAnnotationAttrIndex = ha; _attrCurMark = null; _updateAttributeNavUI(); } } catch (e) {}
       if (editing) await _gcDelete(ref, editing.id); // a comment that gained an attribute and a sample became a tick mark
@@ -16124,6 +16138,88 @@ function _rvRenderCommentMarkers(tries) {
     m.addEventListener('click', e => { e.stopPropagation(); _rvOpenTickModal({ ref: _fpRef, src, comment: c }); });
     ov.appendChild(m);
   });
+}
+
+// ── Reviewer: tick marks on the form-field (ff) and sticky-note (sn) copies ──
+// The viewer draws a PDF page as a plain image, which leaves out the form fields and sticky notes those two copies keep
+// their tick marks in. So the marks are drawn here over the page from WaveFire's own data (where each was placed, its
+// result and explanation), and clicking one opens it for editing. Burned-in and Stamp copies already show their marks
+// and are left exactly as they are.
+function _rvTickLayerMarks(ref, src) {
+  const attrs = (wpTestAttributes[ref] || []).filter(a => a.title), out = [];
+  let eff = []; try { eff = _effectiveWpResultsAll(ref) || []; } catch (e) {}
+  const cellItems = (() => { try { return _buildCellItemIndex(ref); } catch (e) { return new Map(); } })();
+  (_wpAnalysisResults[ref] || []).forEach((fr, fi) => (fr.results || []).forEach(r => {
+    let gi = attrs.findIndex(a => a.title === r.title);
+    if (gi < 0) { const rl = (r.title || '').toLowerCase(); gi = attrs.findIndex(a => { const al = a.title.toLowerCase(); return rl.includes(al) || al.includes(rl); }); }
+    if (gi < 0) return;
+    const er = ((eff[fi] && eff[fi].results) || []).find(x => x.title === r.title) || r;
+    const raw = r.marks || [];
+    _annMarksOf(er).forEach(m => {
+      if (!m || m.sourceFile !== src) return;
+      const placed = m.nx != null;
+      const rawIdx = placed ? raw.findIndex(x => x && x.nx === m.nx && x.ny === m.ny && x.page === m.page && x.sourceFile === m.sourceFile) : -1;
+      const para = Math.max(1, m.paragraph || (gi + 1));
+      out.push({ fi, gi, title: r.title, ref: attrs[gi].attrRef || attrs[gi].num || String(gi + 1), page: Number(m.page) || 1,
+        nx: placed ? m.nx : 0.02, ny: placed ? m.ny : 1 - Math.min(0.92, (para + 1) / Math.max(attrs.length + 3, 10)),
+        result: m.result || '', note: m.note || '', placed, rawIdx, items: ((cellItems.get(gi + ':' + fi) || []).map(e => e.ref).filter(Boolean)) });
+    });
+  }));
+  return out;
+}
+function _rvRenderTickLayer(tries) {
+  const body = document.getElementById('file-preview-body'), ov = document.getElementById('pdf-ann-overlay');
+  if (!body || !ov || _fpBucket !== 'sample') return;
+  const entry = (inMemoryFiles[_fpRef]?.sample || [])[_fpIdx];
+  ov.querySelectorAll('.rv-tick-marker').forEach(m => m.remove());
+  if (!entry || !entry._annotatedFrom || !/_annotated_(ff|sn)(_|\.)/i.test(entry.name)) return;
+  const canvases = body.querySelectorAll('canvas.preview-page-canvas');
+  if (!canvases.length || !(parseInt(ov.style.height) > 0)) { if ((tries || 0) < 25) setTimeout(() => _rvRenderTickLayer((tries || 0) + 1), 200); return; }
+  const src = entry._annotatedFrom, orr = ov.getBoundingClientRect();
+  const COL = { pass: ['#16a34a', '✓'], pass_exception: ['#d97706', '!'], fail: ['#dc2626', '✗'], na: ['#6b7280', '–'] };
+  _rvTickLayerMarks(_fpRef, src).forEach(t => {
+    const cv = canvases[t.page - 1]; if (!cv) return;
+    const cr = cv.getBoundingClientRect(), [col, glyph] = COL[t.result] || ['#6b7280', '•'];
+    const left = cr.left - orr.left + t.nx * cr.width, top = cr.top - orr.top + (1 - t.ny) * cr.height;
+    const tag = t.items.length ? ' [' + t.items.join(', ') + ']' : '';
+    const el = document.createElement('div');
+    el.className = 'rv-tick-marker';
+    el.title = `${_rvResultLabel(t.result) || 'Tick mark'} — Attribute ${t.ref} ${t.title}${tag}\\n${t.note}\\n\\n${t.placed ? 'Click to edit' : 'Click to open this cell (position is approximate)'}`.replace(/\\n/g, '\n');
+    el.style.cssText = `position:absolute;left:${left}px;top:${top - 11}px;z-index:61;display:flex;align-items:flex-start;gap:4px;cursor:pointer;pointer-events:all !important;max-width:320px`;
+    el.innerHTML = `<span style="flex:none;width:22px;height:22px;border-radius:50%;background:${col};color:#fff;font:700 13px/22px sans-serif;text-align:center;box-shadow:0 1px 4px rgba(0,0,0,.35);${t.placed ? '' : 'outline:1.5px dashed #fff;outline-offset:-3px'}">${glyph}</span>` +
+      `<span style="background:rgba(255,255,255,.95);border:1px solid ${col};border-radius:4px;padding:1px 5px;font:10px/1.3 sans-serif;color:#222;max-height:46px;overflow:hidden">[${escHtml(t.ref)}]${escHtml(tag)} ${escHtml(t.note.slice(0, 110))}</span>`;
+    el.addEventListener('mousedown', e => e.stopPropagation());
+    el.addEventListener('click', e => {
+      e.stopPropagation();
+      if (t.placed && t.rawIdx >= 0) _rvOpenTickModal({ ref: _fpRef, src, openName: entry.name, tick: { ai: t.gi, fi: t.fi, markIdx: t.rawIdx, page: t.page, nx: t.nx, ny: t.ny } });
+      else { const a = (wpTestAttributes[_fpRef] || []).filter(x => x.title)[t.gi]; _openAttrResultsModal(_fpRef, t.gi, a.attrRef || a.num || String(t.gi + 1), a.title, t.fi); }
+    });
+    ov.appendChild(el);
+  });
+}
+// Change a tick mark that was placed by hand, in place: its result and explanation. The cell's own result follows the
+// newest mark, as everywhere else. The annotated copies are rebuilt by the caller.
+async function _editPlacedTickMark(ref, ai, fi, markIdx, result, note, rationale) {
+  if (!_guardWpEdit(ref)) return false;
+  const attr = (wpTestAttributes[ref] || []).filter(a => a.title)[ai];
+  const entry = attr && ((_wpAnalysisResults[ref] || [])[fi] || {}).results && _wpAnalysisResults[ref][fi].results.find(r => r.title === attr.title);
+  const mark = entry && (entry.marks || [])[markIdx];
+  if (!mark) return false;
+  mark.result = result; mark.note = note;
+  if (markIdx === entry.marks.length - 1) { entry.result = result; entry.note = note; await _postOverride(ref, ai, fi, result, note, rationale); }
+  renderAnalysisResultsGrid(ref);
+  return true;
+}
+async function _deletePlacedTickMark(ref, ai, fi, markIdx) {
+  if (!_guardWpEdit(ref)) return false;
+  const attr = (wpTestAttributes[ref] || []).filter(a => a.title)[ai];
+  const entry = attr && ((_wpAnalysisResults[ref] || [])[fi] || {}).results && _wpAnalysisResults[ref][fi].results.find(r => r.title === attr.title);
+  if (!entry || !(entry.marks || [])[markIdx]) return false;
+  entry.marks.splice(markIdx, 1);
+  const last = entry.marks[entry.marks.length - 1];
+  if (last) { entry.result = last.result; entry.note = last.note; entry.sourceFile = last.sourceFile; entry.page = last.page; }
+  renderAnalysisResultsGrid(ref);
+  return true;
 }
 
 // ── General Comments window (button under the Testwork Grid) ──
@@ -32203,7 +32299,7 @@ const _AOPT_FIELD_MAP = [
   ['narrative',     'aopt-narrative',      'Process / Control Narrative description'],
   ['narrativeFile', 'aopt-narrative-file', 'Process / Control Narrative attachment'],
   ['testDesc',      'aopt-testdesc',       'Test Description'],
-  ['attrDetails',   'aopt-attrdetails',    'Test Attribute Details'],
+  ['attrDetails',   'aopt-attrdetails',    'Test Attributes'],
 ];
 
 // Real, revised per direct correction — this was a live, dynamically
@@ -32215,7 +32311,14 @@ const _AOPT_FIELD_MAP = [
 // function (called on open and still wired to every checkbox's
 // onchange, which is now simply a harmless no-op re-render of the same
 // fixed text) so no other call site needs to change.
+// What the person ticked the last time they changed these boxes this session (null until they change one). Kept only in
+// memory: a new session (page load) starts again with Test Attributes alone.
+let _aoptSessionSel = null, _aoptApplying = false;
 function _updateAnalysisOptionsSummary() {
+  if (!_aoptApplying) { // a person ticked or unticked a box: remember the whole set for the next time Analyze opens
+    _aoptSessionSel = {};
+    _AOPT_FIELD_MAP.forEach(([key, id]) => { const cb = document.getElementById(id); if (cb) _aoptSessionSel[key] = !!cb.checked; });
+  }
   const el = document.getElementById('aopt-summary');
   if (!el) return;
   el.innerHTML = `<i class="ti ti-circle-check" style="color:#16a34a;font-size:12px;vertical-align:-1px"></i> means Wavefire already has data available for that item.`;
@@ -32236,10 +32339,12 @@ function openAnalysisOptionsDialog() {
     const cb  = document.getElementById(id);
     const dot = document.getElementById(id + '-dot');
     const hasData = !!avail[key];
-    if (cb)  cb.checked = hasData;
+    // Test Attributes alone to begin with; after that, whatever was ticked most recently this session.
+    if (cb)  cb.checked = _aoptSessionSel ? !!_aoptSessionSel[key] : (key === 'attrDetails');
     if (dot) dot.style.display = hasData ? 'inline' : 'none';
   });
-  _updateAnalysisOptionsSummary();
+  _aoptApplying = true;
+  try { _updateAnalysisOptionsSummary(); } finally { _aoptApplying = false; }
 
   // Real, new, per direct request — the confirmed annotation-type
   // selection design, matching the exact, same established pattern
@@ -35545,6 +35650,8 @@ Format: {"results":[{"title":"<exact attribute title as provided>","marks":[{"re
     _attachBtn.style.color        = '#fff';
     _attachBtn.style.borderColor  = '#1e40af';
     _attachBtn.disabled           = false;
+    _attachBtn.style.opacity      = '';
+    _attachBtn.style.cursor       = '';
     _attachBtn.innerHTML          = '<svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21.44 11.05l-9.19 9.19a6 6 0 0 1-8.49-8.49l9.19-9.19a4 4 0 0 1 5.66 5.66l-9.2 9.19a2 2 0 0 1-2.83-2.83l8.49-8.48"/></svg> Add to Current Workpaper Files in Wavefire';
   }
   // Show exception memo button if there are any exceptions/results
@@ -35794,7 +35901,7 @@ async function downloadTestGuidance() {
     [opts.narrative,     'narrative',     'Process / Control Narrative (text)'],
     [opts.narrativeFile, 'narrativeFile', 'Process / Control Narrative (attached file)'],
     [opts.testDesc,      'testDesc',      'Test Description'],
-    [opts.attrDesc,      'attrDetails',   'Test Attribute Details (description, additional info, pass & fail criteria)'],
+    [opts.attrDesc,      'attrDetails',   'Test Attributes (description, additional info, pass & fail criteria)'],
   ];
   optLabels.forEach(([checked, key, label]) => {
     if (!label) { lines.push(''); return; }
@@ -38014,7 +38121,10 @@ async function exportToXlsx(attachOnly = false) {
       const _as3 = document.getElementById('analysis-status'); if(_as3) _as3.textContent =
         'Added to Attached Workpaper Files.';
       const _ab = window._xlsxAuto ? null : document.getElementById('attach-xlsx-btn');
-      if (_ab) { _ab.innerHTML = '<i class="ti ti-check"></i> Added!'; _ab.disabled = true; }
+      if (_ab) { // keep the label; drop the blue and make it unpressable so it can't be added twice
+        _ab.disabled = true; _ab.style.background = ''; _ab.style.color = ''; _ab.style.borderColor = '';
+        _ab.style.opacity = '0.5'; _ab.style.cursor = 'not-allowed';
+      }
     };
 
     if (priorVersions.length) {
@@ -38257,7 +38367,7 @@ async function previewMemFile(ref, bucket, idx) {
 
     await renderPDFPreview(entry.file);
     setupAnnOverlay();
-    try { _rvSetAddTick(false); _rvRenderCommentMarkers(); } catch (e) {}
+    try { _rvSetAddTick(false); _rvRenderCommentMarkers(); _rvRenderTickLayer(); } catch (e) {}
 
     // If this is a sample file and we have analysis results OR stored annotations, place overlays
     if (bucket === 'sample' && entry._annotatedFrom) {
@@ -38530,6 +38640,7 @@ async function renderPDFPreview(file) {
         // carried-over selected attribute has no tick marks in this
         // specific file.
         _jumpToSelectedAttributeTick();
+        try { _rvRenderTickLayer(); _rvRenderCommentMarkers(); } catch (e) {}
       });
     });
 
