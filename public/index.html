@@ -4148,6 +4148,9 @@ to the facility name.  If not found return an empty cell</textarea>
             <button class="btn-s" onclick="openOverrideReport()" style="font-size:12px;padding:3px 10px" title="List every cell where the AI's result or explanation was overridden, with the rationale, who and when">
               <i class="ti ti-report"></i> Override Report
             </button>
+            <button class="btn-s" onclick="openGeneralComments()" style="font-size:12px;padding:3px 10px" title="Reviewer comments that are not tied to a grid cell">
+              <i class="ti ti-message"></i> General Comments
+            </button>
           </div>
         </div><!-- /sect-card analysis grid -->
 
@@ -5637,6 +5640,8 @@ Testwork Grid" to build a blank grid and record each result yourself.
           N/A
         </button>
         <!-- Right side -->
+        <div style="width:0.5px;height:20px;background:rgba(255,255,255,0.15);flex-shrink:0"></div>
+        <button id="ann-addtick-btn" onclick="_rvToggleAddTick()" title="Click, then click the page where the tick mark goes (Esc cancels)" style="font-size:11px;padding:3px 9px;border-radius:5px;border:0.5px solid rgba(255,255,255,0.25);cursor:pointer;background:rgba(255,255,255,0.1);color:#fff;font-weight:600;display:flex;align-items:center;gap:4px"><i class="ti ti-check"></i> Add tick mark</button>
         <div style="width:0.5px;height:20px;background:rgba(255,255,255,0.15);flex-shrink:0"></div>
         <button id="ann-undo-btn" onclick="undoAnnotation()" title="Nothing to undo" disabled="disabled" style="font-size:11px;padding:3px 8px;border-radius:5px;border:0.5px solid rgba(255,255,255,0.1);cursor:not-allowed;background:rgba(255,255,255,0.03);color:rgba(255,255,255,0.25);transition:all 0.15s">
           <i class="ti ti-arrow-back-up"></i>
@@ -10955,7 +10960,7 @@ async function _makeAcrobatAnnotatedCopyForEntries(ref, originalEntries, wpResul
       const now = new Date();
       const nowStr = now.toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' })
                    + ' at ' + now.toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit', hour12: true });
-      outBytes = await _appendEfrSummaryPage(null, outBytes, ref, origEntry.name, wpResults);
+      outBytes = await _appendEfrSummaryPage(null, outBytes, ref, origEntry.name, wpResults, 'sn');
       const acrobatFile = new File([outBytes], acrobatName, { type: 'application/pdf' });
       const acrobatEntry = {
         file: acrobatFile,
@@ -11189,7 +11194,7 @@ async function _autoTickCommentFilesAfterAnalyze(ref, wpResultsOverride, onlyEnt
       const now = new Date();
       const nowStr = now.toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' })
                    + ' at ' + now.toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit', hour12: true });
-      outBytes = await _appendEfrSummaryPage(PDFLib, outBytes, ref, origEntry.name, wpResults);
+      outBytes = await _appendEfrSummaryPage(PDFLib, outBytes, ref, origEntry.name, wpResults, 'mn');
       const tickCommentFile = new File([outBytes], tickCommentName, { type: 'application/pdf' });
       const tickCommentEntry = {
         file: tickCommentFile,
@@ -15729,6 +15734,284 @@ function _overrideReportAoa(ref) {
   });
   return out;
 }
+// ── General comments and the Reviewer's "Add tick mark" tool ───────────────────────────────────────────────────────
+// A tick mark placed in the Reviewer needs both an attribute and a sample: it is saved through the same path as a manual
+// tick mark placed from the Testwork Grid, so the grid, the results file, exceptions and every annotated PDF follow.
+// Without both it is a "general comment": stored on the server, drawn into every annotated PDF, shown in the General
+// Comments window, and never part of the grid, the results file or the exceptions grid.
+const _generalComments = {}; // ref -> [{ id, file, page, nx, ny, text, attributeIndex, sampleRowIndex, createdBy, createdAt, updatedBy, updatedAt }]
+const _gcNewId = () => 'gc_' + Date.now().toString(36) + Math.random().toString(36).slice(2, 7);
+async function _loadGeneralComments(ref) {
+  try {
+    const r = await fetch('/api/workpapers/' + encodeURIComponent(ref) + '/general-comments');
+    if (r.ok) _generalComments[ref] = await r.json();
+  } catch (e) { console.warn('[GeneralComments] load failed:', e.message); }
+  return _generalComments[ref] || [];
+}
+const _gcForSource = (ref, src) => (_generalComments[ref] || []).filter(c => c.file === src);
+async function _gcSave(ref, c) {
+  try {
+    const r = await fetch('/api/workpapers/' + encodeURIComponent(ref) + '/general-comments/' + encodeURIComponent(c.id), {
+      method: 'PUT', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ file: c.file, page: c.page, nx: c.nx, ny: c.ny, text: c.text, attributeIndex: c.attributeIndex, sampleRowIndex: c.sampleRowIndex }) });
+    if (!r.ok) throw new Error('HTTP ' + r.status);
+    const row = await r.json();
+    const list = _generalComments[ref] || (_generalComments[ref] = []);
+    const i = list.findIndex(x => x.id === row.id);
+    if (i >= 0) list[i] = row; else list.push(row);
+    try { logEvent(ref, `General comment ${i >= 0 ? 'edited' : 'added'} on ${c.file}, page ${c.page}`); } catch (e) {}
+    try { _annKick(ref, true); } catch (e) {}
+    return row;
+  } catch (e) { alert('Could not save the comment: ' + e.message); return null; }
+}
+async function _gcDelete(ref, id) {
+  try {
+    const r = await fetch('/api/workpapers/' + encodeURIComponent(ref) + '/general-comments/' + encodeURIComponent(id), { method: 'DELETE' });
+    if (!r.ok) throw new Error('HTTP ' + r.status);
+    const old = (_generalComments[ref] || []).find(x => x.id === id);
+    _generalComments[ref] = (_generalComments[ref] || []).filter(x => x.id !== id);
+    try { logEvent(ref, `General comment deleted from ${old ? old.file + ', page ' + old.page : 'a sample file'}`); } catch (e) {}
+    try { _annKick(ref, true); } catch (e) {}
+    return true;
+  } catch (e) { alert('Could not delete the comment: ' + e.message); return false; }
+}
+// Writes this source file's general comments into one generated PDF. A burned-in file gets a visible box on the page; every
+// other style gets a sticky note by the same author as the tick marks ("Wavefire"), whose text starts with "General comment:"
+// so the reconcile step never mistakes it for a tick mark.
+async function _drawGeneralComments(PDFLib, bytes, ref, src, mech) {
+  const list = _gcForSource(ref, src);
+  if (!list.length) return bytes;
+  try {
+    PDFLib = PDFLib || await loadPdfLib();
+    const { PDFDocument, StandardFonts, rgb, PDFName, PDFString, PDFDict } = PDFLib;
+    const doc = await PDFDocument.load(bytes, { ignoreEncryption: true });
+    const font = await doc.embedFont(StandardFonts.Helvetica);
+    const pages = doc.getPages();
+    list.forEach(c => {
+      const page = pages[Math.max(0, Math.min(pages.length - 1, (Number(c.page) || 1) - 1))];
+      if (!page) return;
+      const { width: W, height: H } = page.getSize();
+      const x = Math.max(8, Math.min(W - 40, (c.nx != null ? c.nx : 0.05) * W));
+      const y = Math.max(30, Math.min(H - 8, (c.ny != null ? c.ny : 0.9) * H));
+      const text = 'General comment: ' + _pdfSafe(c.text);
+      if (mech === 'bi') {
+        const size = 8, maxW = Math.max(80, Math.min(220, W - x - 12)), lines = [];
+        let line = '';
+        text.split(/\s+/).filter(Boolean).forEach(w => {
+          const t = line ? line + ' ' + w : w;
+          if (font.widthOfTextAtSize(t, size) <= maxW) { line = t; } else { if (line) lines.push(line); line = w; }
+        });
+        if (line) lines.push(line);
+        const h = lines.length * (size + 2) + 6;
+        page.drawRectangle({ x, y: y - h, width: maxW + 8, height: h, color: rgb(1, 0.97, 0.78), borderColor: rgb(0.85, 0.65, 0.1), borderWidth: 0.6 });
+        lines.forEach((ln, i) => page.drawText(ln, { x: x + 4, y: y - 8 - i * (size + 2), size, font, color: rgb(0.2, 0.2, 0.2) }));
+      } else {
+        const ctx = doc.context, d = PDFDict.withContext(ctx);
+        d.set(PDFName.of('Type'), PDFName.of('Annot'));
+        d.set(PDFName.of('Subtype'), PDFName.of('Text'));
+        d.set(PDFName.of('Rect'), ctx.obj([x, y - 20, x + 20, y]));
+        d.set(PDFName.of('Contents'), PDFString.of(text));
+        d.set(PDFName.of('T'), PDFString.of('Wavefire'));
+        d.set(PDFName.of('Subj'), PDFString.of('General comment'));
+        d.set(PDFName.of('Name'), PDFName.of('Comment'));
+        d.set(PDFName.of('C'), ctx.obj([1, 0.85, 0.2]));
+        d.set(PDFName.of('F'), PDFLib.PDFNumber.of(4));
+        const r = ctx.register(d);
+        const ex = page.node.lookup(PDFName.of('Annots'));
+        if (ex) ex.push(r); else page.node.set(PDFName.of('Annots'), ctx.obj([r]));
+      }
+    });
+    return await doc.save();
+  } catch (e) { console.warn('[GeneralComments] could not draw into the PDF:', e.message); return bytes; }
+}
+
+// ── Reviewer: Add tick mark tool ──
+let _rvAddTickArmed = false;
+const _RV_CHECK_CURSOR = `url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='28' height='28'><path d='M4 15 L11 22 L24 6' fill='none' stroke='white' stroke-width='6' stroke-linecap='round' stroke-linejoin='round'/><path d='M4 15 L11 22 L24 6' fill='none' stroke='%2316a34a' stroke-width='3.5' stroke-linecap='round' stroke-linejoin='round'/></svg>") 6 24, crosshair`;
+function _rvSetAddTick(on) {
+  _rvAddTickArmed = !!on;
+  const body = document.getElementById('file-preview-body'), btn = document.getElementById('ann-addtick-btn');
+  if (body) body.style.cursor = _rvAddTickArmed ? _RV_CHECK_CURSOR : '';
+  if (btn) { btn.style.background = _rvAddTickArmed ? '#16a34a' : 'rgba(255,255,255,0.1)'; btn.style.borderColor = _rvAddTickArmed ? '#16a34a' : 'rgba(255,255,255,0.25)'; }
+}
+function _rvToggleAddTick() {
+  if (!_fpRef || _fpBucket !== 'sample') { alert('Open a sample file to add a tick mark.'); return; }
+  if (!_guardWpEdit(_fpRef)) return;
+  _rvSetAddTick(!_rvAddTickArmed);
+}
+document.addEventListener('keydown', e => { if (e.key === 'Escape' && _rvAddTickArmed) _rvSetAddTick(false); });
+document.addEventListener('click', e => {
+  if (!_rvAddTickArmed) return;
+  const body = document.getElementById('file-preview-body');
+  if (!body || !body.contains(e.target)) return;
+  e.preventDefault(); e.stopImmediatePropagation();
+  const pageCount = Math.max(1, previewTotalPages || 1), pageH = body.scrollHeight / pageCount, br = body.getBoundingClientRect();
+  const clickY = body.scrollTop + (e.clientY - br.top);
+  const page = Math.max(1, Math.min(pageCount, Math.floor(clickY / pageH) + 1));
+  const ny = Math.max(0.02, Math.min(0.98, 1 - ((clickY - (page - 1) * pageH) / pageH)));
+  const cv = body.querySelector('canvas'), cr = cv ? cv.getBoundingClientRect() : null;
+  const pw = cr ? cr.width : body.clientWidth, pl = cr ? cr.left : br.left;
+  const nx = Math.max(0.01, Math.min(0.95, (e.clientX - pl) / pw));
+  const entry = (inMemoryFiles[_fpRef]?.sample || [])[_fpIdx];
+  _rvSetAddTick(false);
+  _rvOpenTickModal({ ref: _fpRef, src: entry ? (entry._annotatedFrom || entry.name) : '', page, nx, ny });
+}, true);
+
+// The modal for a new tick mark / general comment, or for editing a general comment (opts.comment).
+function _rvOpenTickModal(opts) {
+  const ref = opts.ref, src = opts.src, editing = opts.comment || null;
+  if (!ref || !_guardWpEdit(ref)) return;
+  const attrs = (wpTestAttributes[ref] || []).filter(a => a.title);
+  const rows = _wpAnalysisResults[ref] || [];
+  const nSamples = Math.max(rows.length, ((wpSampleData[ref] || {}).rows || []).length);
+  const sampleLabel = i => (rows[i] && rows[i].sampleDesc) || 'Sample ' + (i + 1);
+  const cites = []; for (let i = 0; i < rows.length; i++) if ((rows[i].results || []).some(x => x.sourceFile === src || (x.marks || []).some(m => m && m.sourceFile === src))) cites.push(i);
+  const page = editing ? editing.page : opts.page, nx = editing ? editing.nx : opts.nx, ny = editing ? editing.ny : opts.ny;
+  let ai = editing && editing.attributeIndex != null ? editing.attributeIndex : '';
+  let fi = editing ? (editing.sampleRowIndex != null ? editing.sampleRowIndex : '') : (cites.length === 1 ? cites[0] : '');
+  let result = 'pass', link = 'none', text = editing ? editing.text : '', rationale = '';
+  document.querySelectorAll('.rv-tick-overlay').forEach(x => x.remove());
+  const ov = document.createElement('div');
+  ov.className = 'rv-tick-overlay';
+  ov.style.cssText = 'position:fixed;inset:0;background:rgba(0,0,0,0.45);z-index:10050;display:flex;align-items:center;justify-content:center';
+  document.body.appendChild(ov);
+  const close = () => ov.remove();
+  const RES = [['pass', 'Pass', '#16a34a'], ['pass_exception', 'Pass with Exception', '#d97706'], ['fail', 'Fail', '#dc2626'], ['na', 'N/A', '#6b7280']];
+  const curFor = () => { if (ai === '' || fi === '') return null; const s = _findOverrideFor(ref, ai, fi), a = attrs[ai], m = a ? ((rows[fi] && rows[fi].results) || []).find(r => r.title === a.title) : null; return (s && s.override_result) || (m && m.result) || null; };
+  const grab = () => { const t = ov.querySelector('.rvt-text'); if (t) text = t.value; const r = ov.querySelector('.rvt-rat'); if (r) rationale = r.value; };
+  const render = () => {
+    const full = ai !== '' && fi !== '', cur = curFor(), changing = full && cur && cur !== result;
+    const btn = (on, col) => `border:1px solid ${on ? col : 'rgba(0,0,0,0.2)'};background:${on ? col : '#fff'};color:${on ? '#fff' : '#374151'}`;
+    ov.innerHTML = `<div style="background:var(--bg-primary);border-radius:var(--radius-lg);width:min(540px,94vw);max-height:90vh;display:flex;flex-direction:column;box-shadow:0 10px 40px rgba(0,0,0,0.3)">
+      <div style="background:var(--wf-navy);color:#fff;padding:14px 18px;border-radius:var(--radius-lg) var(--radius-lg) 0 0;font-size:13px;font-weight:600">${editing ? 'Edit general comment' : 'Add tick mark'} <span style="font-weight:400;opacity:.75">— ${escHtml(src)}, page ${page}</span></div>
+      <div style="padding:14px 18px;overflow-y:auto;font-size:12.5px;display:flex;flex-direction:column;gap:10px">
+        <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px">
+          <label style="display:flex;flex-direction:column;gap:3px"><span style="font-size:10px;text-transform:uppercase;letter-spacing:.3px;color:var(--text-tertiary)">Attribute</span>
+            <select class="rvt-attr" style="font-size:12px;padding:5px;border:1px solid rgba(0,0,0,0.2);border-radius:4px"><option value="">— None —</option>${attrs.map((a, i) => `<option value="${i}" ${String(ai) === String(i) ? 'selected' : ''}>${escHtml((a.attrRef || a.num ? (a.attrRef || a.num) + '. ' : '') + a.title)}</option>`).join('')}</select></label>
+          <label style="display:flex;flex-direction:column;gap:3px"><span style="font-size:10px;text-transform:uppercase;letter-spacing:.3px;color:var(--text-tertiary)">Sample</span>
+            <select class="rvt-samp" style="font-size:12px;padding:5px;border:1px solid rgba(0,0,0,0.2);border-radius:4px"><option value="">— None —</option>${Array.from({ length: nSamples }, (_, i) => `<option value="${i}" ${String(fi) === String(i) ? 'selected' : ''}>${escHtml(sampleLabel(i))}${cites.includes(i) ? '  (cites this file)' : ''}</option>`).join('')}</select></label>
+        </div>
+        ${full ? '' : `<div style="padding:7px 10px;border:0.5px solid #fcd34d;background:#fffbeb;border-radius:6px;font-size:11.5px;color:#b45309"><strong>General comment.</strong> Without both an attribute and a sample this is saved as a general comment: no pass/fail, no exception, finding or recommendation links, and it is not in the Testwork Grid or the Testwork file. It is shown in the annotated PDFs and in the General Comments window.</div>`}
+        <div style="${full ? '' : 'opacity:.45;pointer-events:none'}"><div style="font-size:10px;text-transform:uppercase;letter-spacing:.3px;color:var(--text-tertiary);margin-bottom:3px">Pass / fail</div>
+          <div style="display:flex;gap:6px;flex-wrap:wrap">${RES.map(([k, l, c]) => `<button class="rvt-res" data-r="${k}" style="font-size:11.5px;font-weight:600;padding:4px 11px;border-radius:5px;cursor:pointer;${btn(full && result === k, c)}">${l}</button>`).join('')}</div></div>
+        <label style="display:flex;flex-direction:column;gap:3px"><span style="font-size:10px;text-transform:uppercase;letter-spacing:.3px;color:var(--text-tertiary)">${full ? 'Tick mark explanation' : 'Comment'}</span>
+          <textarea class="rvt-text" rows="4" placeholder="${full ? 'Tick mark explanation' : 'Comment text'}" style="font-size:12px;padding:6px 8px;border:1px solid rgba(0,0,0,0.2);border-radius:6px;font-family:inherit;resize:vertical">${escHtml(text)}</textarea></label>
+        ${changing ? `<label style="display:flex;flex-direction:column;gap:3px"><span style="font-size:10px;text-transform:uppercase;letter-spacing:.3px;color:var(--text-tertiary)">Rationale (optional): why is the existing pass/fail designation being overwritten?</span><textarea class="rvt-rat" rows="2" style="font-size:12px;padding:6px 8px;border:1px solid rgba(0,0,0,0.2);border-radius:6px;font-family:inherit;resize:vertical">${escHtml(rationale)}</textarea></label>` : ''}
+        <div style="${full ? '' : 'opacity:.45;pointer-events:none'}"><div style="font-size:10px;text-transform:uppercase;letter-spacing:.3px;color:var(--text-tertiary);margin-bottom:3px">Exceptions, findings and recommendations</div>
+          <div style="display:flex;gap:14px;flex-wrap:wrap;font-size:12px">${[['none', 'None'], ['existing', 'Link an existing item after saving'], ['new', 'Create a new item after saving']].map(([k, l]) => `<label style="display:flex;gap:4px;align-items:center;cursor:pointer"><input type="radio" name="rvt-link" class="rvt-link" value="${k}" ${link === k ? 'checked' : ''}> ${l}</label>`).join('')}</div></div>
+      </div>
+      <div style="display:flex;gap:8px;align-items:center;padding:12px 18px;border-top:0.5px solid var(--border-light)">
+        ${editing ? '<button class="btn-s rvt-del" style="font-size:12px;color:#b91c1c">Delete comment</button>' : ''}<span style="flex:1"></span>
+        <button class="btn-s rvt-cancel" style="font-size:12px">Cancel</button><button class="btn-p rvt-ok" style="font-size:12px">${full ? 'Add tick mark' : (editing ? 'Save comment' : 'Add comment')}</button></div></div>`;
+    ov.querySelector('.rvt-attr').onchange = e => { grab(); ai = e.target.value === '' ? '' : Number(e.target.value); render(); };
+    ov.querySelector('.rvt-samp').onchange = e => { grab(); fi = e.target.value === '' ? '' : Number(e.target.value); render(); };
+    ov.querySelectorAll('.rvt-res').forEach(b => b.onclick = () => { grab(); result = b.dataset.r; render(); });
+    ov.querySelectorAll('.rvt-link').forEach(r => r.onchange = () => { link = r.value; });
+    ov.querySelector('.rvt-cancel').onclick = close;
+    const del = ov.querySelector('.rvt-del');
+    if (del) del.onclick = async () => { if (!confirm('Delete this comment?')) return; if (await _gcDelete(ref, editing.id)) { close(); _rvRenderCommentMarkers(); if (document.getElementById('wf-gc-window')) openGeneralComments(); } };
+    ov.querySelector('.rvt-ok').onclick = async () => {
+      grab();
+      const note = text.trim(), isFull = ai !== '' && fi !== '';
+      if (!note) { alert(isFull ? 'Enter the tick mark explanation.' : 'Enter the comment text.'); return; }
+      if (!isFull) {
+        const row = await _gcSave(ref, { id: editing ? editing.id : _gcNewId(), file: src, page, nx, ny, text: note, attributeIndex: ai === '' ? null : ai, sampleRowIndex: fi === '' ? null : fi });
+        if (row) { close(); _rvRenderCommentMarkers(); if (document.getElementById('wf-gc-window')) openGeneralComments(); }
+        return;
+      }
+      const prev = curFor();
+      if (prev === 'fail' && result !== 'fail' && !(await _confirmFailToPass(ref, [{ ai, fi, target: result }]))) return;
+      close();
+      const ok = await _placeManualTickMark(ref, ai, fi, result, note, { sourceFile: src, page, nx, ny }, (prev && prev !== result) ? rationale.trim() : '');
+      if (!ok) return;
+      if (editing) await _gcDelete(ref, editing.id); // a comment that gained an attribute and a sample became a tick mark
+      _rvRenderCommentMarkers();
+      const cell = [{ a: ai, s: fi }];
+      if (link === 'existing') _openLinkToItemModal(ref, cell, () => { try { _annKick(ref, true); } catch (e) {} });
+      else if (link === 'new') { const it = await _openNewItemModal(ref, { cells: cell, name: attrs[ai].title, desc: note }); if (it) { try { _annKick(ref, true); } catch (e) {} } }
+      if (document.getElementById('wf-gc-window')) openGeneralComments();
+    };
+  };
+  render();
+}
+
+// Clickable markers for the general comments on the open file, so a comment can be opened and edited where it sits.
+function _rvRenderCommentMarkers(tries) {
+  const body = document.getElementById('file-preview-body'), ov = document.getElementById('pdf-ann-overlay');
+  if (!body || !ov || _fpBucket !== 'sample') return;
+  const entry = (inMemoryFiles[_fpRef]?.sample || [])[_fpIdx];
+  if (!entry) return;
+  const cv = body.querySelector('canvas');
+  if (!cv || !(parseInt(ov.style.height) > 0)) { if ((tries || 0) < 25) setTimeout(() => _rvRenderCommentMarkers((tries || 0) + 1), 200); return; }
+  ov.querySelectorAll('.rv-gc-marker').forEach(m => m.remove());
+  const src = entry._annotatedFrom || entry.name, pageCount = Math.max(1, previewTotalPages || 1), pageH = body.scrollHeight / pageCount;
+  const cr = cv.getBoundingClientRect(), br = body.getBoundingClientRect(), pageLeft = cr.left - br.left + body.scrollLeft, pw = cr.width;
+  _gcForSource(_fpRef, src).forEach(c => {
+    const m = document.createElement('div');
+    m.className = 'rv-gc-marker';
+    m.textContent = '💬';
+    m.title = 'General comment — click to edit:\n' + c.text;
+    m.style.cssText = `position:absolute;left:${pageLeft + (c.nx != null ? c.nx : 0.05) * pw}px;top:${((c.page || 1) - 1) * pageH + (1 - (c.ny != null ? c.ny : 0.9)) * pageH}px;z-index:60;cursor:pointer;font-size:16px;pointer-events:all !important;background:#fef3c7;border:1px solid #d97706;border-radius:4px;padding:0 3px;line-height:20px`;
+    m.addEventListener('mousedown', e => e.stopPropagation());
+    m.addEventListener('click', e => { e.stopPropagation(); _rvOpenTickModal({ ref: _fpRef, src, comment: c }); });
+    ov.appendChild(m);
+  });
+}
+
+// ── General Comments window (button under the Testwork Grid) ──
+async function openGeneralComments() {
+  const ref = (typeof getWPRef === 'function' ? getWPRef() : null) || currentAttrWPRef;
+  if (!ref) return;
+  document.getElementById('wf-gc-window')?.remove();
+  await _loadGeneralComments(ref);
+  const attrs = (wpTestAttributes[ref] || []).filter(a => a.title), rows = _wpAnalysisResults[ref] || [];
+  const aLabel = i => i == null ? '' : (attrs[i] ? ((attrs[i].attrRef || attrs[i].num) ? (attrs[i].attrRef || attrs[i].num) + '. ' : '') + attrs[i].title : 'Attribute ' + (i + 1));
+  const sLabel = i => i == null ? '' : ((rows[i] && rows[i].sampleDesc) || 'Sample ' + (i + 1));
+  const fmt = d => { try { return d ? new Date(d).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' }) : ''; } catch (e) { return ''; } };
+  const head = ['File', 'Page', 'Attribute', 'Sample', 'Comment', 'Added by', 'Date'];
+  const all = (_generalComments[ref] || []).slice();
+  const ov = document.createElement('div');
+  ov.id = 'wf-gc-window';
+  ov.style.cssText = 'position:fixed;inset:0;background:rgba(0,0,0,0.35);z-index:9000;display:flex;align-items:center;justify-content:center';
+  ov.innerHTML = `<div style="background:#fff;border-radius:10px;box-shadow:0 10px 40px rgba(0,0,0,0.3);width:min(1100px,calc(100vw - 40px));height:min(600px,calc(100vh - 60px));display:flex;flex-direction:column;font-size:12px">
+    <div style="display:flex;align-items:center;gap:10px;padding:12px 16px;border-bottom:0.5px solid var(--border-light)"><div style="font-size:14px;font-weight:600;flex:1">General Comments</div>
+      <input class="gc-q" placeholder="Search…" style="font-size:12px;padding:4px 8px;border:1px solid rgba(0,0,0,0.15);border-radius:4px;width:200px"><span class="gc-count" style="color:var(--text-tertiary)"></span></div>
+    <div class="gc-body" style="flex:1;overflow:auto"></div>
+    <div style="display:flex;gap:8px;justify-content:flex-end;padding:10px 16px;border-top:0.5px solid var(--border-light)"><button class="btn-s gc-dl" style="font-size:12px"><i class="ti ti-download"></i> Download (.xlsx)</button><button class="btn-p gc-close" style="font-size:12px">Close</button></div></div>`;
+  document.body.appendChild(ov);
+  const q = s => ov.querySelector(s);
+  const vis = () => { const t = q('.gc-q').value.trim().toLowerCase(); return all.filter(c => !t || [c.file, c.text, aLabel(c.attributeIndex), sLabel(c.sampleRowIndex), c.createdBy].join(' ').toLowerCase().includes(t)); };
+  const render = () => {
+    const list = vis();
+    q('.gc-count').textContent = `${list.length} of ${all.length}`;
+    q('.gc-body').innerHTML = !all.length ? '<div style="padding:24px;color:var(--text-tertiary)">No general comments yet. Add one in the Reviewer with Add tick mark, leaving the attribute or sample empty.</div>'
+      : `<table style="border-collapse:collapse;width:100%"><thead><tr>${head.map(h => `<th style="position:sticky;top:0;background:#f3f4f6;text-align:left;padding:6px 8px;border-bottom:1px solid var(--border-light);white-space:nowrap">${h}</th>`).join('')}<th style="position:sticky;top:0;background:#f3f4f6;border-bottom:1px solid var(--border-light)"></th></tr></thead><tbody>${list.map(c => `<tr>${[c.file, c.page, aLabel(c.attributeIndex), sLabel(c.sampleRowIndex), c.text, c.createdBy || '', fmt(c.createdAt)].map(v => `<td style="vertical-align:top;padding:6px 8px;border-bottom:0.5px solid var(--border-light);white-space:pre-wrap;max-width:320px">${escHtml(String(v == null ? '' : v))}</td>`).join('')}<td style="padding:6px 8px;border-bottom:0.5px solid var(--border-light);white-space:nowrap"><button class="btn-s gc-open" data-id="${escAttr(c.id)}" style="font-size:11px">Open file</button> <button class="btn-s gc-edit" data-id="${escAttr(c.id)}" style="font-size:11px">Edit</button></td></tr>`).join('')}</tbody></table>`;
+    const by = id => all.find(x => x.id === id);
+    ov.querySelectorAll('.gc-edit').forEach(b => b.onclick = () => { const c = by(b.dataset.id); if (c) _rvOpenTickModal({ ref, src: c.file, comment: c }); });
+    ov.querySelectorAll('.gc-open').forEach(b => b.onclick = async () => {
+      const c = by(b.dataset.id); if (!c) return;
+      const arr = inMemoryFiles[ref]?.sample || [], idx = arr.findIndex(f => f.name === c.file);
+      if (idx < 0) { alert('That file is no longer in this workpaper.'); return; }
+      ov.remove();
+      await previewMemFile(ref, 'sample', idx);
+      setTimeout(() => { const body = document.getElementById('file-preview-body'); if (body) body.scrollTop = ((c.page || 1) - 1) * (body.scrollHeight / Math.max(1, previewTotalPages || 1)); }, 700);
+    });
+  };
+  q('.gc-q').oninput = render;
+  q('.gc-close').onclick = () => ov.remove();
+  ov.addEventListener('mousedown', e => { if (e.target === ov) ov.remove(); });
+  q('.gc-dl').onclick = () => {
+    try {
+      const ws = XLSX.utils.aoa_to_sheet([head].concat(vis().map(c => [c.file, c.page, aLabel(c.attributeIndex), sLabel(c.sampleRowIndex), c.text, c.createdBy || '', fmt(c.createdAt)])));
+      ws['!cols'] = [34, 6, 30, 22, 70, 18, 14].map(w => ({ wch: w }));
+      const wb = XLSX.utils.book_new(); XLSX.utils.book_append_sheet(wb, ws, 'General Comments');
+      const d = new Date(), pad = n => String(n).padStart(2, '0');
+      XLSX.writeFile(wb, `${ref}_GeneralComments_${d.getFullYear()}${pad(d.getMonth() + 1)}${pad(d.getDate())}.xlsx`);
+    } catch (e) { alert('Could not create the file: ' + e.message); }
+  };
+  render();
+}
+
 function openOverrideReport() {
   const ref = (typeof getWPRef === 'function' ? getWPRef() : null) || currentAttrWPRef;
   if (!ref) return;
@@ -36588,13 +36871,15 @@ function _annFpForSource(ref, src, effOpt) {
   const idx = _annSourceSamples(eff, src);
   const part = idx.map(fi => { const fr = eff[fi]; return [fi, fr.sampleDesc || '', (fr.results || []).map(r => [r.title, _annMarksOf(r).map(m => [m.result || '', m.note || '', m.sourceFile || '', m.page || 0, m.paragraph || 0, m.nx == null ? '' : m.nx, m.ny == null ? '' : m.ny])])]; });
   const items = _annItemsFor(ref, src, idx).map(e => _expItemRow(ref, e));
-  return _fnvHex(JSON.stringify([src, attrs.map(a => [a.attrRef || a.num || '', a.title]), part, items]));
+  const gcs = _gcForSource(ref, src).map(c => [c.id, c.page, c.nx, c.ny, c.text]); // only added when present, so files without comments keep their fingerprint
+  return _fnvHex(JSON.stringify([src, attrs.map(a => [a.attrRef || a.num || '', a.title]), part, items].concat(gcs.length ? [gcs] : [])));
 }
 
 // ── The summary page added to the end of an annotated PDF ──
 const _pdfSafe = s => String(s == null ? '' : s).replace(/[‘’]/g, "'").replace(/[“”]/g, '"').replace(/[–—]/g, '-').replace(/…/g, '...').replace(/·/g, '-').replace(/[^\x20-\x7E\xA0-\xFF\n]/g, '?');
-async function _appendEfrSummaryPage(PDFLib, bytes, ref, src, wpResults) {
+async function _appendEfrSummaryPage(PDFLib, bytes, ref, src, wpResults, mech) {
   try {
+    bytes = await _drawGeneralComments(PDFLib, bytes, ref, src, mech); // reviewer comments not tied to a grid cell
     const eff = wpResults || _wpAnalysisResults[ref] || [];
     const idx = _annSourceSamples(eff, src);
     const items = _annItemsFor(ref, src, idx).slice().sort((a, b) => (a.num || 0) - (b.num || 0));
@@ -37151,15 +37436,15 @@ function _adminFiShowHistoryOf(ref, cat, name) { window._admFiScope = { workpape
 // The three burn-in styles, now each followed by the summary page of the E/F/R items linked to that sample file.
 async function _burnAnnotationsForFileFromResults(PDFLib, fileBytes, fileName, wpResults, attributes, ref) {
   const out = await _burnAnnotationsForFileFromResults_core(PDFLib, fileBytes, fileName, wpResults, attributes, ref);
-  return out ? await _appendEfrSummaryPage(PDFLib, out, ref, fileName, wpResults) : out;
+  return out ? await _appendEfrSummaryPage(PDFLib, out, ref, fileName, wpResults, 'bi') : out;
 }
 async function _burnAnnotationsForFileFromResultsGrouped(PDFLib, fileBytes, fileName, wpResults, attributes, ref) {
   const out = await _burnAnnotationsForFileFromResultsGrouped_core(PDFLib, fileBytes, fileName, wpResults, attributes, ref);
-  return out ? await _appendEfrSummaryPage(PDFLib, out, ref, fileName, wpResults) : out;
+  return out ? await _appendEfrSummaryPage(PDFLib, out, ref, fileName, wpResults, 'bi2') : out;
 }
 async function _formFieldAnnotationsForFileFromResults(PDFLib, fileBytes, fileName, wpResults, attributes, ref) {
   const out = await _formFieldAnnotationsForFileFromResults_core(PDFLib, fileBytes, fileName, wpResults, attributes, ref);
-  return out ? await _appendEfrSummaryPage(PDFLib, out, ref, fileName, wpResults) : out;
+  return out ? await _appendEfrSummaryPage(PDFLib, out, ref, fileName, wpResults, 'ff') : out;
 }
 
 async function exportToXlsx(attachOnly = false) {
@@ -37544,6 +37829,7 @@ function openFilePreviewOverlay() {
   document.getElementById('file-preview-overlay').classList.add('open');
 }
 function closeFilePreview() {
+  try { _rvSetAddTick(false); } catch (e) {}
   // Real, new — captured before anything below resets state, so the
   // silent sync check after this function returns still knows exactly
   // which file was just closed.
@@ -37760,6 +38046,7 @@ async function previewMemFile(ref, bucket, idx) {
 
     await renderPDFPreview(entry.file);
     setupAnnOverlay();
+    try { _rvSetAddTick(false); _rvRenderCommentMarkers(); } catch (e) {}
 
     // If this is a sample file and we have analysis results OR stored annotations, place overlays
     if (bucket === 'sample' && entry._annotatedFrom) {
@@ -39758,6 +40045,7 @@ function _makeLazyBackendFile(ref, fileId, name, size, type) {
 // (matched by filename), so it's safe to call multiple times without
 // creating duplicates or losing session-only state.
 async function _loadSampleFilesFromBackend(ref) {
+  _loadGeneralComments(ref); // not awaited: the comments only matter once a file is opened or rebuilt
   try {
     const res = await fetch('/api/sample-files/' + encodeURIComponent(ref));
     if (!res.ok) throw new Error('HTTP ' + res.status);

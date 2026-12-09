@@ -1864,6 +1864,28 @@ async function initDB() {
         await pool.query(`ALTER TABLE sample_files ADD COLUMN IF NOT EXISTS released_by TEXT`);
         // What WaveFire last wrote for a generated file, so an edit made outside the app is detectable after a reload.
         await pool.query(`ALTER TABLE sample_files ADD COLUMN IF NOT EXISTS wf_fingerprint TEXT`);
+        // Reviewer comments that are not tied to a Testwork Grid cell (no attribute and/or no sample). They are drawn
+        // into the annotated PDFs but never reach the grid, the results file or the exceptions grid.
+        await pool.query(`
+          CREATE TABLE IF NOT EXISTS general_comments (
+            tenant_id       TEXT NOT NULL,
+            workpaper_ref   TEXT NOT NULL,
+            comment_id      TEXT NOT NULL,
+            source_file     TEXT NOT NULL,
+            page            INTEGER NOT NULL DEFAULT 1,
+            nx              REAL,
+            ny              REAL,
+            body            TEXT NOT NULL,
+            attribute_index INTEGER,
+            sample_row_index INTEGER,
+            created_by      TEXT,
+            updated_by      TEXT,
+            created_at      TIMESTAMPTZ DEFAULT NOW(),
+            updated_at      TIMESTAMPTZ DEFAULT NOW(),
+            PRIMARY KEY (tenant_id, workpaper_ref, comment_id)
+          );
+          CREATE INDEX IF NOT EXISTS idx_general_comments_wp ON general_comments(tenant_id, workpaper_ref);
+        `);
         await pool.query(`CREATE INDEX IF NOT EXISTS idx_sample_files_version_of ON sample_files (tenant_id, ref, version_of) WHERE version_of IS NOT NULL`);
         // What each generated annotated PDF was last built from, so a stale one can be spotted and rebuilt.
         await pool.query(`
@@ -6760,6 +6782,44 @@ app.get('/api/workpapers/:ref/attribute-sample-results', async (req, res) => {
 // at all — so a manually-entered result LOOKED saved (the tick updated
 // locally) while nothing actually reached Postgres, and it silently
 // vanished on the next page load.
+// ── General comments (Reviewer comments not tied to a grid cell) ──
+const _gcRow = r => ({ id: r.comment_id, file: r.source_file, page: r.page, nx: r.nx, ny: r.ny, text: r.body,
+  attributeIndex: r.attribute_index, sampleRowIndex: r.sample_row_index, createdBy: r.created_by, updatedBy: r.updated_by,
+  createdAt: r.created_at, updatedAt: r.updated_at });
+app.get('/api/workpapers/:ref/general-comments', async (req, res) => {
+  if (!pool) return res.status(503).json({ error: 'No database' });
+  try {
+    const r = await pool.query(`SELECT * FROM general_comments WHERE tenant_id=$1 AND workpaper_ref=$2 ORDER BY created_at`, [req.currentTenantId, req.params.ref]);
+    res.json(r.rows.map(_gcRow));
+  } catch (err) { return fail(res, err, 'GET /api/workpapers/:ref/general-comments:'); }
+});
+app.put('/api/workpapers/:ref/general-comments/:id', async (req, res) => {
+  if (!pool) return res.status(503).json({ error: 'No database' });
+  const b = req.body || {};
+  const text = String(b.text || '').trim();
+  if (!text || !b.file) return res.status(400).json({ error: 'file and text are required' });
+  const num = v => (v === null || v === undefined || v === '' || !Number.isFinite(Number(v))) ? null : Number(v);
+  const idx = v => (Number.isInteger(Number(v)) && v !== null && v !== '') ? Number(v) : null;
+  try {
+    const r = await pool.query(
+      `INSERT INTO general_comments (tenant_id, workpaper_ref, comment_id, source_file, page, nx, ny, body, attribute_index, sample_row_index, created_by, updated_by)
+       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$11)
+       ON CONFLICT (tenant_id, workpaper_ref, comment_id)
+       DO UPDATE SET source_file=$4, page=$5, nx=$6, ny=$7, body=$8, attribute_index=$9, sample_row_index=$10, updated_by=$11, updated_at=NOW()
+       RETURNING *`,
+      [req.currentTenantId, req.params.ref, req.params.id, String(b.file), Math.max(1, parseInt(b.page, 10) || 1), num(b.nx), num(b.ny), text,
+       idx(b.attributeIndex), idx(b.sampleRowIndex), req.currentUser?.login_id || '']);
+    res.json(_gcRow(r.rows[0]));
+  } catch (err) { return fail(res, err, 'PUT /api/workpapers/:ref/general-comments/:id:'); }
+});
+app.delete('/api/workpapers/:ref/general-comments/:id', async (req, res) => {
+  if (!pool) return res.status(503).json({ error: 'No database' });
+  try {
+    await pool.query(`DELETE FROM general_comments WHERE tenant_id=$1 AND workpaper_ref=$2 AND comment_id=$3`, [req.currentTenantId, req.params.ref, req.params.id]);
+    res.json({ ok: true });
+  } catch (err) { return fail(res, err, 'DELETE /api/workpapers/:ref/general-comments/:id:'); }
+});
+
 app.post('/api/workpapers/:ref/attribute-sample-results/override', async (req, res) => {
   if (!pool) return res.status(503).json({ error: 'No database' });
   const attributeIndex = Number(req.body?.attributeIndex);
