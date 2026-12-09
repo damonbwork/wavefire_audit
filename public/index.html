@@ -429,6 +429,16 @@
     overflow: hidden;
     position: relative;
   }
+  #file-preview-subbar { display: flex; align-items: center; flex-wrap: wrap; background: var(--bg-secondary); border-bottom: 0.5px solid var(--border-light); flex-shrink: 0; }
+  #file-preview-subbar #file-preview-nav { border-bottom: none; background: transparent; }
+  /* the sample and attribute controls were written for the dark header; restyle them for this light row */
+  #file-preview-subbar button:not(.icon-btn) { background: var(--bg-primary) !important; color: var(--text-primary) !important; border: 0.5px solid var(--border-light) !important; }
+  #file-preview-subbar #fp-prev-file, #file-preview-subbar #fp-next-file { width: 28px !important; height: 28px !important; padding: 0 !important; border-radius: 7px !important; }
+  #file-preview-subbar button:disabled { opacity: 0.35; }
+  #file-preview-subbar select { background: var(--bg-primary) !important; color: var(--text-primary) !important; border: 0.5px solid var(--border-light) !important; max-width: 280px; }
+  #file-preview-subbar #fp-file-counter { color: var(--text-secondary) !important; }
+  #file-preview-subbar #fp-attr-tick-counter { color: var(--text-tertiary) !important; }
+  #file-preview-subbar #fp-prev-attr-tick, #file-preview-subbar #fp-next-attr-tick { border: none !important; background: none !important; color: var(--text-secondary) !important; }
   #file-preview-header {
     display: flex; align-items: center; gap: 10px;
     padding: 11px 16px;
@@ -5552,8 +5562,29 @@ Testwork Grid" to build a blank grid and record each result yourself.
       <div id="file-preview-header">
         <i class="ti ti-file-type-pdf" id="file-preview-icon" style="font-size:16px;color:rgba(255,255,255,0.7);flex-shrink:0"></i>
         <span id="file-preview-title">CHG0053245_CHG0053245-bookmark_annotated_20260627_1746.pdf</span>
+        <button onclick="closeFilePreview()" style="background:rgba(255,255,255,0.12);border:none;cursor:pointer;color:#fff;font-size:16px;width:30px;height:30px;border-radius:50%;display:flex;align-items:center;justify-content:center;flex-shrink:0">&#x00D7;</button>
+      </div>
+      <!-- Sample file / attribute / page navigation: one row below the header -->
+      <div id="file-preview-subbar">
+        <!-- Sample file navigation arrows -->
+        <div id="file-preview-file-nav" style="display:none;align-items:center;gap:8px;padding:6px 16px">
+          <button id="fp-prev-file" onclick="previewNavFile(-1)" title="Previous file  ←" style="background:rgba(255,255,255,0.15);border:none;cursor:pointer;color:#fff;font-size:22px;width:48px;height:48px;border-radius:10px;display:flex;align-items:center;justify-content:center;transition:background 0.15s;flex-shrink:0" onmouseover="this.style.background='rgba(255,255,255,0.28)'" onmouseout="this.style.background='rgba(255,255,255,0.15)'">
+            <svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><polyline points="15 18 9 12 15 6"/></svg>
+          </button>
+          <span id="fp-file-counter" style="font-size:12px;color:rgba(255,255,255,0.85);white-space:nowrap;min-width:80px;text-align:center;font-weight:500"></span>
+          <button id="fp-next-file" onclick="previewNavFile(1)" title="Next file  →" style="background:rgba(255,255,255,0.15);border:none;cursor:pointer;color:#fff;font-size:22px;width:48px;height:48px;border-radius:10px;display:flex;align-items:center;justify-content:center;transition:background 0.15s;flex-shrink:0" onmouseover="this.style.background='rgba(255,255,255,0.28)'" onmouseout="this.style.background='rgba(255,255,255,0.15)'">
+            <svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><polyline points="9 18 15 12 9 6"/></svg>
+          </button>
+        </div>
+      <div id="file-preview-nav" style="display: none;">
+        <button class="icon-btn" onclick="previewGoPage(-1)" title="Previous page"><svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><polyline points="15 18 9 12 15 6"/></svg></button>
+        <span style="font-size:12px;color:var(--text-secondary)">Page</span>
+        <input type="number" id="preview-page-input" min="1" value="1" style="width:52px;padding:3px 6px;border:0.5px solid var(--border-light);border-radius:var(--radius-md);font-size:12px;text-align:center;outline:none" onchange="previewGoPage(0)" max="5">
+        <span style="font-size:12px;color:var(--text-secondary)">of <span id="preview-total-pages">5</span></span>
+        <button class="icon-btn" onclick="previewGoPage(1)" title="Next page"><svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><polyline points="9 18 15 12 9 6"/></svg></button>
+      </div>
         <!-- Tick mark navigation arrows -->
-        <div id="file-preview-tick-nav" style="display:none;align-items:center;gap:10px;margin-left:auto">
+        <div id="file-preview-tick-nav" style="display:none;align-items:center;gap:10px;margin-left:auto;padding:6px 16px">
           <div style="display:flex;flex-direction:column;gap:2px">
             <div style="display:flex;align-items:center;gap:6px">
               <button id="fp-prev-tick" onclick="navAnnotationAttribute(-1)" title="Previous attribute" style="background:rgba(255,255,255,0.15);border:none;cursor:pointer;color:#fff;font-size:16px;width:26px;height:26px;border-radius:7px;display:flex;align-items:center;justify-content:center;transition:background 0.15s;flex-shrink:0" onmouseover="this.style.background='rgba(255,255,255,0.28)'" onmouseout="this.style.background='rgba(255,255,255,0.15)'">
@@ -5581,25 +5612,6 @@ Testwork Grid" to build a blank grid and record each result yourself.
             </div>
           </div>
         </div>
-        <!-- Sample file navigation arrows -->
-        <div id="file-preview-file-nav" style="display:none;align-items:center;gap:8px;margin-left:12px;margin-right:12px">
-          <button id="fp-prev-file" onclick="previewNavFile(-1)" title="Previous file  ←" style="background:rgba(255,255,255,0.15);border:none;cursor:pointer;color:#fff;font-size:22px;width:48px;height:48px;border-radius:10px;display:flex;align-items:center;justify-content:center;transition:background 0.15s;flex-shrink:0" onmouseover="this.style.background='rgba(255,255,255,0.28)'" onmouseout="this.style.background='rgba(255,255,255,0.15)'">
-            <svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><polyline points="15 18 9 12 15 6"/></svg>
-          </button>
-          <span id="fp-file-counter" style="font-size:12px;color:rgba(255,255,255,0.85);white-space:nowrap;min-width:80px;text-align:center;font-weight:500"></span>
-          <button id="fp-next-file" onclick="previewNavFile(1)" title="Next file  →" style="background:rgba(255,255,255,0.15);border:none;cursor:pointer;color:#fff;font-size:22px;width:48px;height:48px;border-radius:10px;display:flex;align-items:center;justify-content:center;transition:background 0.15s;flex-shrink:0" onmouseover="this.style.background='rgba(255,255,255,0.28)'" onmouseout="this.style.background='rgba(255,255,255,0.15)'">
-            <svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><polyline points="9 18 15 12 9 6"/></svg>
-          </button>
-        </div>
-        <button onclick="closeFilePreview()" style="background:rgba(255,255,255,0.12);border:none;cursor:pointer;color:#fff;font-size:16px;width:30px;height:30px;border-radius:50%;display:flex;align-items:center;justify-content:center;flex-shrink:0">&#x00D7;</button>
-      </div>
-      <!-- Nav bar (PDF only) -->
-      <div id="file-preview-nav" style="display: none;">
-        <button class="icon-btn" onclick="previewGoPage(-1)" title="Previous page"><svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><polyline points="15 18 9 12 15 6"/></svg></button>
-        <span style="font-size:12px;color:var(--text-secondary)">Page</span>
-        <input type="number" id="preview-page-input" min="1" value="1" style="width:52px;padding:3px 6px;border:0.5px solid var(--border-light);border-radius:var(--radius-md);font-size:12px;text-align:center;outline:none" onchange="previewGoPage(0)" max="5">
-        <span style="font-size:12px;color:var(--text-secondary)">of <span id="preview-total-pages">5</span></span>
-        <button class="icon-btn" onclick="previewGoPage(1)" title="Next page"><svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><polyline points="9 18 15 12 9 6"/></svg></button>
       </div>
       <!-- Real, confirmed fix, per direct report — zoom now lives in
            its own, separate, always-visible container, independent of
@@ -30237,6 +30249,33 @@ function placeLegendOverlay(fileResult, attributes, exMap, fi, ref) {
   } else {
     attachResizeHandlers();
   }
+})();
+
+// Move the file viewer (the Reviewer) by dragging its header. Controls in the header (buttons, the attribute list, inputs)
+// keep working: a drag only starts on the header's empty space or title. The position is kept while the page is open.
+(function() {
+  let ox = 0, oy = 0, drag = null;
+  function attach() {
+    const head = document.getElementById('file-preview-header'), modal = document.getElementById('file-preview-modal');
+    if (!head || !modal) return;
+    head.style.cursor = 'move';
+    head.addEventListener('mousedown', function(e) {
+      if (e.button !== 0 || e.target.closest('button, select, input, textarea, a, label, [role="button"], #file-preview-tick-nav, #file-preview-file-nav')) return;
+      const r = modal.getBoundingClientRect();
+      drag = { sx: e.clientX, sy: e.clientY, ox, oy, baseL: r.left - ox, baseT: r.top - oy, w: r.width };
+      e.preventDefault();
+    });
+    document.addEventListener('mousemove', function(e) {
+      if (!drag) return;
+      let nx = drag.ox + e.clientX - drag.sx, ny = drag.oy + e.clientY - drag.sy;
+      nx = Math.max(-drag.baseL - drag.w + 120, Math.min(window.innerWidth - drag.baseL - 120, nx)); // always leave part of the header on screen
+      ny = Math.max(-drag.baseT, Math.min(window.innerHeight - drag.baseT - 40, ny));
+      ox = nx; oy = ny;
+      modal.style.left = nx + 'px'; modal.style.top = ny + 'px';
+    });
+    document.addEventListener('mouseup', function() { drag = null; });
+  }
+  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', attach); else attach();
 })();
 
 // Real, new, per direct request — click-and-drag panning for the PDF
