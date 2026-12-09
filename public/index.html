@@ -8840,6 +8840,28 @@ function _getAttrTicksInCurrentFile(attrIdx) {
     .map(x => x.ann);
 }
 
+// ", pg3" (or ", pg1, 3") for the pages of the open file that carry this attribute's tick mark(s); empty if it has none here.
+function _attrPageTag(i) {
+  try {
+    const src = _attrCurSrc(), pages = [...new Set(_attrMarkList(i).filter(m => m.file === src).map(m => m.page))].sort((x, y) => x - y);
+    return pages.length ? ', pg' + pages.join(', ') : '';
+  } catch (e) { return ''; }
+}
+// The exception / finding / recommendation numbers linked to any cell of one attribute, in brackets the way a tick mark
+// shows them: " [E3, E7 -> F2, R1]" (exceptions, then the findings and recommendations that go with them). Empty if none.
+function _attrItemTag(ref, attrs, i) {
+  try {
+    if (!attrs[i] || !attrs[i].title) return '';
+    const fi = attrs.slice(0, i).filter(x => x.title).length; // the grid's attribute index skips untitled attributes
+    const ex = new Set(), other = new Set();
+    _buildCellItemIndex(ref).forEach((items, key) => {
+      if (Number(key.split(':')[0]) !== fi) return;
+      items.forEach(e => { if (!e.ref) return; ((e.type || 'exception') === 'exception' ? ex : other).add(e.ref); });
+    });
+    if (!ex.size && !other.size) return '';
+    return ' [' + [...ex].join(', ') + (ex.size && other.size ? ' -> ' : '') + [...other].join(', ') + ']';
+  } catch (e) { return ''; }
+}
 // Real, populates the attribute selector from the current workpaper's
 // own, real, complete attribute list — every attribute, not just
 // ones with existing tick marks, since selecting an attribute is also
@@ -8871,7 +8893,7 @@ function _populateAttrSelect() {
   // this regardless of how a given browser handles the open list's
   // own background.
   sel.innerHTML = '<option value="" style="color:#111827;background:#fff">Select attribute…</option>' +
-    attrs.map((a, i) => `<option value="${i}" style="color:#111827;background:#fff">Attribute ${escAttr(a.attrRef || a.num || String(i+1))} ${escAttr(a.title || '(untitled)')}</option>`).join('');
+    attrs.map((a, i) => `<option value="${i}" style="color:#111827;background:#fff">Attribute ${escAttr(a.attrRef || a.num || String(i+1))} ${escAttr(a.title || '(untitled)')}${escAttr(_attrItemTag(_fpRef, attrs, i))}${escAttr(_attrPageTag(i))}</option>`).join('');
   sel.value = (_currentAnnotationAttrIndex !== null && _currentAnnotationAttrIndex !== undefined) ? String(_currentAnnotationAttrIndex) : '';
 }
 
