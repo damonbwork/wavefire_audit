@@ -8907,16 +8907,20 @@ function _updateAttributeNavUI() {
     return;
   }
 
-  const ticks = _getAttrTicksInCurrentFile(_currentAnnotationAttrIndex);
-  if (ticks.length <= 1) {
-    if (subnav) subnav.style.display = 'none';
-    return;
-  }
+  // Tick marks are read from WaveFire's own results (every file, every sample), not from what happens to be drawn in the
+  // viewer, so this works on annotated copies too and can lead to a mark in another sample file.
+  const list = _attrMarkList(_currentAnnotationAttrIndex), src = _attrCurSrc();
+  if (_currentAttrTickSubIdx >= list.length) _currentAttrTickSubIdx = list.length ? 0 : -1;
+  const pos = _currentAttrTickSubIdx;
+  if (!list.length || (list.length === 1 && pos === 0)) { if (subnav) subnav.style.display = 'none'; return; }
   if (subnav) subnav.style.display = 'flex';
-  if (_currentAttrTickSubIdx < 0 || _currentAttrTickSubIdx >= ticks.length) _currentAttrTickSubIdx = 0;
-  if (subCounter) subCounter.textContent = `Tick ${_currentAttrTickSubIdx + 1} of ${ticks.length} for this attribute`;
-  if (subPrevBtn) { subPrevBtn.disabled = _currentAttrTickSubIdx <= 0; subPrevBtn.style.opacity = subPrevBtn.disabled ? '0.3' : '0.75'; }
-  if (subNextBtn) { subNextBtn.disabled = _currentAttrTickSubIdx >= ticks.length - 1; subNextBtn.style.opacity = subNextBtn.disabled ? '0.3' : '0.75'; }
+  const here = pos >= 0 ? list[pos] : null;
+  if (subCounter) subCounter.textContent = here
+    ? `Tick ${pos + 1} of ${list.length} for this attribute · ${here.desc || 'Sample ' + (here.sample + 1)}, p.${here.page}`
+    : `No tick for this attribute in this file · ${list.length} in other files`;
+  const prev = _attrStep(list, pos, -1), next = _attrStep(list, pos, 1);
+  if (subPrevBtn) { subPrevBtn.disabled = prev < 0; subPrevBtn.style.opacity = subPrevBtn.disabled ? '0.3' : '0.75'; }
+  if (subNextBtn) { subNextBtn.disabled = next < 0; subNextBtn.style.opacity = subNextBtn.disabled ? '0.3' : '0.75'; }
 }
 
 // Real, selects a specific attribute — by dropdown, by the main
@@ -8928,11 +8932,58 @@ function _updateAttributeNavUI() {
 // is exactly how a person starts tagging new ones for it.
 function selectAnnotationAttribute(attrIdx) {
   _currentAnnotationAttrIndex = attrIdx;
-  _currentAttrTickSubIdx = 0;
+  if (attrIdx === null || attrIdx === undefined) { _currentAttrTickSubIdx = 0; _updateAttributeNavUI(); return; }
+  // Start on the attribute's first tick in the file that is open; if it has none here, on its first tick in the first
+  // sample file that has one (which then opens).
+  const list = _attrMarkList(attrIdx), src = _attrCurSrc();
+  let pos = list.findIndex(m => m.file === src);
+  if (pos < 0 && list.length) pos = 0;
+  _currentAttrTickSubIdx = pos;
   _updateAttributeNavUI();
-  if (attrIdx === null || attrIdx === undefined) return;
-  const ticks = _getAttrTicksInCurrentFile(attrIdx);
-  if (ticks.length && ticks[0].el) ticks[0].el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+  if (pos >= 0) _attrOpenMark(list[pos]);
+}
+
+// ── Attribute tick navigation, driven by WaveFire's results ──
+// The same attribute can have several tick marks (several samples, several files, or a second one added later). They are
+// put in a fixed order: sample file order, then page, then top to bottom. The header arrows and the dropdown walk that order.
+let _attrPending = null;
+const _attrFileRank = n => { const f = (inMemoryFiles[_fpRef] && inMemoryFiles[_fpRef].sample) || []; const i = f.findIndex(x => !x._annotatedFrom && x.name === n); return i < 0 ? 9999 : i; };
+function _attrCurSrc() { const e = (inMemoryFiles[_fpRef] && inMemoryFiles[_fpRef][_fpBucket] || [])[_fpIdx]; return e ? (e._annotatedFrom || e.name) : ''; }
+function _attrMarkList(attrIdx) {
+  const a = (wpTestAttributes[_fpRef] || [])[attrIdx];
+  if (!a || !a.title) return [];
+  const out = [];
+  (_wpAnalysisResults[_fpRef] || []).forEach((fr, fi) => (fr.results || []).forEach(r => {
+    if (r.title !== a.title) return;
+    _annMarksOf(r).forEach(m => { if (m && m.sourceFile) out.push({ file: m.sourceFile, page: Number(m.page) || 1, ny: m.ny != null ? m.ny : 0.5, sample: fi, desc: fr.sampleDesc || '', rank: _attrFileRank(m.sourceFile) }); });
+  }));
+  return out.sort((x, y) => x.rank - y.rank || x.file.localeCompare(y.file) || x.page - y.page || y.ny - x.ny);
+}
+// Index of the previous/next mark from position pos (pos -1 = none in this file: step relative to this file's place in the order).
+function _attrStep(list, pos, dir) {
+  if (pos >= 0) { const n = pos + dir; return n >= 0 && n < list.length ? n : -1; }
+  const cur = _attrFileRank(_attrCurSrc());
+  if (dir > 0) return list.findIndex(m => m.rank > cur);
+  for (let i = list.length - 1; i >= 0; i--) if (list[i].rank < cur) return i;
+  return -1;
+}
+function _attrScrollTo(m) {
+  const body = document.getElementById('file-preview-body');
+  if (!body) return;
+  const pageH = body.scrollHeight / Math.max(1, previewTotalPages || 1);
+  body.scrollTo({ top: Math.max(0, (m.page - 1) * pageH + (1 - m.ny) * pageH - body.clientHeight / 3), behavior: 'smooth' });
+}
+// Show one mark: scroll to it if its file is open, otherwise open that file (the same kind of copy that is open now) and scroll once it has loaded.
+async function _attrOpenMark(m) {
+  if (m.file === _attrCurSrc()) { _attrScrollTo(m); return; }
+  const bucket = inMemoryFiles[_fpRef]?.[_fpBucket] || [];
+  const kind = (((bucket[_fpIdx] || {}).name || '').match(/_annotated_(\w+)\.pdf$/i) || [])[1];
+  let idx = kind ? bucket.findIndex(f => f._annotatedFrom === m.file && new RegExp('_annotated_' + kind + '\\.pdf$', 'i').test(f.name)) : -1;
+  if (idx < 0) idx = bucket.findIndex(f => !f._annotatedFrom && f.name === m.file);
+  if (idx < 0) return;
+  _attrPending = m;
+  await previewMemFile(_fpRef, _fpBucket, idx);
+  setTimeout(() => { if (_attrPending === m) { _attrPending = null; _attrScrollTo(m); } }, 1200);
 }
 
 // Real, steps the selected attribute by one, per explicit request —
@@ -8956,13 +9007,11 @@ function navAnnotationAttribute(dir) {
 // attributes themselves.
 function navAttributeTick(dir) {
   if (_currentAnnotationAttrIndex === null || _currentAnnotationAttrIndex === undefined) return;
-  const ticks = _getAttrTicksInCurrentFile(_currentAnnotationAttrIndex);
-  const newIdx = _currentAttrTickSubIdx + dir;
-  if (newIdx < 0 || newIdx >= ticks.length) return;
-  _currentAttrTickSubIdx = newIdx;
+  const list = _attrMarkList(_currentAnnotationAttrIndex), n = _attrStep(list, _currentAttrTickSubIdx, dir);
+  if (n < 0) return;
+  _currentAttrTickSubIdx = n;
   _updateAttributeNavUI();
-  const target = ticks[newIdx].el;
-  if (target) target.scrollIntoView({ behavior: 'smooth', block: 'center' });
+  _attrOpenMark(list[n]);
 }
 
 // Real, the cross-file persistence hook, per explicit request — called
@@ -8974,12 +9023,15 @@ function navAttributeTick(dir) {
 // selector still correctly shows the carried-over selection, just
 // with nothing to scroll to yet in this specific file.
 function _jumpToSelectedAttributeTick() {
-  console.log('[JumpToAttr] called.');
-  _currentAttrTickSubIdx = 0;
+  if (_currentAnnotationAttrIndex === null || _currentAnnotationAttrIndex === undefined) { _currentAttrTickSubIdx = 0; _updateAttributeNavUI(); return; }
+  const list = _attrMarkList(_currentAnnotationAttrIndex), src = _attrCurSrc();
+  const pend = _attrPending && _attrPending.file === src ? _attrPending : null;
+  let pos = list.findIndex(m => m.file === src);
+  if (pend) { const k = list.findIndex(m => m.file === pend.file && m.page === pend.page && m.sample === pend.sample && m.ny === pend.ny); if (k >= 0) pos = k; }
+  _currentAttrTickSubIdx = pos;
   _updateAttributeNavUI();
-  if (_currentAnnotationAttrIndex === null || _currentAnnotationAttrIndex === undefined) return;
-  const ticks = _getAttrTicksInCurrentFile(_currentAnnotationAttrIndex);
-  if (ticks.length && ticks[0].el) ticks[0].el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+  if (pend) { _attrPending = null; setTimeout(() => _attrScrollTo(pend), 300); }
+  else if (pos >= 0) setTimeout(() => _attrScrollTo(list[pos]), 300);
 }
 
 // Burns every annotation currently visible in the viewer overlay into the
@@ -12185,7 +12237,7 @@ function _openNewItemModal(ref, opts) {
   opts = opts || {};
   if (!ref || !_guardWpEdit(ref)) return Promise.resolve(null);
   return new Promise(resolve => {
-    openExceptionModal(ref, -1, null, { isNew: true, cells: opts.cells || [], fields: { type: opts.type || '', name: opts.name || '', desc: opts.desc || '' }, resolve });
+    openExceptionModal(ref, -1, null, { isNew: true, cells: opts.cells || [], fields: Object.assign({ type: opts.type || '', name: opts.name || '', desc: opts.desc || '' }, opts.extra || {}), resolve });
   });
 }
 function addException() { return addGridItem(); }
@@ -15857,6 +15909,36 @@ document.addEventListener('click', e => {
   _rvOpenTickModal({ ref: _fpRef, src: entry ? (entry._annotatedFrom || entry.name) : '', page, nx, ny });
 }, true);
 
+// Keeps the Reviewer modal where the user dragged it and the size they gave it, across re-renders and across openings.
+let _rvModalGeom = { dx: 0, dy: 0, w: 0, h: 0 };
+function _rvWireModalGeometry(ov) {
+  const panel = ov.querySelector('.rvt-panel'), head = ov.querySelector('.rvt-drag');
+  if (!panel || !head) return;
+  const g = _rvModalGeom;
+  if (g.w) { panel.style.width = g.w + 'px'; panel.style.maxHeight = '98vh'; }
+  if (g.h) panel.style.height = g.h + 'px';
+  panel.style.left = g.dx + 'px'; panel.style.top = g.dy + 'px';
+  head.addEventListener('mousedown', e => {
+    if (e.button !== 0) return;
+    e.preventDefault();
+    const sx = e.clientX, sy = e.clientY, ox = g.dx, oy = g.dy;
+    const mv = ev => {
+      const r = panel.getBoundingClientRect(), W = window.innerWidth, H = window.innerHeight;
+      let nx = ox + ev.clientX - sx, ny = oy + ev.clientY - sy;
+      const cx = r.left - g.dx, cy = r.top - g.dy; // where the panel would sit with no offset
+      nx = Math.max(-cx - r.width + 80, Math.min(W - cx - 80, nx)); // keep at least a grab strip on screen
+      ny = Math.max(-cy, Math.min(H - cy - 40, ny));
+      g.dx = nx; g.dy = ny; panel.style.left = nx + 'px'; panel.style.top = ny + 'px';
+    };
+    const up = () => { document.removeEventListener('mousemove', mv); document.removeEventListener('mouseup', up); };
+    document.addEventListener('mousemove', mv); document.addEventListener('mouseup', up);
+  });
+  if (window.ResizeObserver) {
+    let first = true;
+    new ResizeObserver(() => { if (first) { first = false; return; } if (!panel.offsetWidth) return; g.w = panel.offsetWidth; g.h = panel.offsetHeight; }).observe(panel);
+  }
+}
+
 // The modal for a new tick mark / general comment, or for editing a general comment (opts.comment).
 function _rvOpenTickModal(opts) {
   const ref = opts.ref, src = opts.src, editing = opts.comment || null;
@@ -15868,6 +15950,10 @@ function _rvOpenTickModal(opts) {
   const cites = []; for (let i = 0; i < rows.length; i++) if ((rows[i].results || []).some(x => x.sourceFile === src || (x.marks || []).some(m => m && m.sourceFile === src))) cites.push(i);
   const page = editing ? editing.page : opts.page, nx = editing ? editing.nx : opts.nx, ny = editing ? editing.ny : opts.ny;
   let ai = editing && editing.attributeIndex != null ? editing.attributeIndex : '';
+  if (!editing && _currentAnnotationAttrIndex != null) { // the attribute chosen in the viewer header (its list includes untitled ones, this one does not)
+    const ha = (wpTestAttributes[ref] || [])[_currentAnnotationAttrIndex], k = ha ? attrs.indexOf(ha) : -1;
+    if (k >= 0) ai = k;
+  }
   let fi = editing ? (editing.sampleRowIndex != null ? editing.sampleRowIndex : '') : (cites.length === 1 ? cites[0] : '');
   let result = 'pass', link = 'none', text = editing ? editing.text : '', rationale = '';
   document.querySelectorAll('.rv-tick-overlay').forEach(x => x.remove());
@@ -15882,8 +15968,8 @@ function _rvOpenTickModal(opts) {
   const render = () => {
     const full = ai !== '' && fi !== '', cur = curFor(), changing = full && cur && cur !== result;
     const btn = (on, col) => `border:1px solid ${on ? col : 'rgba(0,0,0,0.2)'};background:${on ? col : '#fff'};color:${on ? '#fff' : '#374151'}`;
-    ov.innerHTML = `<div style="background:var(--bg-primary);border-radius:var(--radius-lg);width:min(540px,94vw);max-height:90vh;display:flex;flex-direction:column;box-shadow:0 10px 40px rgba(0,0,0,0.3)">
-      <div style="background:var(--wf-navy);color:#fff;padding:14px 18px;border-radius:var(--radius-lg) var(--radius-lg) 0 0;font-size:13px;font-weight:600">${editing ? 'Edit general comment' : 'Add tick mark'} <span style="font-weight:400;opacity:.75">— ${escHtml(src)}, page ${page}</span></div>
+    ov.innerHTML = `<div class="rvt-panel" style="background:var(--bg-primary);border-radius:var(--radius-lg);width:min(540px,94vw);max-height:90vh;display:flex;flex-direction:column;box-shadow:0 10px 40px rgba(0,0,0,0.3);position:relative;resize:both;overflow:hidden;min-width:380px;min-height:300px;max-width:98vw">
+      <div class="rvt-drag" title="Drag to move" style="background:var(--wf-navy);color:#fff;padding:14px 18px;border-radius:var(--radius-lg) var(--radius-lg) 0 0;font-size:13px;font-weight:600;cursor:move;user-select:none;flex-shrink:0">${editing ? 'Edit general comment' : 'Add tick mark'} <span style="font-weight:400;opacity:.75">— ${escHtml(src)}, page ${page}</span></div>
       <div style="padding:14px 18px;overflow-y:auto;font-size:12.5px;display:flex;flex-direction:column;gap:10px">
         <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px">
           <label style="display:flex;flex-direction:column;gap:3px"><span style="font-size:10px;text-transform:uppercase;letter-spacing:.3px;color:var(--text-tertiary)">Attribute</span>
@@ -15891,18 +15977,19 @@ function _rvOpenTickModal(opts) {
           <label style="display:flex;flex-direction:column;gap:3px"><span style="font-size:10px;text-transform:uppercase;letter-spacing:.3px;color:var(--text-tertiary)">Sample</span>
             <select class="rvt-samp" style="font-size:12px;padding:5px;border:1px solid rgba(0,0,0,0.2);border-radius:4px"><option value="">— None —</option>${Array.from({ length: nSamples }, (_, i) => `<option value="${i}" ${String(fi) === String(i) ? 'selected' : ''}>${escHtml(sampleLabel(i))}${cites.includes(i) ? '  (cites this file)' : ''}</option>`).join('')}</select></label>
         </div>
-        ${full ? '' : `<div style="padding:7px 10px;border:0.5px solid #fcd34d;background:#fffbeb;border-radius:6px;font-size:11.5px;color:#b45309"><strong>General comment.</strong> Without both an attribute and a sample this is saved as a general comment: no pass/fail, no exception, finding or recommendation links, and it is not in the Testwork Grid or the Testwork file. It is shown in the annotated PDFs and in the General Comments window.</div>`}
+        ${full ? '' : `<div style="padding:7px 10px;border:0.5px solid #fcd34d;background:#fffbeb;border-radius:6px;font-size:11.5px;color:#b45309"><strong>General comment.</strong> Without both an attribute and a sample this is saved as a general comment: no pass/fail, and it is not in the Testwork Grid or the Testwork file. An attribute or sample you pick is kept as a label only; it is not tied to a grid cell. You can still link an exception, finding or recommendation, tied to this file and page instead of a cell.</div>`}
         <div style="${full ? '' : 'opacity:.45;pointer-events:none'}"><div style="font-size:10px;text-transform:uppercase;letter-spacing:.3px;color:var(--text-tertiary);margin-bottom:3px">Pass / fail</div>
           <div style="display:flex;gap:6px;flex-wrap:wrap">${RES.map(([k, l, c]) => `<button class="rvt-res" data-r="${k}" style="font-size:11.5px;font-weight:600;padding:4px 11px;border-radius:5px;cursor:pointer;${btn(full && result === k, c)}">${l}</button>`).join('')}</div></div>
         <label style="display:flex;flex-direction:column;gap:3px"><span style="font-size:10px;text-transform:uppercase;letter-spacing:.3px;color:var(--text-tertiary)">${full ? 'Tick mark explanation' : 'Comment'}</span>
           <textarea class="rvt-text" rows="4" placeholder="${full ? 'Tick mark explanation' : 'Comment text'}" style="font-size:12px;padding:6px 8px;border:1px solid rgba(0,0,0,0.2);border-radius:6px;font-family:inherit;resize:vertical">${escHtml(text)}</textarea></label>
         ${changing ? `<label style="display:flex;flex-direction:column;gap:3px"><span style="font-size:10px;text-transform:uppercase;letter-spacing:.3px;color:var(--text-tertiary)">Rationale (optional): why is the existing pass/fail designation being overwritten?</span><textarea class="rvt-rat" rows="2" style="font-size:12px;padding:6px 8px;border:1px solid rgba(0,0,0,0.2);border-radius:6px;font-family:inherit;resize:vertical">${escHtml(rationale)}</textarea></label>` : ''}
-        <div style="${full ? '' : 'opacity:.45;pointer-events:none'}"><div style="font-size:10px;text-transform:uppercase;letter-spacing:.3px;color:var(--text-tertiary);margin-bottom:3px">Exceptions, findings and recommendations</div>
+        <div><div style="font-size:10px;text-transform:uppercase;letter-spacing:.3px;color:var(--text-tertiary);margin-bottom:3px">Exceptions, findings and recommendations${full ? '' : ' <span style="text-transform:none;letter-spacing:0">(tied to this file and page, not to a grid cell)</span>'}</div>
           <div style="display:flex;gap:14px;flex-wrap:wrap;font-size:12px">${[['none', 'None'], ['existing', 'Link an existing item after saving'], ['new', 'Create a new item after saving']].map(([k, l]) => `<label style="display:flex;gap:4px;align-items:center;cursor:pointer"><input type="radio" name="rvt-link" class="rvt-link" value="${k}" ${link === k ? 'checked' : ''}> ${l}</label>`).join('')}</div></div>
       </div>
       <div style="display:flex;gap:8px;align-items:center;padding:12px 18px;border-top:0.5px solid var(--border-light)">
         ${editing ? '<button class="btn-s rvt-del" style="font-size:12px;color:#b91c1c">Delete comment</button>' : ''}<span style="flex:1"></span>
         <button class="btn-s rvt-cancel" style="font-size:12px">Cancel</button><button class="btn-p rvt-ok" style="font-size:12px">${full ? 'Add tick mark' : (editing ? 'Save comment' : 'Add comment')}</button></div></div>`;
+    _rvWireModalGeometry(ov);
     ov.querySelector('.rvt-attr').onchange = e => { grab(); ai = e.target.value === '' ? '' : Number(e.target.value); render(); };
     ov.querySelector('.rvt-samp').onchange = e => { grab(); fi = e.target.value === '' ? '' : Number(e.target.value); render(); };
     ov.querySelectorAll('.rvt-res').forEach(b => b.onclick = () => { grab(); result = b.dataset.r; render(); });
@@ -15916,7 +16003,20 @@ function _rvOpenTickModal(opts) {
       if (!note) { alert(isFull ? 'Enter the tick mark explanation.' : 'Enter the comment text.'); return; }
       if (!isFull) {
         const row = await _gcSave(ref, { id: editing ? editing.id : _gcNewId(), file: src, page, nx, ny, text: note, attributeIndex: ai === '' ? null : ai, sampleRowIndex: fi === '' ? null : fi });
-        if (row) { close(); _rvRenderCommentMarkers(); if (document.getElementById('wf-gc-window')) openGeneralComments(); }
+        if (!row) return;
+        close(); _rvRenderCommentMarkers();
+        // An exception, finding or recommendation on a comment is tied to the file and page, never to a grid cell.
+        if (link === 'existing') {
+          const k = await _chooseExistingItem(ref, 'Link this comment\'s file and page to which item?');
+          if (k !== null && k !== undefined) {
+            const ex = (wpExceptions[ref] || [])[k];
+            if (ex) { pushUndo(ref); ex.linkedFiles = Array.from(new Set((ex.linkedFiles || []).concat(src))); if (!ex.sourceFile) { ex.sourceFile = src; ex.page = page; } renderExceptions(ref); try { _annKick(ref, true); } catch (e) {} }
+          }
+        } else if (link === 'new') {
+          const it = await _openNewItemModal(ref, { cells: [], name: ai !== '' && attrs[ai] ? attrs[ai].title : '', desc: note, extra: { linkedFiles: [src], sourceFile: src, page } });
+          if (it) { try { _annKick(ref, true); } catch (e) {} }
+        }
+        if (document.getElementById('wf-gc-window')) openGeneralComments();
         return;
       }
       const prev = curFor();
@@ -15924,6 +16024,7 @@ function _rvOpenTickModal(opts) {
       close();
       const ok = await _placeManualTickMark(ref, ai, fi, result, note, { sourceFile: src, page, nx, ny }, (prev && prev !== result) ? rationale.trim() : '');
       if (!ok) return;
+      try { const ha = (wpTestAttributes[ref] || []).indexOf(attrs[ai]); if (ha >= 0) { _currentAnnotationAttrIndex = ha; _currentAttrTickSubIdx = 0; _updateAttributeNavUI(); } } catch (e) {}
       if (editing) await _gcDelete(ref, editing.id); // a comment that gained an attribute and a sample became a tick mark
       _rvRenderCommentMarkers();
       const cell = [{ a: ai, s: fi }];
