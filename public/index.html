@@ -5624,21 +5624,6 @@ Testwork Grid" to build a blank grid and record each result yourself.
         <button id="ann-tool-highlight" onclick="setAnnotationTool('highlight')" title="Highlight area" style="font-size:11px;padding:3px 10px;border-radius:5px;border:0.5px solid rgba(255,255,255,0.2);cursor:pointer;background:rgba(255,255,255,0.08);color:#fff;transition:background 0.15s" onmouseover="this.style.background='rgba(255,255,255,0.18)'" onmouseout="if(currentAnnTool!=='highlight')this.style.background='rgba(255,255,255,0.08)'">
           <i class="ti ti-highlight" style="margin-right:4px"></i>Highlight
         </button>
-        <!-- Tick mark divider -->
-        <div style="width:0.5px;height:20px;background:rgba(255,255,255,0.15);flex-shrink:0"></div>
-        <span style="font-size:11px;color:rgba(255,255,255,0.6);font-weight:500;text-transform:uppercase;letter-spacing:0.5px">Tick:</span>
-        <button onclick="placeTickMark('pass')" title="Pass" style="font-size:13px;font-weight:700;padding:2px 8px;border-radius:5px;border:0.5px solid rgba(22,163,74,0.5);cursor:pointer;background:rgba(22,163,74,0.2);color:#4ade80;min-width:32px">
-          ✓
-        </button>
-        <button onclick="placeTickMark('pass_exception')" title="Pass with Exception" style="font-size:13px;font-weight:700;padding:2px 8px;border-radius:5px;border:0.5px solid rgba(234,88,12,0.5);cursor:pointer;background:rgba(234,88,12,0.2);color:#fb923c;min-width:32px">
-          ⚠
-        </button>
-        <button onclick="placeTickMark('fail')" title="Fail" style="font-size:13px;font-weight:700;padding:2px 8px;border-radius:5px;border:0.5px solid rgba(220,38,38,0.5);cursor:pointer;background:rgba(220,38,38,0.2);color:#f87171;min-width:32px">
-          ✗
-        </button>
-        <button onclick="placeTickMark('na')" title="N/A" style="font-size:11px;font-weight:700;padding:2px 8px;border-radius:5px;border:0.5px solid rgba(255,255,255,0.2);cursor:pointer;background:rgba(255,255,255,0.08);color:rgba(255,255,255,0.6);min-width:32px">
-          N/A
-        </button>
         <!-- Right side -->
         <div style="width:0.5px;height:20px;background:rgba(255,255,255,0.15);flex-shrink:0"></div>
         <button id="ann-addtick-btn" onclick="_rvToggleAddTick()" title="Click, then click the page where the tick mark goes (Esc cancels)" style="font-size:11px;padding:3px 9px;border-radius:5px;border:0.5px solid rgba(255,255,255,0.25);cursor:pointer;background:rgba(255,255,255,0.1);color:#fff;font-weight:600;display:flex;align-items:center;gap:4px"><i class="ti ti-check"></i> Add tick mark</button>
@@ -5653,7 +5638,6 @@ Testwork Grid" to build a blank grid and record each result yourself.
         <span id="ann-count-label" style="font-size:11px;color:rgba(255,255,255,0.5)">23 annotations</span>
         <div style="margin-left:auto;display:flex;gap:8px;align-items:center">
           <button onclick="burnAnnotationsToPDF()" id="ann-burn-btn" title="Embed annotations permanently into a downloadable PDF" style="font-size:12px;padding:5px 14px;border-radius:6px;border:1.5px solid rgba(147,197,253,0.5);cursor:pointer;background:rgba(37,99,235,0.25);color:#93c5fd;font-weight:600;display:flex;align-items:center;gap:6px"><i class="ti ti-file-download"></i> Download with Annotations</button>
-          <button onclick="saveAnnotatedPDF()" id="ann-save-btn" style="font-size:12px;padding:5px 14px;border-radius:6px;border:none;cursor:pointer;background:rgb(234,88,12);color:#fff;font-weight:600;display:flex;align-items:center;gap:6px"><i class="ti ti-device-floppy"></i> Save Annotations</button>
         </div>
       </div>
       <!-- Real, new, per explicit request — a Testwork Grid tick mark
@@ -15861,7 +15845,7 @@ async function _gcSave(ref, c) {
   try {
     const r = await fetch('/api/workpapers/' + encodeURIComponent(ref) + '/general-comments/' + encodeURIComponent(c.id), {
       method: 'PUT', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ file: c.file, page: c.page, nx: c.nx, ny: c.ny, text: c.text, attributeIndex: c.attributeIndex, sampleRowIndex: c.sampleRowIndex }) });
+      body: JSON.stringify({ file: c.file, page: c.page, nx: c.nx, ny: c.ny, text: c.text, attributeIndex: c.attributeIndex, sampleRowIndex: c.sampleRowIndex, linkedItems: c.linkedItems }) });
     if (!r.ok) throw new Error('HTTP ' + r.status);
     const row = await r.json();
     const list = _generalComments[ref] || (_generalComments[ref] = []);
@@ -16053,23 +16037,24 @@ function _rvOpenTickModal(opts) {
     if (k >= 0) ai = k;
   }
   let fi = editing ? (editing.sampleRowIndex != null ? editing.sampleRowIndex : '') : (cites.length === 1 ? cites[0] : '');
-  let result = 'pass', staged = [], text = editing ? editing.text : '', rationale = '';
+  let result = '', staged = editing ? ((editing.linkedItems || []).map(r => (wpExceptions[ref] || []).findIndex(e => e && e.ref === r)).filter(i => i >= 0)) : [], text = editing ? editing.text : '', rationale = '';
   if (tk) { // editing a tick mark that is already on the page: its cell is fixed, its result and explanation can change
     ai = tk.ai; fi = tk.fi;
     const mk = (((rows[fi] || {}).results || []).find(r => r.title === (attrs[ai] || {}).title) || {}).marks;
-    if (tk.aiMark) { result = tk.result || 'pass'; text = tk.note || ''; } else { const m0 = mk && mk[tk.markIdx]; if (m0) { result = m0.result || 'pass'; text = m0.note || ''; } }
+    if (tk.aiMark) { result = tk.result || 'pass'; text = tk.note || ''; } else { const m0 = mk && mk[tk.markIdx]; if (m0) { result = m0.result || ''; text = m0.note || ''; } }
   }
+  const origResult = result; // a tick mark that already has a result keeps one; a new one can be left without
   document.querySelectorAll('.rv-tick-overlay').forEach(x => x.remove());
   const ov = document.createElement('div');
   ov.className = 'rv-tick-overlay';
   ov.style.cssText = 'position:fixed;inset:0;background:rgba(0,0,0,0.45);z-index:10050;display:flex;align-items:center;justify-content:center';
   document.body.appendChild(ov);
   const close = () => ov.remove();
-  const RES = [['pass', 'Pass', '#16a34a'], ['pass_exception', 'Pass with Exception', '#d97706'], ['fail', 'Fail', '#dc2626'], ['na', 'N/A', '#6b7280']];
+  const RES = [['pass', 'Pass', '#16a34a', 'rgba(22,163,74,0.15)'], ['fail', 'Fail', '#dc2626', 'rgba(220,38,38,0.15)']]; // the same two buttons the Testwork Grid cell window uses
   const curFor = () => { if (ai === '' || fi === '') return null; const s = _findOverrideFor(ref, ai, fi), a = attrs[ai], m = a ? ((rows[fi] && rows[fi].results) || []).find(r => r.title === a.title) : null; return (s && s.override_result) || (m && m.result) || null; };
   const grab = () => { const t = ov.querySelector('.rvt-text'); if (t) text = t.value; const r = ov.querySelector('.rvt-rat'); if (r) rationale = r.value; };
   const render = () => {
-    const full = ai !== '' && fi !== '', cur = curFor(), changing = full && cur && cur !== result;
+    const full = ai !== '' && fi !== '', cur = curFor(), changing = full && cur && result && cur !== result;
     const btn = (on, col) => `border:1px solid ${on ? col : 'rgba(0,0,0,0.2)'};background:${on ? col : '#fff'};color:${on ? '#fff' : '#374151'}`;
     ov.innerHTML = `<div class="rvt-panel" style="background:var(--bg-primary);border-radius:var(--radius-lg);width:min(540px,94vw);max-height:90vh;display:flex;flex-direction:column;box-shadow:0 10px 40px rgba(0,0,0,0.3);position:relative;resize:both;overflow:hidden;min-width:380px;min-height:300px;max-width:98vw">
       <div class="rvt-drag" title="Drag to move" style="background:var(--wf-navy);color:#fff;padding:14px 18px;border-radius:var(--radius-lg) var(--radius-lg) 0 0;font-size:13px;font-weight:600;cursor:move;user-select:none;flex-shrink:0">${tk ? 'Edit tick mark' : editing ? 'Edit general comment' : 'Add tick mark'} <span style="font-weight:400;opacity:.75">— ${escHtml(src)}, page ${page}</span></div>
@@ -16080,9 +16065,10 @@ function _rvOpenTickModal(opts) {
           <label style="display:flex;flex-direction:column;gap:3px"><span style="font-size:10px;text-transform:uppercase;letter-spacing:.3px;color:var(--text-tertiary)">Sample</span>
             <select class="rvt-samp" ${tk ? 'disabled' : ''} style="width:100%;font-size:12px;padding:5px;border:1px solid rgba(0,0,0,0.2);border-radius:4px"><option value="">— None —</option>${Array.from({ length: nSamples }, (_, i) => `<option value="${i}" ${String(fi) === String(i) ? 'selected' : ''}>${escHtml(sampleLabel(i))}${cites.includes(i) ? '  (cites this file)' : ''}</option>`).join('')}</select></label>
         </div>
-        ${full ? '' : `<div style="padding:7px 10px;border:0.5px solid #fcd34d;background:#fffbeb;border-radius:6px;font-size:11.5px;color:#b45309"><strong>General comment.</strong> Without both an attribute and a sample this is saved as a general comment: no pass/fail, and it is not in the Testwork Grid or the Testwork file. An attribute or sample you pick is kept as a label only; it is not tied to a grid cell. You can still link an exception, finding or recommendation, tied to this file and page instead of a cell.</div>`}
+        ${full ? '' : `<div style="padding:7px 10px;border:0.5px solid #fcd34d;background:#fffbeb;border-radius:6px;font-size:11.5px;color:#b45309"><strong>The Testwork Grid will not be updated</strong> until both an attribute and a sample are selected. Until then this is saved as a general comment: no pass/fail, and it is not in the Testwork Grid or the Testwork file. An attribute or sample you pick is kept as a label only; it is not tied to a grid cell. You can still link an exception, finding or recommendation, tied to this file and page instead of a cell.</div>`}
         <div style="${full ? '' : 'opacity:.45;pointer-events:none'}"><div style="font-size:10px;text-transform:uppercase;letter-spacing:.3px;color:var(--text-tertiary);margin-bottom:3px">Pass / fail</div>
-          <div style="display:flex;gap:6px;flex-wrap:wrap">${RES.map(([k, l, c]) => `<button class="rvt-res" data-r="${k}" style="font-size:11.5px;font-weight:600;padding:4px 11px;border-radius:5px;cursor:pointer;${btn(full && result === k, c)}">${l}</button>`).join('')}</div></div>
+          <div style="display:flex;gap:6px;max-width:300px">${RES.map(([k, l, c, bg]) => `<button class="rvt-res" data-r="${k}" style="flex:1;padding:6px 0;border-radius:4px;cursor:pointer;font-weight:700;border:1px solid ${full && result === k ? c : 'rgba(0,0,0,0.15)'};background:${full && result === k ? bg : '#fff'};color:${c}">${l}</button>`).join('')}</div>
+          ${full && !result ? '<div style="font-size:11px;color:var(--text-tertiary);margin-top:4px">None selected: the tick mark is added to the cell without changing its pass/fail result. Click a button again to clear it.</div>' : ''}</div>
         <label style="display:flex;flex-direction:column;gap:3px"><span style="font-size:10px;text-transform:uppercase;letter-spacing:.3px;color:var(--text-tertiary)">${full ? 'Tick mark explanation' : 'Comment'}</span>
           <textarea class="rvt-text" rows="4" placeholder="${full ? 'Tick mark explanation' : 'Comment text'}" style="font-size:12px;padding:6px 8px;border:1px solid rgba(0,0,0,0.2);border-radius:6px;font-family:inherit;resize:vertical">${escHtml(text)}</textarea></label>
         ${changing ? `<label style="display:flex;flex-direction:column;gap:3px"><span style="font-size:10px;text-transform:uppercase;letter-spacing:.3px;color:var(--text-tertiary)">Rationale (optional): why is the existing pass/fail designation being overwritten?</span><textarea class="rvt-rat" rows="2" style="font-size:12px;padding:6px 8px;border:1px solid rgba(0,0,0,0.2);border-radius:6px;font-family:inherit;resize:vertical">${escHtml(rationale)}</textarea></label>` : ''}
@@ -16097,7 +16083,7 @@ function _rvOpenTickModal(opts) {
     _rvWireModalGeometry(ov);
     ov.querySelector('.rvt-attr').onchange = e => { grab(); ai = e.target.value === '' ? '' : Number(e.target.value); render(); };
     ov.querySelector('.rvt-samp').onchange = e => { grab(); fi = e.target.value === '' ? '' : Number(e.target.value); render(); };
-    ov.querySelectorAll('.rvt-res').forEach(b => b.onclick = () => { grab(); result = b.dataset.r; render(); });
+    ov.querySelectorAll('.rvt-res').forEach(b => b.onclick = () => { grab(); result = (result === b.dataset.r && !origResult) ? '' : b.dataset.r; render(); });
     ov.querySelector('.rvt-link-existing').onclick = async () => {
       grab();
       const idxs = await _chooseExistingItem(ref, full ? 'Link this tick mark\'s cell to which Exceptions, Findings or Recommendations?' : 'Link this comment\'s file and page to which Exceptions, Findings or Recommendations?', { multi: true });
@@ -16125,20 +16111,20 @@ function _rvOpenTickModal(opts) {
         // Exceptions, findings and recommendations on a comment are tied to the file and page, never to a grid cell.
         staged.forEach(k => { const ex = (wpExceptions[ref] || [])[k]; if (ex) { pushUndo(ref); ex.linkedFiles = Array.from(new Set((ex.linkedFiles || []).concat(src))); if (!ex.sourceFile) { ex.sourceFile = src; ex.page = page; } } });
         if (staged.length) { try { renderExceptions(ref); } catch (e) {} }
-        const row = await _gcSave(ref, { id: editing ? editing.id : _gcNewId(), file: src, page, nx, ny, text: note, attributeIndex: ai === '' ? null : ai, sampleRowIndex: fi === '' ? null : fi });
+        const row = await _gcSave(ref, { id: editing ? editing.id : _gcNewId(), file: src, page, nx, ny, text: note, attributeIndex: ai === '' ? null : ai, sampleRowIndex: fi === '' ? null : fi, linkedItems: staged.map(k => ((wpExceptions[ref] || [])[k] || {}).ref).filter(Boolean) });
         if (!row) return;
         close(); _rvRenderCommentMarkers();
         if (document.getElementById('wf-gc-window')) openGeneralComments();
         return;
       }
       const prev = curFor();
-      if (prev === 'fail' && result !== 'fail' && !(await _confirmFailToPass(ref, [{ ai, fi, target: result }]))) return;
+      if (result && prev === 'fail' && result !== 'fail' && !(await _confirmFailToPass(ref, [{ ai, fi, target: result }]))) return;
       close();
       // Link the chosen items to this cell first, so the rebuilt PDFs already show them on the tick mark.
       if (staged.length) { const cl = [{ a: ai, s: fi }]; staged.forEach(k => { try { _addCellsToItem(ref, k, cl); } catch (e) {} }); try { renderExceptions(ref); } catch (e) {} }
-      const ok = tk && tk.aiMark ? await _editAiTickMark(ref, ai, fi, result, note, (prev && prev !== result) ? rationale.trim() : '', tk.aiNote)
-                    : tk ? await _editPlacedTickMark(ref, ai, fi, tk.markIdx, result, note, (prev && prev !== result) ? rationale.trim() : '')
-                    : await _placeManualTickMark(ref, ai, fi, result, note, { sourceFile: src, page, nx, ny }, (prev && prev !== result) ? rationale.trim() : '');
+      const ok = tk && tk.aiMark ? await _editAiTickMark(ref, ai, fi, result, note, (result && prev && prev !== result) ? rationale.trim() : '', tk.aiNote)
+                    : tk ? await _editPlacedTickMark(ref, ai, fi, tk.markIdx, result, note, (result && prev && prev !== result) ? rationale.trim() : '')
+                    : await _placeManualTickMark(ref, ai, fi, result, note, { sourceFile: src, page, nx, ny }, (result && prev && prev !== result) ? rationale.trim() : '');
       if (!ok) return;
       try { const ha = (wpTestAttributes[ref] || []).indexOf(attrs[ai]); if (ha >= 0) { _currentAnnotationAttrIndex = ha; _attrCurMark = null; _updateAttributeNavUI(); } } catch (e) {}
       if (editing) await _gcDelete(ref, editing.id); // a comment that gained an attribute and a sample became a tick mark
@@ -16306,7 +16292,7 @@ async function _editPlacedTickMark(ref, ai, fi, markIdx, result, note, rationale
   const mark = entry && (entry.marks || [])[markIdx];
   if (!mark) return false;
   mark.result = result; mark.note = note;
-  if (markIdx === entry.marks.length - 1) { entry.result = result; entry.note = note; await _postOverride(ref, ai, fi, result, note, rationale); }
+  if (markIdx === entry.marks.length - 1 && result) { entry.result = result; entry.note = note; await _postOverride(ref, ai, fi, result, note, rationale); }
   await _persistCellMarks(ref, ai, fi);
   renderAnalysisResultsGrid(ref);
   return true;
@@ -16376,7 +16362,8 @@ async function openGeneralComments() {
   const aLabel = i => i == null ? '' : (attrs[i] ? ((attrs[i].attrRef || attrs[i].num) ? (attrs[i].attrRef || attrs[i].num) + '. ' : '') + attrs[i].title : 'Attribute ' + (i + 1));
   const sLabel = i => i == null ? '' : ((rows[i] && rows[i].sampleDesc) || 'Sample ' + (i + 1));
   const fmt = d => { try { return d ? new Date(d).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' }) : ''; } catch (e) { return ''; } };
-  const head = ['File', 'Page', 'Attribute', 'Sample', 'Comment', 'Added by', 'Date'];
+  const head = ['File', 'Page', 'Attribute', 'Sample', 'Comment', 'Exceptions, findings, recommendations', 'Added by', 'Date'];
+  const itemsOf = c => (c.linkedItems || []).map(r => { const e = (wpExceptions[ref] || []).find(x => x && x.ref === r); return r + (e && e.name ? ' – ' + e.name : ''); }).join('\n');
   const all = (_generalComments[ref] || []).slice();
   const ov = document.createElement('div');
   ov.id = 'wf-gc-window';
@@ -16388,12 +16375,12 @@ async function openGeneralComments() {
     <div style="display:flex;gap:8px;justify-content:flex-end;padding:10px 16px;border-top:0.5px solid var(--border-light)"><button class="btn-s gc-dl" style="font-size:12px"><i class="ti ti-download"></i> Download (.xlsx)</button><button class="btn-p gc-close" style="font-size:12px">Close</button></div></div>`;
   document.body.appendChild(ov);
   const q = s => ov.querySelector(s);
-  const vis = () => { const t = q('.gc-q').value.trim().toLowerCase(); return all.filter(c => !t || [c.file, c.text, aLabel(c.attributeIndex), sLabel(c.sampleRowIndex), c.createdBy].join(' ').toLowerCase().includes(t)); };
+  const vis = () => { const t = q('.gc-q').value.trim().toLowerCase(); return all.filter(c => !t || [c.file, c.text, aLabel(c.attributeIndex), sLabel(c.sampleRowIndex), itemsOf(c), c.createdBy].join(' ').toLowerCase().includes(t)); };
   const render = () => {
     const list = vis();
     q('.gc-count').textContent = `${list.length} of ${all.length}`;
     q('.gc-body').innerHTML = !all.length ? '<div style="padding:24px;color:var(--text-tertiary)">No general comments yet. Add one in the Reviewer with Add tick mark, leaving the attribute or sample empty.</div>'
-      : `<table style="border-collapse:collapse;width:100%"><thead><tr>${head.map(h => `<th style="position:sticky;top:0;background:#f3f4f6;text-align:left;padding:6px 8px;border-bottom:1px solid var(--border-light);white-space:nowrap">${h}</th>`).join('')}<th style="position:sticky;top:0;background:#f3f4f6;border-bottom:1px solid var(--border-light)"></th></tr></thead><tbody>${list.map(c => `<tr>${[c.file, c.page, aLabel(c.attributeIndex), sLabel(c.sampleRowIndex), c.text, c.createdBy || '', fmt(c.createdAt)].map(v => `<td style="vertical-align:top;padding:6px 8px;border-bottom:0.5px solid var(--border-light);white-space:pre-wrap;max-width:320px">${escHtml(String(v == null ? '' : v))}</td>`).join('')}<td style="padding:6px 8px;border-bottom:0.5px solid var(--border-light);white-space:nowrap"><button class="btn-s gc-open" data-id="${escAttr(c.id)}" style="font-size:11px">Open file</button> <button class="btn-s gc-edit" data-id="${escAttr(c.id)}" style="font-size:11px">Edit</button></td></tr>`).join('')}</tbody></table>`;
+      : `<table style="border-collapse:collapse;width:100%"><thead><tr>${head.map(h => `<th style="position:sticky;top:0;background:#f3f4f6;text-align:left;padding:6px 8px;border-bottom:1px solid var(--border-light);white-space:nowrap">${h}</th>`).join('')}<th style="position:sticky;top:0;background:#f3f4f6;border-bottom:1px solid var(--border-light)"></th></tr></thead><tbody>${list.map(c => `<tr>${[c.file, c.page, aLabel(c.attributeIndex), sLabel(c.sampleRowIndex), c.text, itemsOf(c), c.createdBy || '', fmt(c.createdAt)].map(v => `<td style="vertical-align:top;padding:6px 8px;border-bottom:0.5px solid var(--border-light);white-space:pre-wrap;max-width:320px">${escHtml(String(v == null ? '' : v))}</td>`).join('')}<td style="padding:6px 8px;border-bottom:0.5px solid var(--border-light);white-space:nowrap"><button class="btn-s gc-open" data-id="${escAttr(c.id)}" style="font-size:11px">Open file</button> <button class="btn-s gc-edit" data-id="${escAttr(c.id)}" style="font-size:11px">Edit</button></td></tr>`).join('')}</tbody></table>`;
     const by = id => all.find(x => x.id === id);
     ov.querySelectorAll('.gc-edit').forEach(b => b.onclick = () => { const c = by(b.dataset.id); if (c) _rvOpenTickModal({ ref, src: c.file, comment: c }); });
     ov.querySelectorAll('.gc-open').forEach(b => b.onclick = async () => {
@@ -16410,8 +16397,8 @@ async function openGeneralComments() {
   ov.addEventListener('mousedown', e => { if (e.target === ov) ov.remove(); });
   q('.gc-dl').onclick = () => {
     try {
-      const ws = XLSX.utils.aoa_to_sheet([head].concat(vis().map(c => [c.file, c.page, aLabel(c.attributeIndex), sLabel(c.sampleRowIndex), c.text, c.createdBy || '', fmt(c.createdAt)])));
-      ws['!cols'] = [34, 6, 30, 22, 70, 18, 14].map(w => ({ wch: w }));
+      const ws = XLSX.utils.aoa_to_sheet([head].concat(vis().map(c => [c.file, c.page, aLabel(c.attributeIndex), sLabel(c.sampleRowIndex), c.text, itemsOf(c), c.createdBy || '', fmt(c.createdAt)])));
+      ws['!cols'] = [34, 6, 30, 22, 70, 40, 18, 14].map(w => ({ wch: w }));
       const wb = XLSX.utils.book_new(); XLSX.utils.book_append_sheet(wb, ws, 'General Comments');
       const d = new Date(), pad = n => String(n).padStart(2, '0');
       XLSX.writeFile(wb, `${ref}_GeneralComments_${d.getFullYear()}${pad(d.getMonth() + 1)}${pad(d.getDate())}.xlsx`);
@@ -29856,14 +29843,13 @@ async function _placeManualTickMark(ref, ai, fi, result, note, evidence, rationa
   // The cell's own representative fields mirror this newest placement —
   // the same convention every other mark-producing path in this app
   // already follows for a single, most-current answer.
-  entry.result     = mark.result;
-  entry.note       = mark.note;
+  if (mark.result) { entry.result = mark.result; entry.note = mark.note; } // with no pass/fail the cell's own result and explanation stay as they are
   entry.sourceFile = mark.sourceFile;
   entry.page       = mark.page;
   entry.section    = mark.section;
   entry.paragraph  = mark.paragraph;
 
-  await _postOverride(ref, ai, fi, result, note, rationale);
+  if (result) await _postOverride(ref, ai, fi, result, note, rationale);
   await _persistCellMarks(ref, ai, fi);
 
   try {
@@ -47237,8 +47223,18 @@ function _showRealConsentScreen(resumeFn) {
   const overlay = document.getElementById('consent-screen-overlay');
   if (overlay) overlay.style.display = 'flex';
 }
+// The Select your organization window that follows is moved so its OK button sits where the consent button was.
+function _alignTenantModalToConsent() {
+  const btn = document.getElementById('tenant-selection-ok-btn');
+  const card = btn && btn.closest('#tenant-selection-overlay > div');
+  if (!card || window._consentBtnTop == null) return;
+  card.style.transform = '';
+  const dy = window._consentBtnTop - btn.getBoundingClientRect().top, r = card.getBoundingClientRect();
+  card.style.transform = 'translateY(' + Math.round(Math.max(8 - r.top, Math.min(window.innerHeight - 8 - r.bottom, dy))) + 'px)';
+}
 function _acknowledgeConsentScreen() {
   const overlay = document.getElementById('consent-screen-overlay');
+  try { const cb = document.getElementById('consent-screen-ok-btn'); if (cb && overlay && overlay.style.display !== 'none') window._consentBtnTop = cb.getBoundingClientRect().top; } catch (e) {}
   if (overlay) overlay.style.display = 'none';
   // Real, actual, fire-and-forget record of this, real, acknowledgment
   // — doesn't block the real, actual login flow on a network
@@ -47413,6 +47409,7 @@ async function _advanceToTenantSelection() {
   document.querySelectorAll('.page').forEach(p => p.classList.remove('active'));
   const tenantOverlay = document.getElementById('tenant-selection-overlay');
   if (tenantOverlay) tenantOverlay.style.display = 'flex';
+  try { _alignTenantModalToConsent(); } catch (e) {}
 
   const dropdown = document.getElementById('tenant-selection-dropdown');
   const errEl = document.getElementById('tenant-selection-error');

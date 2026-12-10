@@ -1886,6 +1886,8 @@ async function initDB() {
           );
           CREATE INDEX IF NOT EXISTS idx_general_comments_wp ON general_comments(tenant_id, workpaper_ref);
         `);
+        // The Exceptions, Findings and Recommendations (their reference numbers) tied to each general comment.
+        await pool.query(`ALTER TABLE general_comments ADD COLUMN IF NOT EXISTS linked_items JSONB NOT NULL DEFAULT '[]'::jsonb`);
         await pool.query(`CREATE INDEX IF NOT EXISTS idx_sample_files_version_of ON sample_files (tenant_id, ref, version_of) WHERE version_of IS NOT NULL`);
         // What each generated annotated PDF was last built from, so a stale one can be spotted and rebuilt.
         await pool.query(`
@@ -6796,7 +6798,7 @@ app.get('/api/workpapers/:ref/attribute-sample-results', async (req, res) => {
 // ── General comments (Reviewer comments not tied to a grid cell) ──
 const _gcRow = r => ({ id: r.comment_id, file: r.source_file, page: r.page, nx: r.nx, ny: r.ny, text: r.body,
   attributeIndex: r.attribute_index, sampleRowIndex: r.sample_row_index, createdBy: r.created_by, updatedBy: r.updated_by,
-  createdAt: r.created_at, updatedAt: r.updated_at });
+  createdAt: r.created_at, updatedAt: r.updated_at, linkedItems: Array.isArray(r.linked_items) ? r.linked_items : [] });
 app.get('/api/workpapers/:ref/general-comments', async (req, res) => {
   if (!pool) return res.status(503).json({ error: 'No database' });
   try {
@@ -6811,15 +6813,16 @@ app.put('/api/workpapers/:ref/general-comments/:id', async (req, res) => {
   if (!text || !b.file) return res.status(400).json({ error: 'file and text are required' });
   const num = v => (v === null || v === undefined || v === '' || !Number.isFinite(Number(v))) ? null : Number(v);
   const idx = v => (Number.isInteger(Number(v)) && v !== null && v !== '') ? Number(v) : null;
+  const linked = Array.isArray(b.linkedItems) ? JSON.stringify(b.linkedItems.map(x => String(x).slice(0, 60)).filter(Boolean).slice(0, 100)) : null;
   try {
     const r = await pool.query(
-      `INSERT INTO general_comments (tenant_id, workpaper_ref, comment_id, source_file, page, nx, ny, body, attribute_index, sample_row_index, created_by, updated_by)
-       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$11)
+      `INSERT INTO general_comments (tenant_id, workpaper_ref, comment_id, source_file, page, nx, ny, body, attribute_index, sample_row_index, created_by, updated_by, linked_items)
+       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$11,COALESCE($12::jsonb,'[]'::jsonb))
        ON CONFLICT (tenant_id, workpaper_ref, comment_id)
-       DO UPDATE SET source_file=$4, page=$5, nx=$6, ny=$7, body=$8, attribute_index=$9, sample_row_index=$10, updated_by=$11, updated_at=NOW()
+       DO UPDATE SET source_file=$4, page=$5, nx=$6, ny=$7, body=$8, attribute_index=$9, sample_row_index=$10, updated_by=$11, linked_items=COALESCE($12::jsonb, general_comments.linked_items), updated_at=NOW()
        RETURNING *`,
       [req.currentTenantId, req.params.ref, req.params.id, String(b.file), Math.max(1, parseInt(b.page, 10) || 1), num(b.nx), num(b.ny), text,
-       idx(b.attributeIndex), idx(b.sampleRowIndex), req.currentUser?.login_id || '']);
+       idx(b.attributeIndex), idx(b.sampleRowIndex), req.currentUser?.login_id || '', linked]);
     res.json(_gcRow(r.rows[0]));
   } catch (err) { return fail(res, err, 'PUT /api/workpapers/:ref/general-comments/:id:'); }
 });
