@@ -1888,6 +1888,29 @@ async function initDB() {
         `);
         // The Exceptions, Findings and Recommendations (their reference numbers) tied to each general comment.
         await pool.query(`ALTER TABLE general_comments ADD COLUMN IF NOT EXISTS linked_items JSONB NOT NULL DEFAULT '[]'::jsonb`);
+        // Reviewer highlights and boxes drawn on a sample PDF. Positions are fractions of the page (y measured from the bottom).
+        // They are written into every annotated copy of the file as real PDF annotations and never touch the Testwork Grid.
+        await pool.query(`
+          CREATE TABLE IF NOT EXISTS reviewer_markups (
+            tenant_id     TEXT NOT NULL,
+            workpaper_ref TEXT NOT NULL,
+            markup_id     TEXT NOT NULL,
+            source_file   TEXT NOT NULL,
+            page          INTEGER NOT NULL DEFAULT 1,
+            kind          TEXT NOT NULL,
+            x0            REAL NOT NULL,
+            y0            REAL NOT NULL,
+            x1            REAL NOT NULL,
+            y1            REAL NOT NULL,
+            note          TEXT,
+            created_by    TEXT,
+            updated_by    TEXT,
+            created_at    TIMESTAMPTZ DEFAULT NOW(),
+            updated_at    TIMESTAMPTZ DEFAULT NOW(),
+            PRIMARY KEY (tenant_id, workpaper_ref, markup_id)
+          );
+          CREATE INDEX IF NOT EXISTS idx_reviewer_markups_wp ON reviewer_markups(tenant_id, workpaper_ref);
+        `);
         await pool.query(`CREATE INDEX IF NOT EXISTS idx_sample_files_version_of ON sample_files (tenant_id, ref, version_of) WHERE version_of IS NOT NULL`);
         // What each generated annotated PDF was last built from, so a stale one can be spotted and rebuilt.
         await pool.query(`
@@ -6825,6 +6848,43 @@ app.put('/api/workpapers/:ref/general-comments/:id', async (req, res) => {
        idx(b.attributeIndex), idx(b.sampleRowIndex), req.currentUser?.login_id || '', linked]);
     res.json(_gcRow(r.rows[0]));
   } catch (err) { return fail(res, err, 'PUT /api/workpapers/:ref/general-comments/:id:'); }
+});
+// ── Reviewer markups (highlights and boxes on a sample PDF) ──
+const _mkRow = r => ({ id: r.markup_id, file: r.source_file, page: r.page, kind: r.kind, x0: r.x0, y0: r.y0, x1: r.x1, y1: r.y1,
+  note: r.note || '', createdBy: r.created_by, updatedBy: r.updated_by, createdAt: r.created_at, updatedAt: r.updated_at });
+app.get('/api/workpapers/:ref/markups', async (req, res) => {
+  if (!pool) return res.status(503).json({ error: 'No database' });
+  try {
+    const r = await pool.query(`SELECT * FROM reviewer_markups WHERE tenant_id=$1 AND workpaper_ref=$2 ORDER BY created_at`, [req.currentTenantId, req.params.ref]);
+    res.json(r.rows.map(_mkRow));
+  } catch (err) { return fail(res, err, 'GET /api/workpapers/:ref/markups:'); }
+});
+app.put('/api/workpapers/:ref/markups/:id', async (req, res) => {
+  if (!pool) return res.status(503).json({ error: 'No database' });
+  const b = req.body || {};
+  const kind = String(b.kind || '');
+  if (!b.file || !['highlight', 'box'].includes(kind)) return res.status(400).json({ error: 'file and kind (highlight or box) are required' });
+  const c = v => Math.max(0, Math.min(1, Number(v)));
+  const x0 = c(b.x0), y0 = c(b.y0), x1 = c(b.x1), y1 = c(b.y1);
+  if (![x0, y0, x1, y1].every(Number.isFinite) || !(x1 > x0) || !(y1 > y0)) return res.status(400).json({ error: 'a rectangle (x0 < x1, y0 < y1) is required' });
+  try {
+    const r = await pool.query(
+      `INSERT INTO reviewer_markups (tenant_id, workpaper_ref, markup_id, source_file, page, kind, x0, y0, x1, y1, note, created_by, updated_by)
+       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$12)
+       ON CONFLICT (tenant_id, workpaper_ref, markup_id)
+       DO UPDATE SET source_file=$4, page=$5, kind=$6, x0=$7, y0=$8, x1=$9, y1=$10, note=$11, updated_by=$12, updated_at=NOW()
+       RETURNING *`,
+      [req.currentTenantId, req.params.ref, req.params.id, String(b.file), Math.max(1, parseInt(b.page, 10) || 1), kind, x0, y0, x1, y1,
+       String(b.note || '').slice(0, 2000), req.currentUser?.login_id || '']);
+    res.json(_mkRow(r.rows[0]));
+  } catch (err) { return fail(res, err, 'PUT /api/workpapers/:ref/markups/:id:'); }
+});
+app.delete('/api/workpapers/:ref/markups/:id', async (req, res) => {
+  if (!pool) return res.status(503).json({ error: 'No database' });
+  try {
+    await pool.query(`DELETE FROM reviewer_markups WHERE tenant_id=$1 AND workpaper_ref=$2 AND markup_id=$3`, [req.currentTenantId, req.params.ref, req.params.id]);
+    res.json({ ok: true });
+  } catch (err) { return fail(res, err, 'DELETE /api/workpapers/:ref/markups/:id:'); }
 });
 app.delete('/api/workpapers/:ref/general-comments/:id', async (req, res) => {
   if (!pool) return res.status(503).json({ error: 'No database' });
