@@ -419,6 +419,8 @@
     padding: 20px;
   }
   #file-preview-overlay.open { display: flex; }
+  body.rq-docked { padding-right: 460px; }
+  body.rq-docked #file-preview-overlay { right: 460px; }
   #file-preview-modal {
     background: var(--bg-primary);
     border-radius: var(--radius-lg);
@@ -4136,6 +4138,7 @@ to the facility name.  If not found return an empty cell</textarea>
           </div>
           <div class="sect-body" style="padding:0;overflow-x:auto">
             <div style="padding:4px 12px 2px;font-size:10px;color:var(--text-tertiary);opacity:0.75">Double click on a testwork cell to review or modify the pass/fail value or tick mark explanation. &lt;ctrl&gt; click to select multiple cells at once and then enter to mass modify the pass/fail value.</div>
+            <div id="rq-bar"></div>
             <div id="analysis-grid-rows"></div>
           </div>
           <div style="display:flex;gap:8px;padding:12px 16px;border-top:0.5px solid var(--border-light)">
@@ -7653,6 +7656,7 @@ function openWP(i) {
   // click time, well after both loads had long since finished.
   loadSampleDataFromDB(w.ref);
   loadReviewNotesFromDB(w.ref);
+  _rqLoad(w.ref);
   loadExportStateFromDB(w.ref);
   _annOnOpen(w.ref);
   loadExtractedDataFromDB(w.ref).then(function(){ return loadExtractedDataRecordsFromDB(w.ref); });
@@ -8936,6 +8940,7 @@ function _updateAttributeNavUI() {
   const cur = entries.findIndex(e => e.i === _currentAnnotationAttrIndex && _attrCurMark && e.m.id === _attrCurMark.id);
   if (prevBtn) { prevBtn.disabled = cur <= 0; prevBtn.style.opacity = prevBtn.disabled ? '0.35' : '1'; }
   if (nextBtn) { nextBtn.disabled = cur >= entries.length - 1; nextBtn.style.opacity = nextBtn.disabled ? '0.35' : '1'; }
+  try { _rvSyncSelectionToNav(); } catch (e) {} // the tick mark the header is on shows as selected
 }
 
 // Real, selects a specific attribute — by dropdown, by the main
@@ -13646,7 +13651,6 @@ function _openBulkResultModal() {
     const cl = cells.map(c => ({ a: c.ai, s: c.fi })), n = stagedLinks.length;
     stagedLinks.forEach(i => _addCellsToItem(ref, i, cl));
     const names = stagedLinks.map(i => ((wpExceptions[ref] || [])[i] || {}).ref).filter(Boolean).join(', ');
-    if (names) cells.forEach(c => { try { _addChangeNote(ref, c.ai, c.fi, `Linked to ${names}.`, _csId, cells.length); } catch (e) {} });
     stagedLinks = [];
     renderExceptions(ref); renderAnalysisResultsGrid(ref);
     return n;
@@ -13837,10 +13841,10 @@ function _openBulkResultModal() {
       const note = newNoteFor(c);
       const reason = (c.current !== chosen ? rationale : '') || c.saved?.override_rationale || '';
       let row = null;
-      try { row = await _postOverride(ref, c.ai, c.fi, chosen, note, reason, { silent: true }); } catch (e) { row = null; }
+      try { row = await _postOverride(ref, c.ai, c.fi, chosen, note, reason, { silent: true, csId: _csId, csSize: total }); } catch (e) { row = null; }
       if (!row) failed.push(`Attribute ${attrLabel(c.ai)}, sample ${c.fi + 1}`);
       else {
-        try { _addChangeNote(ref, c.ai, c.fi, [c.current !== chosen ? `Result changed from ${_resWord(c.current)} to ${_resWord(chosen)}.` + (reason ? ' Rationale: ' + reason : '') : '', explText ? explWord() : ''].filter(Boolean).join(' '), _csId, total); } catch (e) {}
+        try { if (explText) _addChangeNote(ref, c.ai, c.fi, explWord(), _csId, total); } catch (e) {}
         try { await _syncOverrideToAnnotatedFiles(ref, c.ai, c.fi, chosen, note, true); }
         catch (e) { console.error('[BulkResult] annotated-file sync failed:', e.message); syncFailed.push(`Attribute ${attrLabel(c.ai)}, sample ${c.fi + 1}`); }
       }
@@ -14209,6 +14213,7 @@ function renderAnalysisResultsGrid(ref) {
   </div>`;
 
   container.innerHTML = headRow + bodyRows + tipLine + legend;
+  try { _rqAfterGridRender(ref); } catch (e) { console.warn('[Review queue]', e.message); }
   // Re-apply the keyboard-selection highlight (if any) after a full
   // re-render — the DOM node it was pointing at no longer exists.
   _refreshGridSelectionHighlight();
@@ -14233,6 +14238,7 @@ function _gridCellEl(ref, ai, fi) {
 
 function _refreshGridSelectionHighlight() {
   document.querySelectorAll('#analysis-grid-rows [data-cell-key]').forEach(el => { el.style.outline = ''; el.style.outlineOffset = ''; el.style.background = ''; delete el.dataset.msel; });
+  try { _rqMarkCurrent(); } catch (e) {}
   // Multi-selected cells (Ctrl/Cmd+click, Shift+click, header clicks): blue tint + outline.
   _gridMulti.keys.forEach(k => {
     const el = document.querySelector(`#analysis-grid-rows [data-cell-key="${k}"]`);
@@ -14269,6 +14275,555 @@ async function _handleEmptyCellClick(cellEl, ref, ai, fi, attrRefLabel, attrTitl
   const freshCellEl = _gridCellEl(ref, ai, fi) || cellEl;
   _openCellQuickPopover(freshCellEl, ref, ai, fi, attrRefLabel, attrTitle);
 }
+
+/* ══════════════════════════════════════
+   REVIEW WORKSPACE — filter the Testwork Grid, step through cells, comments or findings/exceptions, review them in a
+   docked panel (cell, comments, linked E/F/R) that can be popped out to a second screen, and mark cells reviewed.
+   A cell's "reviewed" mark records who and when (table cell_reviews). The reviewer's own filters, mode, saved views and
+   position are kept per workpaper (table review_session_state) so a session resumes where it was left.
+══════════════════════════════════════ */
+const _cellReviews = {};   // ref -> { 'ai:fi': { by, byName, at } }
+const _rqNoF = () => ({ res: [], note: [], item: [], rev: [], itemRef: '', person: '' });
+const _rq = { ref: null, on: false, f: _rqNoF(), order: 'row', follow: true, mode: 'cells', dock: true, pop: null, curNote: null, curItem: null, drill: null, views: [], viewSel: '', panes: { cell: true, comments: true, items: true, roll: true, expl: true }, rollAll: false, timer: null, saveT: null };
+const _RQ_GROUPS = [
+  ['res', 'Result', [['pass', 'Pass'], ['fail', 'Fail'], ['blank', 'Not tested'], ['overridden', 'System result overridden']]],
+  ['note', 'Comments', [['any', 'Any'], ['none', 'None'], ['open', 'Open'], ['cleared', 'Cleared'], ['awaiting', 'Awaiting approval'], ['approved', 'Approved'], ['rejected', 'Rejected']]],
+  ['item', 'E/F/R', [['any', 'Any'], ['none', 'None'], ['exception', 'Exception'], ['finding', 'Finding'], ['recommendation', 'Recommendation']]],
+  ['rev', 'Reviewed', [['not', 'Not yet reviewed'], ['yes', 'Reviewed']]],
+];
+const _RQ_VIEWS = [
+  ['b:fails', 'Fails and system overrides', { res: ['fail', 'overridden'] }],
+  ['b:open', 'Open comments', { note: ['open'] }],
+  ['b:await', 'Cleared, awaiting approval', { note: ['awaiting'] }],
+  ['b:rej', 'Rejected clearances', { note: ['rejected'] }],
+  ['b:norev', 'Not yet reviewed', { rev: ['not'] }],
+  ['b:efr', 'Cells with E/F/R', { item: ['any'] }],
+];
+function _rqKey(ai, fi) { return ai + ':' + fi; }
+function _rqHasFilter() { const f = _rq.f; return !!(f.res.length || f.note.length || f.item.length || f.rev.length || f.itemRef || f.person); }
+function _rqInfo(ref, ai, fi, idx) {
+  const row = _findOverrideFor(ref, ai, fi), m = _cellMatch(ref, ai, fi);
+  const aiRes = (row && row.ai_result) || (m && m.result) || null;
+  const result = (row && row.override_result) || aiRes || null;
+  const notes = ((cellReviewNotes[ref] || {})[_rqKey(ai, fi)] || []).filter(n => (n.text || '').trim());
+  const items = _itemsForCell(ref, ai, fi, null, idx).filter(e => e.ref);
+  return {
+    result, aiRes, overridden: !!(row && row.override_result && aiRes && row.override_result !== aiRes), row, m,
+    explanation: ((row && row.override_note) || (m && m.note) || '').trim(),
+    notes, items, reviewed: (_cellReviews[ref] || {})[_rqKey(ai, fi)] || null,
+  };
+}
+function _rqNoteOk(n) {
+  const fn = _rq.f.note, p = _rq.f.person;
+  if (p && !(n.author === p || n.clearedByName === p)) return false;
+  if (!fn.length) return true;
+  return fn.some(v => v === 'any' ? true : v === 'none' ? false : v === 'open' ? n.status !== 'cleared' : n.status === 'cleared' && (v === 'cleared' || _rnApprovalInfo(n).state === (v === 'awaiting' ? 'pending' : v)));
+}
+function _rqMatchInfo(inf, skipItem) {
+  const f = _rq.f, any = (arr, test) => !arr.length || arr.some(test);
+  if (!any(f.res, v => v === 'pass' ? inf.result === 'pass' : v === 'fail' ? inf.result === 'fail' : v === 'blank' ? !inf.result : inf.overridden)) return false;
+  if (!any(f.note, v => {
+    const cl = inf.notes.filter(n => n.status === 'cleared');
+    return v === 'any' ? inf.notes.length > 0 : v === 'none' ? inf.notes.length === 0 : v === 'open' ? inf.notes.some(n => n.status !== 'cleared')
+      : v === 'cleared' ? cl.length > 0 : cl.some(n => _rnApprovalInfo(n).state === (v === 'awaiting' ? 'pending' : v));
+  })) return false;
+  if (!skipItem) {
+    if (!any(f.item, v => v === 'any' ? inf.items.length > 0 : v === 'none' ? inf.items.length === 0 : inf.items.some(e => (e.type || 'exception') === v))) return false;
+    if (f.itemRef && !inf.items.some(e => e.ref === f.itemRef)) return false;
+  }
+  if (!any(f.rev, v => v === 'yes' ? !!inf.reviewed : !inf.reviewed)) return false;
+  if (f.person && !inf.notes.some(n => n.author === f.person || n.clearedByName === f.person)) return false;
+  return true;
+}
+// Every cell of the grid, in the chosen order, with whether it matches the filters.
+function _rqCells(ref) {
+  const attrs = (wpTestAttributes[ref] || []).filter(a => a.title), nf = (_wpAnalysisResults[ref] || []).length, idx = _buildCellItemIndex(ref), out = [];
+  const push = (ai, fi) => { const inf = _rqInfo(ref, ai, fi, idx); out.push({ ai, fi, inf, match: _rqMatchInfo(inf) }); };
+  if (_rq.order === 'col') { for (let ai = 0; ai < attrs.length; ai++) for (let fi = 0; fi < nf; fi++) push(ai, fi); }
+  else { for (let fi = 0; fi < nf; fi++) for (let ai = 0; ai < attrs.length; ai++) push(ai, fi); }
+  return out;
+}
+function _rqCur(ref) { const s = _selectedGridCell; return s && s.ref === ref ? { ai: s.attributeIndex, fi: s.sampleRowIndex } : null; }
+function _rqLabel(ref, ai, fi) {
+  const a = (wpTestAttributes[ref] || []).filter(x => x.title)[ai], fr = (_wpAnalysisResults[ref] || [])[fi];
+  return `Sample ${fi + 1}${fr && fr.sampleDesc ? ' (' + fr.sampleDesc + ')' : ''} · ${a ? (a.attrRef || a.num || String(ai + 1)) : ai + 1}`;
+}
+function _rqFmt(at) { try { return new Date(at).toLocaleString('en-US', { month: 'short', day: 'numeric', year: 'numeric', hour: 'numeric', minute: '2-digit' }); } catch (e) { return String(at || ''); } }
+const _rqRes = r => r === 'pass' ? 'Pass' : r === 'fail' ? 'Fail' : 'Not tested';
+
+/* ── Items (findings, exceptions, recommendations) ── */
+function _rqItemCells(ref, ex) {
+  const lists = _cellListsFor(ref), nA = lists.attrs.length, nS = (_wpAnalysisResults[ref] || []).length, seen = new Set(), out = [];
+  _itemCells(ref, ex, lists).forEach(c => {
+    if (c.stale) return;
+    const as = c.a === null ? Array.from({ length: nA }, (_, i) => i) : [c.a], ss = c.s === null ? Array.from({ length: nS }, (_, i) => i) : [c.s];
+    as.forEach(a => ss.forEach(s => { const k = a + ':' + s; if (!seen.has(k) && a < nA && s < nS) { seen.add(k); out.push({ ai: a, fi: s }); } }));
+  });
+  return out.sort((x, y) => x.fi - y.fi || x.ai - y.ai);
+}
+function _rqItemList(ref) {
+  const rank = t => t === 'finding' ? 0 : t === 'recommendation' ? 1 : 2;
+  return (wpExceptions[ref] || []).filter(e => e.ref).slice().sort((x, y) => rank(x.type || 'exception') - rank(y.type || 'exception') || (x.typeNum || 0) - (y.typeNum || 0));
+}
+function _rqFindItem(ref, itemRef) { return (wpExceptions[ref] || []).find(e => e.ref === itemRef) || null; }
+
+/* ── The queue for the current mode ── */
+function _rqEntries(ref) {
+  const cells = _rqCells(ref);
+  if (_rq.mode === 'items') {
+    const byKey = new Map(cells.map(c => [_rqKey(c.ai, c.fi), c])), ft = _rq.f.item.filter(v => ['exception', 'finding', 'recommendation'].includes(v));
+    const cellFilt = !!(_rq.f.res.length || _rq.f.note.length || _rq.f.rev.length || _rq.f.person);
+    return _rqItemList(ref).filter(e => {
+      if (ft.length && !ft.includes(e.type || 'exception')) return false;
+      if (_rq.f.itemRef && e.ref !== _rq.f.itemRef) return false;
+      if (!cellFilt) return true;
+      return _rqItemCells(ref, e).some(c => { const x = byKey.get(_rqKey(c.ai, c.fi)); return x && _rqMatchInfo(x.inf, true); });
+    }).map(e => ({ itemRef: e.ref }));
+  }
+  if (_rq.mode === 'comments') {
+    const out = [];
+    cells.filter(c => c.match).forEach(c => c.inf.notes.forEach(n => { if (_rqNoteOk(n)) out.push({ ai: c.ai, fi: c.fi, noteId: n.id }); }));
+    return out;
+  }
+  return cells.filter(c => c.match).map(c => ({ ai: c.ai, fi: c.fi }));
+}
+function _rqIndex(ref, entries) {
+  if (_rq.mode === 'items') return entries.findIndex(e => e.itemRef === _rq.curItem);
+  const cur = _rqCur(ref); if (!cur) return -1;
+  if (_rq.mode === 'comments') { const i = entries.findIndex(e => e.noteId === _rq.curNote && e.ai === cur.ai && e.fi === cur.fi); return i >= 0 ? i : entries.findIndex(e => e.ai === cur.ai && e.fi === cur.fi); }
+  return entries.findIndex(e => e.ai === cur.ai && e.fi === cur.fi);
+}
+const _rqUnit = () => _rq.mode === 'items' ? 'items' : _rq.mode === 'comments' ? 'comments' : 'cells';
+
+/* ── The bar above the grid ── */
+function _rqRenderBar(ref) {
+  const el = document.getElementById('rq-bar'); if (!el) return;
+  if (!ref || !(_wpAnalysisResults[ref] || []).length) { el.innerHTML = ''; return; }
+  const entries = _rqEntries(ref), i = _rqIndex(ref, entries), cur = _rqCur(ref);
+  const cells = _rqCells(ref), withRes = cells.filter(c => c.inf.result), done = withRes.filter(c => c.inf.reviewed).length;
+  const curCell = cur ? cells.find(c => c.ai === cur.ai && c.fi === cur.fi) : null;
+  const chip = (g, v, label, on) => `<button type="button" onclick="_rqToggle('${g}','${v}')" style="font-size:10.5px;padding:1px 8px;border-radius:10px;cursor:pointer;border:0.5px solid ${on ? '#2563eb' : 'var(--border-strong,#cbd5e1)'};background:${on ? '#dbeafe' : 'transparent'};color:${on ? '#1e3a8a' : 'var(--text-secondary)'};font-family:inherit">${label}</button>`;
+  const groups = _RQ_GROUPS.map(([g, label, opts]) => `<span style="display:inline-flex;flex-wrap:wrap;align-items:center;gap:4px;margin-right:10px"><span style="font-size:10px;color:var(--text-tertiary);text-transform:uppercase;letter-spacing:0.4px">${label}</span>${opts.map(([v, l]) => chip(g, v, l, _rq.f[g].includes(v))).join('')}</span>`).join('');
+  const people = [...new Set(Object.values(cellReviewNotes[ref] || {}).flat().flatMap(n => [n.author, n.clearedByName]).filter(Boolean))].sort();
+  const refs = (wpExceptions[ref] || []).map(e => e.ref).filter(Boolean);
+  const sel = (key, ph, opts) => `<select onchange="_rqSet('${key}',this.value)" style="font-size:10.5px;padding:1px 4px;border:0.5px solid var(--border);border-radius:6px;background:var(--bg-secondary);max-width:150px"><option value="">${ph}</option>${opts.map(o => `<option value="${escAttr(o)}"${_rq.f[key] === o ? ' selected' : ''}>${escHtml(o)}</option>`).join('')}</select>`;
+  const btn = 'font-size:11px;padding:2px 9px';
+  const rv = curCell && curCell.inf.reviewed;
+  const modeBtn = (m, l) => `<button type="button" onclick="_rqMode('${m}')" style="font-size:11px;padding:2px 11px;border:none;border-right:0.5px solid var(--border);cursor:pointer;font-family:inherit;background:${_rq.mode === m ? '#1e40af' : 'transparent'};color:${_rq.mode === m ? '#fff' : 'var(--text-secondary)'}">${l}</button>`;
+  const views = `<select onchange="_rqView(this.value)" title="Saved filter sets" style="font-size:10.5px;padding:1px 4px;border:0.5px solid var(--border);border-radius:6px;background:var(--bg-secondary);max-width:170px"><option value="">Views…</option><optgroup label="Built in">${_RQ_VIEWS.map(v => `<option value="${v[0]}"${_rq.viewSel === v[0] ? ' selected' : ''}>${v[1]}</option>`).join('')}</optgroup>${_rq.views.length ? `<optgroup label="Saved">${_rq.views.map((v, k) => `<option value="s:${k}"${_rq.viewSel === 's:' + k ? ' selected' : ''}>${escHtml(v.name)}</option>`).join('')}</optgroup>` : ''}</select><button type="button" class="btn-s" style="font-size:10.5px;padding:1px 8px" onclick="_rqSaveView()" title="Save the current filters, mode and order as a named view">Save view</button>${/^s:/.test(_rq.viewSel) ? `<button type="button" class="btn-s" style="font-size:10.5px;padding:1px 8px" onclick="_rqDeleteView()" title="Delete the selected saved view">Delete view</button>` : ''}`;
+  let where = '';
+  if (_rq.mode === 'items') { const it = _rq.curItem && _rqFindItem(ref, _rq.curItem); where = it ? escHtml(it.ref + (it.name ? ' · ' + it.name : '')) : 'No item selected'; }
+  else where = curCell ? escHtml(_rqLabel(ref, cur.ai, cur.fi)) : 'No cell selected';
+  el.innerHTML = `<div style="padding:8px 12px;border-bottom:0.5px solid var(--border-light);background:var(--bg-secondary)">
+    <div style="display:flex;flex-wrap:wrap;align-items:center;gap:8px">
+      <button type="button" class="btn-s" style="${btn};${_rq.on ? 'background:#1e40af;color:#fff;border-color:#1e40af' : ''}" onclick="${_rq.on ? '_rqEnd()' : '_rqStart()'}" title="Step through the queue (keys: J next, K previous, M mark reviewed)">${_rq.on ? 'End review' : 'Start review'}</button>
+      <span style="display:inline-flex;border:0.5px solid var(--border);border-radius:8px;overflow:hidden" title="What the queue steps through">${modeBtn('cells', 'Cells')}${modeBtn('items', 'Findings and exceptions')}${modeBtn('comments', 'Comments')}</span>
+      <button type="button" class="btn-s" style="${btn}" onclick="_rqStep(-1)" title="Previous (K)">‹ Prev</button>
+      <span style="font-size:11.5px;min-width:100px;text-align:center"><b>${i >= 0 ? i + 1 : '–'}</b> of ${entries.length} ${_rqUnit()}</span>
+      <button type="button" class="btn-s" style="${btn}" onclick="_rqStep(1)" title="Next (J)">Next ›</button>
+      <span style="font-size:11px;color:var(--text-secondary)">${where}</span>
+      ${_rq.mode !== 'items' ? `<button type="button" class="btn-s" style="${btn}" onclick="_rqMarkCur(false)" title="Mark this cell reviewed (M marks and moves on)">${rv ? '✔ Reviewed · unmark' : 'Mark reviewed'}</button>${rv ? `<span style="font-size:10.5px;color:var(--text-secondary)">by ${escHtml(rv.byName || rv.by || '')} · ${escHtml(_rqFmt(rv.at))}</span>` : ''}
+      <button type="button" class="btn-s" style="${btn}" onclick="_rqOpenPdf()" title="Open this cell's evidence in the reviewer">Open PDF</button>
+      <label style="font-size:10.5px;color:var(--text-secondary);display:inline-flex;align-items:center;gap:3px" title="While the reviewer is open, stepping to another cell opens that cell's evidence there"><input type="checkbox" ${_rq.follow ? 'checked' : ''} onchange="_rqSet('follow',this.checked)">PDF follows</label>` : ''}
+      <button type="button" class="btn-s" style="${btn}" onclick="_rqToggleDock()" title="Show or hide the review panel">${_rq.on && (_rq.dock || _rqPopped()) ? 'Hide panel' : 'Show panel'}</button>
+      <span style="margin-left:auto;display:inline-flex;align-items:center;gap:6px;font-size:11px;color:var(--text-secondary)">Reviewed ${done} of ${withRes.length}<span style="width:70px;height:5px;background:var(--border);border-radius:3px;overflow:hidden;display:inline-block"><span style="display:block;height:100%;width:${withRes.length ? Math.round(done / withRes.length * 100) : 0}%;background:#16a34a"></span></span></span>
+    </div>
+    <div style="display:flex;flex-wrap:wrap;align-items:center;gap:6px 0;margin-top:7px">
+      ${groups}
+      <span style="display:inline-flex;align-items:center;gap:4px;margin-right:10px">${sel('itemRef', 'Any E/F/R', refs)}${sel('person', 'Comments by anyone', people)}</span>
+      <span style="display:inline-flex;align-items:center;gap:4px;margin-right:10px"><span style="font-size:10px;color:var(--text-tertiary);text-transform:uppercase;letter-spacing:0.4px">Order</span>${chip('order', 'row', 'By sample', _rq.order === 'row')}${chip('order', 'col', 'By attribute', _rq.order === 'col')}</span>
+      <span style="display:inline-flex;align-items:center;gap:4px">${views}</span>
+      ${_rqHasFilter() ? `<button type="button" class="btn-s" style="font-size:10.5px;padding:1px 8px;margin-left:8px" onclick="_rqClear()">Clear filters</button>` : ''}
+    </div>
+  </div>`;
+}
+function _rqToggle(g, v) {
+  if (g === 'order') _rq.order = v;
+  else { const a = _rq.f[g], k = a.indexOf(v); if (k >= 0) a.splice(k, 1); else a.push(v); }
+  _rq.viewSel = ''; _rqRefresh(); _rqSaveSoon();
+}
+function _rqSet(key, v) {
+  if (key === 'follow') _rq.follow = !!v; else { _rq.f[key] = v; _rq.viewSel = ''; }
+  _rqRefresh(); _rqSaveSoon();
+}
+function _rqClear() { _rq.f = _rqNoF(); _rq.viewSel = ''; _rqRefresh(); _rqSaveSoon(); }
+function _rqView(val) {
+  _rq.viewSel = val;
+  if (!val) { _rqRefresh(); return; }
+  let v = null;
+  if (val.startsWith('b:')) { const b = _RQ_VIEWS.find(x => x[0] === val); if (b) v = { f: Object.assign(_rqNoF(), JSON.parse(JSON.stringify(b[2]))) }; }
+  else v = _rq.views[Number(val.slice(2))];
+  if (!v) return;
+  _rq.f = Object.assign(_rqNoF(), JSON.parse(JSON.stringify(v.f || {})));
+  if (v.order) _rq.order = v.order;
+  if (v.mode) _rq.mode = v.mode;
+  _rqRefresh(); _rqSaveSoon();
+}
+function _rqSaveView() {
+  const name = (window.prompt('Name this view', '') || '').trim(); if (!name) return;
+  const v = { name: name.slice(0, 60), f: JSON.parse(JSON.stringify(_rq.f)), order: _rq.order, mode: _rq.mode };
+  const k = _rq.views.findIndex(x => x.name === v.name); if (k >= 0) _rq.views[k] = v; else _rq.views.push(v);
+  _rq.viewSel = 's:' + _rq.views.findIndex(x => x.name === v.name); _rqRefresh(); _rqSaveSoon();
+}
+function _rqDeleteView() {
+  const m = /^s:(\d+)$/.exec(_rq.viewSel || ''); if (!m) return;
+  const v = _rq.views[Number(m[1])]; if (!v || !confirm('Delete the saved view "' + v.name + '"?')) return;
+  _rq.views.splice(Number(m[1]), 1); _rq.viewSel = ''; _rqRefresh(); _rqSaveSoon();
+}
+function _rqRefresh() { const ref = _rq.ref || (typeof getWPRef === 'function' ? getWPRef() : null); if (!ref) return; _rqRenderBar(ref); _rqApplyToGrid(ref); _rqRenderDock(); _rqUpdateFloat(); }
+
+/* ── On the grid itself: dim cells outside the queue, mark reviewed cells, outline the current one ── */
+function _rqFocusKeys(ref, cells) {
+  if (_rq.mode === 'items') { const it = _rq.curItem && _rqFindItem(ref, _rq.curItem); return it ? new Set(_rqItemCells(ref, it).map(c => _rqKey(c.ai, c.fi))) : null; }
+  return _rqHasFilter() ? new Set(cells.filter(c => c.match).map(c => _rqKey(c.ai, c.fi))) : null;
+}
+function _rqApplyToGrid(ref) {
+  const box = document.getElementById('analysis-grid-rows'); if (!box) return;
+  const cells = _rqCells(ref), focus = _rqFocusKeys(ref, cells);
+  const byKey = new Map(cells.map(c => [_rqKey(c.ai, c.fi), c]));
+  box.querySelectorAll('[data-cell-key]').forEach(el => {
+    const c = byKey.get(el.dataset.cellKey);
+    el.style.opacity = (focus && !focus.has(el.dataset.cellKey)) ? '0.28' : '';
+    const old = el.querySelector('.rq-rv'); if (old) old.remove();
+    if (c && c.inf.reviewed) {
+      const s = document.createElement('span');
+      s.className = 'rq-rv'; s.title = `Reviewed by ${c.inf.reviewed.byName || c.inf.reviewed.by || ''} · ${_rqFmt(c.inf.reviewed.at)}`;
+      s.style.cssText = 'position:absolute;bottom:2px;left:3px;width:7px;height:7px;border-radius:50%;background:#0d9488;pointer-events:none';
+      el.appendChild(s);
+    }
+  });
+  _rqMarkCurrent();
+}
+function _rqAfterGridRender(ref) { _rq.ref = ref; _rqRenderBar(ref); _rqApplyToGrid(ref); _rqDockSoon(); }
+function _rqMarkCurrent() {
+  const ref = _rq.ref; if (!ref) return;
+  document.querySelectorAll('#analysis-grid-rows [data-cell-key]').forEach(el => { el.style.boxShadow = ''; });
+  const cur = _rqCur(ref); if (!cur || !_rq.on) return;
+  const el = _gridCellEl(ref, cur.ai, cur.fi);
+  if (el) el.style.boxShadow = 'inset 0 0 0 3px #1d4ed8';
+}
+
+/* ── Stepping ── */
+function _rqStart() {
+  const ref = typeof getWPRef === 'function' ? getWPRef() : _rq.ref; if (!ref) return;
+  _rq.ref = ref; _rq.on = true;
+  const entries = _rqEntries(ref);
+  if (!entries.length) { _rqRefresh(); _rqToast('Nothing matches these filters.'); return; }
+  const i = _rqIndex(ref, entries);
+  _rqEnter(ref, entries[i >= 0 ? i : 0]);
+  _rq.timer = _rq.timer || setInterval(_rqUpdateFloat, 400);
+}
+function _rqEnd() {
+  _rq.on = false; if (_rq.timer) { clearInterval(_rq.timer); _rq.timer = null; }
+  try { if (_rq.pop && !_rq.pop.closed) _rq.pop.close(); } catch (e) {}
+  _rq.pop = null; _rqRefresh(); _rqSaveSoon();
+}
+function _rqStep(dir) {
+  const ref = _rq.ref || getWPRef(); if (!ref) return;
+  const entries = _rqEntries(ref);
+  if (!entries.length) { _rqRefresh(); _rqToast('Nothing matches these filters.'); return; }
+  let i = _rqIndex(ref, entries), nxt;
+  if (i >= 0) nxt = entries[(i + dir + entries.length) % entries.length];
+  else if (_rq.mode === 'cells' && _rqCur(ref)) { // the selected cell is outside the queue: take the nearest match in the chosen order
+    const cur = _rqCur(ref), pos = c => _rq.order === 'col' ? c.ai * 100000 + c.fi : c.fi * 100000 + c.ai, ck = pos(cur);
+    nxt = dir > 0 ? entries.find(c => pos(c) > ck) : [...entries].reverse().find(c => pos(c) < ck);
+    if (!nxt) nxt = dir > 0 ? entries[0] : entries[entries.length - 1];
+  } else nxt = dir > 0 ? entries[0] : entries[entries.length - 1];
+  if (!_rq.on) { _rq.on = true; _rq.timer = _rq.timer || setInterval(_rqUpdateFloat, 400); }
+  _rqEnter(ref, nxt);
+}
+function _rqEnter(ref, e) {
+  if (!e) return;
+  if (_rq.mode === 'items') { _rq.curItem = e.itemRef; _rq.drill = null; _rqRefresh(); _rqSaveSoon(); const el = [..._rqItemCells(ref, _rqFindItem(ref, e.itemRef) || {})][0]; if (el) { const g = _gridCellEl(ref, el.ai, el.fi); if (g) g.scrollIntoView({ block: 'nearest', inline: 'nearest' }); } return; }
+  _rq.curNote = e.noteId || null; _rq.drill = null;
+  _rqGo(ref, e.ai, e.fi);
+}
+function _rqGo(ref, ai, fi) {
+  _selectedGridCell = { ref, attributeIndex: ai, sampleRowIndex: fi };
+  if (typeof _gmAnchor !== 'undefined') _gmAnchor = { ai, fi };
+  if (_gridMulti.keys.size) _gmClear();
+  _refreshGridSelectionHighlight();
+  const el = _gridCellEl(ref, ai, fi); if (el) el.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+  _rqRenderBar(ref); _rqApplyToGrid(ref); _rqRenderDock(); _rqUpdateFloat(); _rqSaveSoon();
+  if (_rq.follow && _rqViewerOpen()) _rqOpenPdf(true);
+}
+function _rqMode(m) {
+  if (_rq.mode === m) return;
+  _rq.mode = m; _rq.drill = null; _rq.viewSel = '';
+  const ref = _rq.ref || getWPRef();
+  if (!_rq.on) { _rq.on = true; _rq.timer = _rq.timer || setInterval(_rqUpdateFloat, 400); }
+  if (ref) { const entries = _rqEntries(ref); const i = _rqIndex(ref, entries); if (entries.length) _rqEnter(ref, entries[i >= 0 ? i : 0]); else _rqRefresh(); }
+  _rqSaveSoon();
+}
+function _rqOpenItem(itemRef) { _rq.mode = 'items'; _rq.curItem = itemRef; _rq.drill = null; if (!_rq.on) { _rq.on = true; _rq.timer = _rq.timer || setInterval(_rqUpdateFloat, 400); } _rqRefresh(); _rqSaveSoon(); }
+function _rqDrill(ai, fi) { const ref = _rq.ref; _rq.drill = { ai, fi }; _rqGo(ref, ai, fi); }
+function _rqBack() { _rq.drill = null; _rqRefresh(); }
+function _rqViewerOpen() { const o = document.getElementById('file-preview-overlay'); return !!(o && o.classList.contains('open')); }
+// Opens (or re-points) the reviewer on the current cell's evidence: the newest tick mark's file and page.
+function _rqOpenPdf(quiet) {
+  const ref = _rq.ref, cur = ref && _rqDockCell(ref); if (!cur) return;
+  const m = _cellMatch(ref, cur.ai, cur.fi);
+  const mk = m && Array.isArray(m.marks) && m.marks.length ? m.marks[m.marks.length - 1] : null;
+  const src = (mk && mk.sourceFile) || (m && m.sourceFile), page = (mk && mk.page) || (m && m.page) || 1;
+  if (!src) { if (!quiet) _rqToast('This cell has no evidence file.'); return; }
+  const shown = _rqViewerOpen() && _fpRef === ref && (inMemoryFiles[ref] && inMemoryFiles[ref][_fpBucket] || [])[_fpIdx];
+  if (shown && (shown.name === src || shown._annotatedFrom === src)) {
+    _currentAnnotationAttrIndex = cur.ai;
+    try { _updateAttributeNavUI(); } catch (e) {}
+    const body = document.getElementById('file-preview-body');
+    if (body) { const h = body.scrollHeight / Math.max(1, previewTotalPages || 1); body.scrollTo({ top: Math.max(0, (page - 1) * h), behavior: 'smooth' }); }
+    return;
+  }
+  _openSampleFileAtMark(ref, src, page, true, cur.ai, cur.fi);
+}
+
+/* ── Mark reviewed ── */
+async function _rqMarkCells(ref, targets, unmark) {
+  const map = _cellReviews[ref] || (_cellReviews[ref] = {});
+  const by = _currentDisplayUser?.login_id || _currentDisplayUser?.user_id || '', byName = _admCurrentUserName(), at = new Date().toISOString();
+  targets.forEach(t => { if (unmark) delete map[_rqKey(t.ai, t.fi)]; else map[_rqKey(t.ai, t.fi)] = { by, byName, at }; });
+  _rqRefresh();
+  try {
+    const res = await fetch('/api/workpapers/' + encodeURIComponent(ref) + '/cell-reviews', { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ cells: targets, reviewed: !unmark, byName }) });
+    if (!res.ok) throw new Error('HTTP ' + res.status);
+    _rqSetReviews(ref, await res.json());
+  } catch (e) { console.warn('[Review] could not save the reviewed mark:', e.message); _rqToast('Could not save the reviewed mark. Try again.'); }
+  _rqRefresh();
+}
+async function _rqMarkCur(advance) {
+  const ref = _rq.ref || getWPRef(); if (!ref) return;
+  if (!_guardWpEdit(ref)) return;
+  const cur = _rqDockCell(ref) || _rqCur(ref); if (!cur) { _rqToast('Select a cell first.'); return; }
+  const multi = _gridMulti.ref === ref && _gridMulti.keys.size > 1 ? [..._gridMulti.keys].map(k => { const [a, f] = k.split(':').map(Number); return { ai: a, fi: f }; }) : null;
+  const targets = multi || [{ ai: cur.ai, fi: cur.fi }], map = _cellReviews[ref] || {};
+  const unmark = !advance && targets.every(t => map[_rqKey(t.ai, t.fi)]);
+  await _rqMarkCells(ref, targets, unmark);
+  if (advance) _rqStep(1);
+}
+async function _rqMarkItemCells() {
+  const ref = _rq.ref, it = _rq.curItem && _rqFindItem(ref, _rq.curItem); if (!it || !_guardWpEdit(ref)) return;
+  const cells = _rqItemCells(ref, it), map = _cellReviews[ref] || {};
+  const unmark = cells.length && cells.every(t => map[_rqKey(t.ai, t.fi)]);
+  if (!unmark && !confirm(`Mark all ${cells.length} cells linked to ${it.ref} as reviewed?`)) return;
+  await _rqMarkCells(ref, cells, !!unmark);
+}
+function _rqSetReviews(ref, rows) {
+  const m = {}; (rows || []).forEach(r => { m[_rqKey(r.ai, r.fi)] = { by: r.by, byName: r.byName, at: r.at }; }); _cellReviews[ref] = m;
+}
+// A reviewed mark no longer stands once the cell's pass/fail has changed.
+function _rqUnmarkOnChange(ref, ai, fi) {
+  const m = _cellReviews[ref]; if (!m || !m[_rqKey(ai, fi)]) return;
+  delete m[_rqKey(ai, fi)];
+  fetch('/api/workpapers/' + encodeURIComponent(ref) + '/cell-reviews', { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ cells: [{ ai, fi }], reviewed: false }) }).catch(() => {});
+  try { _rqApplyToGrid(ref); _rqRenderBar(ref); _rqDockSoon(); } catch (e) {}
+}
+
+/* ── Comment-first actions on the queue's current note ── */
+function _rqCurNote(ref) {
+  const cur = _rqCur(ref); if (!cur || !_rq.curNote) return null;
+  return _cellFindNote(ref, cur.ai, cur.fi, _rq.curNote);
+}
+async function _rqNoteAct(kind) {
+  const ref = _rq.ref, note = _rqCurNote(ref); if (!note) { _rqToast('No comment selected.'); return; }
+  if (kind === 'clear') {
+    if (note.status !== 'cleared') { const ok = await _rnToggleNoteStatus(ref, note); if (!ok) return; }
+  } else {
+    if (note.status !== 'cleared') { _rqToast('Clear the comment first.'); return; }
+    if (!_rnCanApproveClearance(note)) { _rqToast('Only the comment\'s author or an admin can approve or reject its clearance.'); return; }
+    const resp = [...(note.responses || [])].reverse().find(r => r.approved === undefined);
+    if (!resp) { _rqToast('There is no response awaiting approval on this comment.'); return; }
+    if (kind === 'approve') _rnSetClearanceApproval(resp, true);
+    else { const reason = window.prompt('Reason for rejecting this clearance (optional)', ''); if (reason === null) return; _rnSetClearanceApproval(resp, false, reason); }
+    _rnScheduleSave(ref);
+  }
+  _rqRefresh();
+  _rqStep(1);
+}
+
+/* ── Saved per workpaper and reviewer ── */
+async function _rqLoad(ref) {
+  if (!ref) return;
+  if (_rq.ref !== ref) { _rq.f = _rqNoF(); _rq.order = 'row'; _rq.on = false; _rq.mode = 'cells'; _rq.curItem = null; _rq.curNote = null; _rq.drill = null; _rq.views = []; _rq.viewSel = ''; }
+  _rq.ref = ref;
+  try {
+    const [r1, r2] = await Promise.all([fetch('/api/workpapers/' + encodeURIComponent(ref) + '/cell-reviews'), fetch('/api/workpapers/' + encodeURIComponent(ref) + '/review-session')]);
+    if (r1.ok) _rqSetReviews(ref, await r1.json());
+    if (r2.ok) {
+      const st = await r2.json();
+      if (st && typeof st === 'object') {
+        _rq.f = Object.assign(_rqNoF(), st.f || {});
+        _rq.order = st.order === 'col' ? 'col' : 'row'; _rq.follow = st.follow !== false; _rq.dock = st.dock !== false;
+        _rq.mode = ['cells', 'items', 'comments'].includes(st.mode) ? st.mode : 'cells'; _rq.curItem = st.curItem || null;
+        _rq.views = Array.isArray(st.views) ? st.views.filter(v => v && v.name && v.f).slice(0, 30) : [];
+        if (st.cell && Number.isInteger(st.cell.ai) && Number.isInteger(st.cell.fi) && !_selectedGridCell) _selectedGridCell = { ref, attributeIndex: st.cell.ai, sampleRowIndex: st.cell.fi };
+      }
+    }
+  } catch (e) { console.warn('[Review] could not load the review state:', e.message); }
+  _rqRefresh();
+}
+function _rqSaveSoon() {
+  clearTimeout(_rq.saveT);
+  _rq.saveT = setTimeout(() => {
+    const ref = _rq.ref; if (!ref) return;
+    const cur = _rqCur(ref);
+    fetch('/api/workpapers/' + encodeURIComponent(ref) + '/review-session', { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ f: _rq.f, order: _rq.order, follow: _rq.follow, dock: _rq.dock, mode: _rq.mode, curItem: _rq.curItem, views: _rq.views, cell: cur ? { ai: cur.ai, fi: cur.fi } : null }) }).catch(() => {});
+  }, 800);
+}
+
+/* ══════ The review panel (docked on the right, or popped out to a second window) ══════ */
+function _rqPopped() { return !!(_rq.pop && !_rq.pop.closed); }
+function _rqDockCell(ref) { return _rq.mode === 'items' ? _rq.drill : _rqCur(ref); }
+function _rqToggleDock() {
+  if (!_rq.on) { _rqStart(); return; }
+  if (_rqPopped()) { try { _rq.pop.close(); } catch (e) {} _rq.pop = null; _rq.dock = true; }
+  else _rq.dock = !_rq.dock;
+  _rqRefresh(); _rqSaveSoon();
+}
+function _rqRollToggle() { _rq.rollAll = !_rq.rollAll; _rqRenderDock(); }
+function _rqPaneToggle(k) { _rq.panes[k] = !_rq.panes[k]; _rqRenderDock(); }
+let _rqDockT = null;
+function _rqDockSoon() { clearTimeout(_rqDockT); _rqDockT = setTimeout(() => { try { _rqRenderDock(); } catch (e) { console.warn('[Review panel]', e.message); } }, 120); }
+function _rqNotesChanged() { const ref = _rq.ref; if (!ref) return; _rqRenderBar(ref); _rqApplyToGrid(ref); }
+
+function _rqDockTarget() {
+  if (_rqPopped()) return _rq.pop.document.getElementById('rq-dock');
+  let el = document.getElementById('rq-dock');
+  if (!el) {
+    el = document.createElement('div'); el.id = 'rq-dock';
+    el.style.cssText = 'position:fixed;top:0;right:0;bottom:0;width:460px;z-index:9500;background:var(--bg-secondary);border-left:0.5px solid var(--border);overflow-y:auto;display:none;box-sizing:border-box';
+    document.body.appendChild(el);
+  }
+  return el;
+}
+function _rqRenderDock() {
+  const ref = _rq.ref, popped = _rqPopped(), visible = _rq.on && (_rq.dock || popped) && ref && (_wpAnalysisResults[ref] || []).length;
+  const mainEl = document.getElementById('rq-dock');
+  if (!visible) { if (mainEl) mainEl.style.display = 'none'; document.body.classList.remove('rq-docked'); return; }
+  const el = _rqDockTarget(); if (!el) return;
+  if (popped && mainEl) mainEl.style.display = 'none';
+  if (!popped) { el.style.display = 'block'; document.body.classList.add('rq-docked'); } else document.body.classList.remove('rq-docked');
+  const doc = el.ownerDocument;
+  if (doc.activeElement && el.contains(doc.activeElement) && /^(TEXTAREA|INPUT|SELECT)$/.test(doc.activeElement.tagName)) return; // never re-draw under someone who is typing
+  const entries = _rqEntries(ref), i = _rqIndex(ref, entries), cell = _rqDockCell(ref);
+  const b = 'font-size:11px;padding:2px 9px', pb = (k, title, badge, body) => `<div style="border:0.5px solid var(--border-light);border-radius:8px;margin:0 0 8px;background:var(--bg-primary)"><div onclick="_rqPaneToggle('${k}')" style="cursor:pointer;display:flex;justify-content:space-between;padding:6px 10px;font-size:11px;font-weight:600;color:var(--text-secondary)"><span>${title}</span><span style="font-weight:400">${badge || ''} ${_rq.panes[k] ? '▾' : '▸'}</span></div>${_rq.panes[k] ? `<div style="padding:2px 10px 10px">${body}</div>` : ''}</div>`;
+  const modeBtn = (m, l) => `<button type="button" onclick="_rqMode('${m}')" style="font-size:11px;padding:2px 9px;border:none;border-right:0.5px solid var(--border);cursor:pointer;font-family:inherit;background:${_rq.mode === m ? '#1e40af' : 'transparent'};color:${_rq.mode === m ? '#fff' : 'var(--text-secondary)'}">${l}</button>`;
+  let head = `<div style="position:sticky;top:0;z-index:2;background:var(--bg-secondary);padding:8px 10px;border-bottom:0.5px solid var(--border-light)">
+    <div style="display:flex;align-items:center;gap:6px;margin-bottom:6px"><span style="font-weight:600;font-size:12px">Review</span>
+      <span style="display:inline-flex;border:0.5px solid var(--border);border-radius:8px;overflow:hidden">${modeBtn('cells', 'Cells')}${modeBtn('items', 'Items')}${modeBtn('comments', 'Comments')}</span>
+      <span style="margin-left:auto;display:inline-flex;gap:4px">${popped ? `<button class="btn-s" style="${b}" onclick="_rqToggleDock()" title="Bring the panel back into this window">Dock here</button>` : `<button class="btn-s" style="${b}" onclick="_rqPopOut()" title="Open the panel in its own window, for a second screen">Pop out</button>`}<button class="btn-s" style="${b}" onclick="_rqToggleDock()" title="Hide the panel">✕</button></span></div>
+    <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap"><button class="btn-s" style="${b}" onclick="_rqStep(-1)">‹ Prev</button><span style="font-size:11.5px"><b>${i >= 0 ? i + 1 : '–'}</b> of ${entries.length} ${_rqUnit()}</span><button class="btn-s" style="${b}" onclick="_rqStep(1)">Next ›</button>
+      ${_rq.mode !== 'items' || cell ? `<button class="btn-s" style="${b};background:#0f766e;color:#fff;border-color:#0f766e" onclick="_rqMarkCur(true)" title="Mark reviewed and go to the next (M)">${cell && (_cellReviews[ref] || {})[_rqKey(cell.ai, cell.fi)] ? 'Reviewed ✔ · next' : 'Mark reviewed · next'}</button>` : ''}</div>
+  </div>`;
+  let body = '';
+  const fillComments = [];
+  if (_rq.mode === 'items' && !cell) body = _rqRollupHtml(ref, pb);
+  else if (cell) {
+    const inf = _rqInfo(ref, cell.ai, cell.fi);
+    const itemBack = _rq.mode === 'items' && _rq.curItem ? `<div style="margin:0 0 8px"><button class="btn-s" style="${b}" onclick="_rqBack()">‹ Back to ${escHtml(_rq.curItem)}</button></div>` : '';
+    let noteBar = '';
+    if (_rq.mode === 'comments') {
+      const n = _rqCurNote(ref);
+      noteBar = n ? `<div style="border:0.5px solid #2563eb;border-radius:8px;padding:8px 10px;margin:0 0 8px;background:#eff6ff"><div style="font-size:10.5px;color:var(--text-secondary);margin-bottom:3px">${_massBadge(n)}${_ovrBadge(n)}<b>${escHtml(n.author)}</b> · ${escHtml(n.ts)} · ${n.status === 'cleared' ? 'Cleared' : 'Open'}</div><div style="font-size:11.5px;margin-bottom:6px;white-space:pre-wrap">${escHtml((n.text || '').slice(0, 400))}</div><div style="display:flex;gap:6px;flex-wrap:wrap"><button class="btn-s" style="${b}" onclick="_rqNoteAct('clear')">${n.status === 'cleared' ? 'Next' : 'Clear and next'}</button><button class="btn-s" style="${b};color:#166534" onclick="_rqNoteAct('approve')">Approve and next</button><button class="btn-s" style="${b};color:#991b1b" onclick="_rqNoteAct('reject')">Reject and next</button></div></div>` : `<div style="font-size:11px;color:var(--text-tertiary);margin:0 0 8px">Select a comment with Next or Prev.</div>`;
+    }
+    const flag = inf.overridden ? `<span style="color:#c2410c">Reviewer override of a system generated ${_rqRes(inf.aiRes)}</span>` : (inf.result ? (inf.row && inf.row.override_result ? 'Set by reviewer' : 'System generated') : '');
+    const files = [...new Set([...(inf.m && inf.m.marks || []).map(k => k.sourceFile), inf.m && inf.m.sourceFile].filter(Boolean))];
+    const cellBody = `<div style="display:flex;align-items:center;gap:8px;margin-bottom:6px"><span style="font-weight:700;font-size:14px;color:${inf.result === 'pass' ? '#16a34a' : inf.result === 'fail' ? '#dc2626' : '#9ca3af'}">${inf.result === 'pass' ? '✓ Pass' : inf.result === 'fail' ? '✗ Fail' : '– Not tested'}</span><span style="font-size:10.5px">${flag}</span></div>
+      ${inf.explanation ? `<div style="font-size:11.5px;white-space:pre-wrap;margin-bottom:6px">${escHtml(inf.explanation.slice(0, 600))}</div>` : '<div style="font-size:11px;color:var(--text-tertiary);margin-bottom:6px">No tick mark explanation.</div>'}
+      ${inf.row && inf.row.override_rationale ? `<div style="font-size:10.5px;color:var(--text-secondary);margin-bottom:6px"><b>Override rationale:</b> ${escHtml(String(inf.row.override_rationale).slice(0, 400))}</div>` : ''}
+      ${files.length ? `<div style="font-size:10.5px;color:var(--text-secondary);margin-bottom:6px">Evidence: ${files.map(escHtml).join(', ')}</div>` : ''}
+      ${inf.reviewed ? `<div style="font-size:10.5px;color:#0f766e;margin-bottom:6px">Reviewed by ${escHtml(inf.reviewed.byName || inf.reviewed.by || '')} · ${escHtml(_rqFmt(inf.reviewed.at))}</div>` : ''}
+      <div style="display:flex;gap:6px;flex-wrap:wrap"><button class="btn-s" style="${b}" onclick="_openPopoverForCell('${escAttr(ref)}',${cell.ai},${cell.fi})">Edit result…</button><button class="btn-s" style="${b}" onclick="_rqOpenPdf()">Open PDF</button><button class="btn-s" style="${b}" onclick="_rqMarkCur(false)">${inf.reviewed ? 'Unmark reviewed' : 'Mark reviewed'}</button></div>`;
+    const itemsBody = inf.items.length ? inf.items.map(e => `<div style="display:flex;align-items:baseline;gap:6px;padding:3px 0;border-bottom:0.5px solid var(--border-light)"><a href="#" onclick="event.preventDefault();_rqOpenItem('${escAttr(e.ref)}')" style="font-weight:600;font-size:11.5px;color:#1e40af">${escHtml(e.ref)}</a><span style="font-size:10.5px;color:var(--text-secondary);flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${escHtml((e.name || e.desc || '').slice(0, 90))}</span><span style="font-size:10px;color:var(--text-tertiary)">${escHtml(e.status || '')}</span></div>`).join('') : '<div style="font-size:11px;color:var(--text-tertiary)">No E/F/R linked to this cell.</div>';
+    const open = inf.notes.filter(n => n.status !== 'cleared').length;
+    body = itemBack + `<div style="font-size:12px;font-weight:600;margin:0 0 8px">${escHtml(_rqLabel(ref, cell.ai, cell.fi))}</div>` + noteBar
+      + (_rq.mode === 'comments' ? pb('comments', 'Comments', open ? open + ' open' : '', '<div id="rq-comments-body"></div>') + pb('cell', 'Cell', '', cellBody) : pb('cell', 'Cell', '', cellBody) + pb('comments', 'Comments', open ? open + ' open' : '', '<div id="rq-comments-body"></div>'))
+      + pb('items', 'Linked E/F/R', inf.items.length || '', itemsBody);
+    if (_rq.panes.comments) fillComments.push(cell);
+  } else body = `<div style="font-size:11.5px;color:var(--text-tertiary);padding:10px">Select a cell in the grid, or use Next.</div>`;
+  el.innerHTML = head + `<div style="padding:8px 10px">${body}</div>`;
+  const cb = el.querySelector('#rq-comments-body');
+  if (cb && fillComments[0]) _renderCellNotesSection(ref, fillComments[0].ai, fillComments[0].fi, cb, { onChange: _rqNotesChanged });
+}
+// Findings / exceptions / recommendations: what the linked cells add up to.
+function _rqRollupHtml(ref, pb) {
+  const it = _rq.curItem && _rqFindItem(ref, _rq.curItem);
+  if (!it) return `<div style="font-size:11.5px;color:var(--text-tertiary);padding:10px">No finding, exception or recommendation selected. Use Next.</div>`;
+  const cells = _rqItemCells(ref, it), idx = _buildCellItemIndex(ref), infs = cells.map(c => Object.assign({ ai: c.ai, fi: c.fi }, { inf: _rqInfo(ref, c.ai, c.fi, idx) }));
+  const n = (f) => infs.filter(f).length, rv = n(c => c.inf.reviewed), b = 'font-size:11px;padding:2px 9px';
+  const chip = (t, bg, fg) => `<span style="display:inline-block;padding:1px 8px;border-radius:10px;font-size:10.5px;background:${bg};color:${fg};margin:0 4px 4px 0">${t}</span>`;
+  const counts = chip(infs.length + ' cells', '#e5e7eb', '#374151') + chip(n(c => c.inf.result === 'fail') + ' fail', '#fee2e2', '#991b1b') + chip(n(c => c.inf.result === 'pass') + ' pass', '#dcfce7', '#166534')
+    + (n(c => c.inf.overridden) ? chip(n(c => c.inf.overridden) + ' system result overridden', '#ffedd5', '#c2410c') : '')
+    + chip(infs.reduce((s, c) => s + c.inf.notes.filter(x => x.status !== 'cleared').length, 0) + ' open comments', '#fef3c7', '#92400e') + chip(rv + ' of ' + infs.length + ' reviewed', '#ccfbf1', '#115e59');
+  const fis = [...new Set(infs.map(c => c.fi))].sort((x, y) => x - y), ais = [...new Set(infs.map(c => c.ai))].sort((x, y) => x - y), attrs = (wpTestAttributes[ref] || []).filter(a => a.title);
+  const get = (a, f) => infs.find(c => c.ai === a && c.fi === f);
+  const mat = infs.length ? `<div style="display:grid;grid-template-columns:70px repeat(${ais.length},minmax(34px,1fr));gap:3px;font-size:10px">
+    <div></div>${ais.map(a => `<div style="text-align:center;color:var(--text-tertiary)">${escHtml(attrs[a] ? (attrs[a].attrRef || attrs[a].num || String(a + 1)) : String(a + 1))}</div>`).join('')}
+    ${fis.map(f => `<div style="color:var(--text-tertiary);align-self:center">Sample ${f + 1}</div>` + ais.map(a => { const c = get(a, f); if (!c) return '<div></div>'; const r = c.inf.result, open = c.inf.notes.some(x => x.status !== 'cleared');
+      return `<div onclick="_rqDrill(${a},${f})" title="${escHtml(_rqLabel(ref, a, f) + ' · ' + _rqRes(r))}" style="cursor:pointer;height:24px;border-radius:4px;position:relative;display:flex;align-items:center;justify-content:center;font-weight:700;background:${r === 'pass' ? '#dcfce7' : r === 'fail' ? '#fee2e2' : '#f3f4f6'};color:${r === 'pass' ? '#166534' : r === 'fail' ? '#991b1b' : '#6b7280'}">${r === 'pass' ? '✓' : r === 'fail' ? '✗' : '–'}${open ? '<span style="position:absolute;top:0;right:0;border-style:solid;border-width:0 7px 7px 0;border-color:transparent #ea580c transparent transparent"></span>' : ''}${c.inf.reviewed ? '<span style="position:absolute;bottom:2px;left:3px;width:6px;height:6px;border-radius:50%;background:#0d9488"></span>' : ''}</div>`; }).join('')).join('')}</div>` : '<div style="font-size:11px;color:var(--text-tertiary)">No grid cells are linked to this item.</div>';
+  // Explanations grouped by wording, failing ones first, so a reviewer reads each distinct reason once.
+  const groups = new Map();
+  infs.forEach(c => { const t = c.inf.explanation; if (!t) return; const k = t.toLowerCase().replace(/\s+/g, ' ').slice(0, 300); const g = groups.get(k) || { text: t, cells: [], fail: false }; g.cells.push(c); if (c.inf.result === 'fail') g.fail = true; groups.set(k, g); });
+  const gl = [...groups.values()].sort((x, y) => (y.fail - x.fail) || (y.cells.length - x.cells.length));
+  const shown = _rq.rollAll ? gl : gl.slice(0, 5);
+  const expl = gl.length ? shown.map(g => `<div style="padding:5px 0;border-bottom:0.5px solid var(--border-light)"><div style="font-size:11.5px;white-space:pre-wrap">${escHtml(g.text.slice(0, 220))}</div><div style="font-size:10px;color:var(--text-tertiary);margin-top:2px"><span style="color:${g.fail ? '#991b1b' : '#166534'};font-weight:600">${g.fail ? 'Fail' : 'Pass'}</span> · ${g.cells.length} cell${g.cells.length === 1 ? '' : 's'}: ${g.cells.slice(0, 6).map(c => `<a href="#" onclick="event.preventDefault();_rqDrill(${c.ai},${c.fi})" style="color:#1e40af">${escHtml(_rqLabel(ref, c.ai, c.fi).replace(/ \(.*\)/, ''))}</a>`).join(', ')}${g.cells.length > 6 ? ' …' : ''}</div></div>`).join('') + (gl.length > 5 ? `<div style="margin-top:6px"><a href="#" onclick="event.preventDefault();_rqRollToggle()" style="font-size:11px;color:#1e40af">${_rq.rollAll ? 'Show fewer' : 'Show all ' + gl.length + ' explanations'}</a></div>` : '') : '<div style="font-size:11px;color:var(--text-tertiary)">No explanations on the linked cells.</div>';
+  const openNotes = infs.flatMap(c => c.inf.notes.filter(x => x.status !== 'cleared').map(x => ({ c, x })));
+  const noteList = openNotes.length ? openNotes.slice(0, 8).map(({ c, x }) => `<div style="padding:3px 0;border-bottom:0.5px solid var(--border-light);font-size:11px"><a href="#" onclick="event.preventDefault();_rqDrill(${c.ai},${c.fi})" style="color:#1e40af;font-weight:600">${escHtml(_rqLabel(ref, c.ai, c.fi).replace(/ \(.*\)/, ''))}</a> <span style="color:var(--text-tertiary)">${escHtml(x.author)}</span> ${escHtml((x.text || '').slice(0, 90))}</div>`).join('') + (openNotes.length > 8 ? `<div style="font-size:10.5px;color:var(--text-tertiary);margin-top:3px">and ${openNotes.length - 8} more</div>` : '') : '<div style="font-size:11px;color:var(--text-tertiary)">No open comments on the linked cells.</div>';
+  const head = `<div style="margin:0 0 8px"><div style="font-size:12.5px;font-weight:600">${escHtml(it.ref)} <span style="font-weight:400;color:var(--text-secondary)">· ${escHtml(it.type || 'exception')}${it.status ? ' · ' + escHtml(it.status) : ''}${it.owner ? ' · ' + escHtml(it.owner) : ''}</span></div>${it.name ? `<div style="font-size:11.5px;font-weight:500;margin-top:2px">${escHtml(it.name)}</div>` : ''}${it.desc ? `<div style="font-size:11px;color:var(--text-secondary);margin-top:2px;white-space:pre-wrap">${escHtml(String(it.desc).slice(0, 500))}</div>` : ''}</div>`;
+  return head + `<div style="margin:0 0 8px">${counts}</div>` + pb('roll', 'Linked cells', 'click a cell to open it', mat + `<div style="margin-top:8px"><button class="btn-s" style="${b}" onclick="_rqMarkItemCells()">${infs.length && rv === infs.length ? 'Unmark all reviewed' : 'Mark all reviewed'}</button></div>`) + pb('expl', 'Explanations, grouped', gl.length || '', expl) + pb('comments', 'Open comments', openNotes.length || '', noteList);
+}
+
+/* ── Pop the panel out to its own window (a second screen) ── */
+function _rqPopOut() {
+  if (!_rq.on) _rqStart();
+  const w = window.open('', 'wf-review-dock', 'popup=yes,width=520,height=900');
+  if (!w) { _rqToast('Allow pop-ups for this site to use a second screen.'); return; }
+  try {
+    w.document.open(); w.document.write('<!DOCTYPE html><html><head><meta charset="utf-8"><title>Wavefire review panel</title></head><body style="margin:0"><div id="rq-dock" style="min-height:100vh;box-sizing:border-box;background:var(--bg-secondary)"></div></body></html>'); w.document.close();
+    document.querySelectorAll('style, link[rel="stylesheet"]').forEach(n => w.document.head.appendChild(n.cloneNode(true)));
+    w.document.documentElement.className = document.documentElement.className; w.document.body.className = document.body.className.replace(/\brq-docked\b/g, '');
+    for (const a of document.documentElement.attributes) if (/^data-/.test(a.name)) w.document.documentElement.setAttribute(a.name, a.value);
+    // The panel's own buttons use inline handlers; give the new window the same functions (they still run here, on this page's data).
+    Object.getOwnPropertyNames(window).forEach(k => { try { if (typeof window[k] === 'function' && !(k in w)) w[k] = window[k]; } catch (e) {} });
+    w.addEventListener('keydown', _rqKey2, true);
+    w.addEventListener('pagehide', () => { if (_rq.pop === w) { _rq.pop = null; setTimeout(() => { _rq.dock = true; _rqRefresh(); }, 0); } });
+  } catch (e) { console.warn('[Review panel] pop-out failed:', e.message); try { w.close(); } catch (x) {} _rqToast('Could not open the second window.'); return; }
+  _rq.pop = w; _rq.dock = true; _rqRefresh(); try { w.focus(); } catch (e) {}
+}
+window.addEventListener('pagehide', () => { try { if (_rq.pop && !_rq.pop.closed) _rq.pop.close(); } catch (e) {} });
+
+/* ── A small bar over the reviewer when the panel is not showing ── */
+function _rqToast(msg) {
+  let t = document.getElementById('rq-toast');
+  if (!t) { t = document.createElement('div'); t.id = 'rq-toast'; t.style.cssText = 'position:fixed;bottom:60px;left:50%;transform:translateX(-50%);background:#1f2937;color:#fff;padding:6px 14px;border-radius:6px;font-size:12px;z-index:100000'; document.body.appendChild(t); }
+  t.textContent = msg; t.style.display = ''; clearTimeout(t._t); t._t = setTimeout(() => { t.style.display = 'none'; }, 2600);
+}
+function _rqUpdateFloat() {
+  let el = document.getElementById('rq-float');
+  const show = _rq.on && _rq.ref && _rqViewerOpen() && !(_rq.dock || _rqPopped());
+  if (!show) { if (el) el.style.display = 'none'; return; }
+  if (!el) {
+    el = document.createElement('div'); el.id = 'rq-float';
+    el.style.cssText = 'position:fixed;bottom:14px;left:50%;transform:translateX(-50%);z-index:100000;background:#1e293b;color:#fff;border-radius:8px;padding:6px 10px;display:flex;align-items:center;gap:8px;font-size:12px;box-shadow:0 2px 10px rgba(0,0,0,0.3)';
+    document.body.appendChild(el);
+  }
+  const ref = _rq.ref, entries = _rqEntries(ref), i = _rqIndex(ref, entries), cur = _rqCur(ref);
+  const inf = cur ? _rqInfo(ref, cur.ai, cur.fi) : null, rv = inf && inf.reviewed;
+  const b = 'background:#334155;color:#fff;border:none;border-radius:5px;padding:3px 9px;font-size:12px;cursor:pointer;font-family:inherit';
+  const html = `<button style="${b}" onclick="_rqStep(-1)">‹ Prev</button><span><b>${i >= 0 ? i + 1 : '–'}</b> of ${entries.length}</span><button style="${b}" onclick="_rqStep(1)">Next ›</button><span style="opacity:.85">${cur ? escHtml(_rqLabel(ref, cur.ai, cur.fi)) : ''}${inf && inf.result ? ' · ' + _rqRes(inf.result) : ''}</span><button style="${b};background:#0f766e" onclick="_rqMarkCur(true)">${rv ? 'Reviewed ✔ · next' : 'Mark reviewed · next'}</button><button style="${b}" onclick="_rqToggleDock()">Panel</button><button style="${b}" onclick="_rqEnd()">End</button>`;
+  if (el._h !== html) { el.innerHTML = html; el._h = html; }
+  el.style.display = 'flex';
+}
+
+/* ── Keys: J next, K previous, M mark reviewed and move on ── */
+function _rqKey2(e) {
+  if (!_rq.on || e.ctrlKey || e.metaKey || e.altKey) return;
+  const k = e.key.toLowerCase(); if (k !== 'j' && k !== 'k' && k !== 'm' && k !== 'n' && k !== 'p') return;
+  const t = e.target; if (t && (/^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName) || t.isContentEditable)) return;
+  if (document.querySelector('.attr-results-modal-overlay, .bulk-result-overlay, .rv-tick-overlay, .rv-mk-overlay, .cell-review-notes-overlay, #cell-quick-popover')) return;
+  e.preventDefault(); e.stopImmediatePropagation();
+  if (k === 'j' || k === 'n') _rqStep(1); else if (k === 'k' || k === 'p') _rqStep(-1); else _rqMarkCur(true);
+}
+document.addEventListener('keydown', _rqKey2, true);
 
 let _cellQuickPopoverState = null; // { ref, ai, fi } while open
 
@@ -14481,12 +15036,13 @@ function _openBulkOverridePicker(mode, ref, attributeIndex, sampleRowIndex, resu
     if (!confirm(summary)) return;
     const applyBtn = modal.querySelector('.bulk-apply');
     applyBtn.disabled = true; applyBtn.textContent = 'Applying…';
+    const _csId = _newChangeSetId();
     for (const idx of checked) {
       const targetAi = mode === 'attributes' ? idx : attributeIndex;
       const targetFi = mode === 'attributes' ? sampleRowIndex : idx;
       // Result only: keep whatever explanation the target cell already has.
       const keepNote = note || (_findOverrideFor(ref, targetAi, targetFi)?.override_note || '');
-      await _postOverride(ref, targetAi, targetFi, result, keepNote);
+      await _postOverride(ref, targetAi, targetFi, result, keepNote, null, { csId: _csId, csSize: checked.length });
       try { await _syncOverrideToAnnotatedFiles(ref, targetAi, targetFi, result, keepNote); } catch (err) { console.error('[BulkOverride] sync failed:', err.message); }
     }
     overlay.remove();
@@ -15709,10 +16265,32 @@ function _rnGridSorted(rows) {
   const val = {
     note: r => (r.note.text || '').toLowerCase(), cell: r => r.s * 10000 + r.a, by: r => (r.note.author || '').toLowerCase(),
     added: r => r.added, clearedBy: r => (r.note.clearedByName || '').toLowerCase(), clearedAt: r => r.cleared,
+    approval: r => ({ approved: 0, pending: 1, rejected: 2 })[_rnApprovalInfo(r.note).state],
   }[k] || (r => r.added);
   return rows.slice().sort((x, y) => { const a = val(x), b = val(y); return (a < b ? -1 : a > b ? 1 : 0) * dir; });
 }
 function _reviewNotesGridRefresh(ref) { const w = document.getElementById('wf-rn-grid-win'); if (w && _rnGridState.ref === ref) _rnGridRender(); }
+// Badge for a review comment written because a person overrode a system generated (Wavefire AI) pass/fail value.
+function _ovrBadge(note) {
+  if (!note || !note.fromAi) return '';
+  return `<span class="rn-ovr-badge" title="A person overrode a system generated pass/fail result on this cell" style="display:inline-block;padding:0 6px;margin-right:5px;border-radius:8px;background:#fff7ed;border:0.5px solid #ea580c;color:#c2410c;font-size:9px;font-weight:700;letter-spacing:0.2px;line-height:14px;vertical-align:1px;white-space:nowrap">SYSTEM RESULT OVERRIDDEN</span>`;
+}
+// Where a cleared note stands on approval: the latest approve/reject decision on any of its responses.
+function _rnApprovalInfo(note) {
+  const rs = (note && note.responses) || [];
+  for (let i = rs.length - 1; i >= 0; i--) {
+    if (rs[i].approved === true) return { state: 'approved', by: rs[i].approvedByName || '', at: rs[i].approvedAt || '' };
+    if (rs[i].approved === false) return { state: 'rejected', by: rs[i].approvedByName || '', at: rs[i].approvedAt || '', reason: rs[i].rejectedReason || '' };
+  }
+  return { state: 'pending', by: '', at: '' };
+}
+function _rnApprovalCellHtml(note) {
+  const a = _rnApprovalInfo(note);
+  const who = a.by ? `<div style="font-size:10.5px;color:var(--text-secondary)">${escHtml(a.by)}${a.at ? ' · ' + escHtml(a.at) : ''}</div>` : '';
+  if (a.state === 'approved') return `<div style="color:#166534;font-weight:600">✓ Approved</div>${who}`;
+  if (a.state === 'rejected') return `<div style="color:#991b1b;font-weight:600">✗ Rejected</div>${who}${a.reason ? `<div style="font-size:10.5px;color:#991b1b">${escHtml(a.reason)}</div>` : ''}`;
+  return `<div style="color:#b45309;font-weight:600">Awaiting approval</div>`;
+}
 function _massBadge(note) {
   if (!note || !note.system || !(Number(note.changeSetSize) > 1)) return '';
   return `<span class="rn-mass-badge" title="Created by a mass update of ${Number(note.changeSetSize)} cells" style="display:inline-flex;align-items:center;justify-content:center;width:15px;height:15px;border-radius:50%;background:#6b7280;color:#fff;font-size:10px;font-weight:700;line-height:1;font-family:inherit;margin-right:5px;vertical-align:middle;flex-shrink:0;cursor:default;user-select:none">m</span>`;
@@ -15724,7 +16302,7 @@ function _rnGridRender() {
   const rows = _rnGridSorted(all.filter(r => cleared ? r.note.status === 'cleared' : r.note.status !== 'cleared'));
   const nOpen = all.filter(r => r.note.status !== 'cleared').length, nCleared = all.length - nOpen;
   const cols = [['note', 'Review note', '1fr'], ['cell', 'Cell', '150px'], ['by', 'Added by', '130px'], ['added', 'Added', '150px']]
-    .concat(cleared ? [['clearedBy', 'Cleared by', '130px'], ['clearedAt', 'Cleared', '150px']] : [])
+    .concat(cleared ? [['clearedBy', 'Cleared by', '130px'], ['clearedAt', 'Cleared', '150px'], ['approval', 'Approval', '230px']] : [])
     .concat([['actions', '', '150px']]);
   const tpl = cols.map(c => c[2] === '1fr' ? 'minmax(220px,1fr)' : c[2]).join(' ');
   const arrow = k => _rnGridState.sortKey === k ? (_rnGridState.sortDir === 'asc' ? ' ▲' : ' ▼') : '';
@@ -15736,16 +16314,16 @@ function _rnGridRender() {
       <button type="button" class="rng-close" title="Close" style="background:transparent;border:none;color:#fff;font-size:15px;cursor:pointer;padding:0 2px">✕</button>
     </div>
     <div style="flex:1;min-height:0;overflow:auto">
-      <div style="display:grid;grid-template-columns:${tpl};min-width:${cleared ? 1110 : 850}px;position:sticky;top:0;background:var(--bg-secondary);border-bottom:0.5px solid var(--border-light);z-index:1">
+      <div style="display:grid;grid-template-columns:${tpl};min-width:${cleared ? 1340 : 850}px;position:sticky;top:0;background:var(--bg-secondary);border-bottom:0.5px solid var(--border-light);z-index:1">
         ${cols.map(c => c[0] === 'actions' ? '<div style="padding:6px 10px"></div>' : `<div data-rng-sort="${c[0]}" title="Click to sort" style="padding:6px 10px;font-size:10px;font-weight:600;text-transform:uppercase;letter-spacing:0.3px;color:var(--text-secondary);cursor:pointer;user-select:none">${c[1]}${arrow(c[0])}</div>`).join('')}
       </div>
-      ${rows.length ? rows.map((r, i) => `<div style="display:grid;grid-template-columns:${tpl};min-width:${cleared ? 1110 : 850}px;border-bottom:0.5px solid var(--border-light);font-size:11.5px;align-items:start">
-        <div style="padding:6px 10px;white-space:pre-wrap;word-break:break-word;color:var(--text-primary)">${_massBadge(r.note)}${escHtml(r.note.text)}${(r.note.responses || []).map(rp => `<div style="margin-top:4px;padding:3px 0 0 8px;border-left:2px solid var(--border-light);font-size:11px"><span style="color:var(--text-tertiary);font-size:10px">${escHtml(rp.author || '')} · ${escHtml(rp.ts || '')}</span><div style="white-space:pre-wrap">${escHtml(rp.text || '')}</div></div>`).join('')}
+      ${rows.length ? rows.map((r, i) => `<div style="display:grid;grid-template-columns:${tpl};min-width:${cleared ? 1340 : 850}px;border-bottom:0.5px solid var(--border-light);font-size:11.5px;align-items:start">
+        <div style="padding:6px 10px;white-space:pre-wrap;word-break:break-word;color:var(--text-primary)">${_massBadge(r.note)}${_ovrBadge(r.note)}${escHtml(r.note.text)}${(r.note.responses || []).map(rp => `<div style="margin-top:4px;padding:3px 0 0 8px;border-left:2px solid var(--border-light);font-size:11px"><span style="color:var(--text-tertiary);font-size:10px">${escHtml(rp.author || '')} · ${escHtml(rp.ts || '')}</span><div style="white-space:pre-wrap">${escHtml(rp.text || '')}</div></div>`).join('')}
           ${_rnGridState.replyFor === r.note.id ? `<div style="display:flex;gap:4px;margin-top:6px"><textarea data-rng-reply-input style="flex:1;min-height:34px;font-size:11px;font-family:inherit;border:1px solid rgba(0,0,0,0.15);border-radius:4px;padding:5px 7px;resize:vertical">${escHtml(_rnGridState.replyDraft || '')}</textarea><div style="display:flex;flex-direction:column;gap:3px"><button type="button" class="btn-s" data-rng-reply-send="${i}" style="font-size:10px;padding:2px 8px">Reply</button><button type="button" class="btn-s" data-rng-reply-cancel style="font-size:10px;padding:2px 8px">Cancel</button></div></div>` : ''}</div>
         <div style="padding:6px 10px"><span data-rng-cell="${i}" style="color:var(--wf-navy);text-decoration:underline;cursor:pointer">${escHtml(r.cell)}</span></div>
         <div style="padding:6px 10px">${escHtml(r.note.author || '')}</div>
         <div style="padding:6px 10px;color:var(--text-secondary)">${escHtml(r.note.ts || '')}</div>
-        ${cleared ? `<div style="padding:6px 10px">${escHtml(r.note.clearedByName || '')}</div><div style="padding:6px 10px;color:var(--text-secondary)">${escHtml(r.note.clearedAt || '')}</div>` : ''}
+        ${cleared ? `<div style="padding:6px 10px">${escHtml(r.note.clearedByName || '')}</div><div style="padding:6px 10px;color:var(--text-secondary)">${escHtml(r.note.clearedAt || '')}</div><div style="padding:6px 10px">${_rnApprovalCellHtml(r.note)}</div>` : ''}
         <div style="padding:5px 10px;display:flex;gap:4px;flex-wrap:wrap"><button type="button" class="btn-s" data-rng-respond="${i}" style="font-size:10px;padding:2px 8px">Respond</button><button type="button" class="btn-s" data-rng-clear="${i}" title="${cleared ? 'Reopen this review note' : 'Clear this review note'}" style="font-size:10px;padding:2px 8px">${cleared ? 'Reopen' : 'Clear'}</button></div>
       </div>`).join('') : `<div style="padding:24px;text-align:center;font-size:12px;color:var(--text-tertiary)">${all.length ? `No ${cleared ? 'cleared' : 'open'} review notes.` : 'No review notes on this Testwork Grid yet.'}</div>`}
     </div>`;
@@ -16015,6 +16593,8 @@ function _rvRenderMarkupLayer(tries) {
   const entry = (inMemoryFiles[_fpRef]?.sample || [])[_fpIdx];
   ov.querySelectorAll('.rv-markup').forEach(x => x.remove());
   if (!entry) return;
+  if (_rvSelFile !== entry.name) { _rvSelFile = entry.name; _rvSelKey = null; } // a selection belongs to the file it was made in
+  Object.keys(_rvActs).forEach(k => { if (k.slice(0, 3) === 'mk:') delete _rvActs[k]; });
   const canvases = body.querySelectorAll('canvas.preview-page-canvas');
   if (!canvases.length || !(parseInt(ov.style.height) > 0)) { if ((tries || 0) < 25) setTimeout(() => _rvRenderMarkupLayer((tries || 0) + 1), 200); return; }
   const src = entry._annotatedFrom || entry.name, isCopy = !!entry._annotatedFrom, orr = ov.getBoundingClientRect();
@@ -16022,12 +16602,23 @@ function _rvRenderMarkupLayer(tries) {
     const cv = canvases[m.page - 1]; if (!cv) return;
     const cr = cv.getBoundingClientRect(), el = document.createElement('div');
     el.className = 'rv-markup';
-    el.title = (m.kind === 'box' ? 'Box' : 'Highlight') + (m.note ? ': ' + m.note : '') + '\nClick to edit';
+    el.title = (m.kind === 'box' ? 'Box' : 'Highlight') + (m.note ? ': ' + m.note : '') + '\nClick to select, double-click or press Enter to edit';
     const look = isCopy ? '' : (m.kind === 'box' ? 'border:2px solid #dc2626;' : 'background:rgba(255,235,59,0.45);mix-blend-mode:multiply;');
     el.style.cssText = `position:absolute;z-index:55;cursor:pointer;box-sizing:border-box;pointer-events:all !important;${look}left:${cr.left - orr.left + m.x0 * cr.width}px;top:${cr.top - orr.top + (1 - m.y1) * cr.height}px;width:${(m.x1 - m.x0) * cr.width}px;height:${(m.y1 - m.y0) * cr.height}px`;
     if (!isCopy && m.note) { const fl = document.createElement('div'); fl.style.cssText = 'position:absolute;right:0;top:0;width:0;height:0;border-top:8px solid #2563eb;border-left:8px solid transparent;pointer-events:none'; el.appendChild(fl); }
-    el.addEventListener('mousedown', e => { if (!_mkTool) e.stopPropagation(); });
-    el.addEventListener('click', e => { if (_mkTool || _rvAddTickArmed) return; e.stopPropagation(); _mkOpenModal({ ref: _fpRef, src, openName: entry.name, markup: m }); });
+    const key = 'mk:' + m.id, label = m.kind === 'box' ? 'box' : 'highlight';
+    el.dataset.rvkey = key;
+    _rvActs[key] = {
+      edit: () => _mkOpenModal({ ref: _fpRef, src, openName: entry.name, markup: m }),
+      del: async () => {
+        if (!confirm('Delete this ' + label + '? It is removed from every annotated copy of this file.')) return;
+        _rvSelectKey(null);
+        if (await _mkDelete(_fpRef, m.id)) await _rvReloadViewer(_fpRef, entry.name, src, m.page, null, null, null);
+      } };
+    el.addEventListener('mousedown', e => { if (_mkTool || _rvAddTickArmed) return; e.stopPropagation(); if (e.button === 0) { e.preventDefault(); _rvSelectKey(key); } });
+    el.addEventListener('click', e => { if (!_mkTool && !_rvAddTickArmed) e.stopPropagation(); });
+    el.addEventListener('dblclick', e => { if (_mkTool || _rvAddTickArmed) return; e.stopPropagation(); e.preventDefault(); _rvSelectKey(key); _rvActs[key].edit(); });
+    if (key === _rvSelKey) { el.style.outline = '2px solid #2563eb'; el.style.outlineOffset = '1px'; }
     ov.appendChild(el);
   });
 }
@@ -16196,7 +16787,7 @@ function _rvOpenTickModal(opts) {
   const nSamples = Math.max(rows.length, ((wpSampleData[ref] || {}).rows || []).length);
   const sampleLabel = i => (rows[i] && rows[i].sampleDesc) || 'Sample ' + (i + 1);
   const cites = []; for (let i = 0; i < rows.length; i++) if ((rows[i].results || []).some(x => x.sourceFile === src || (x.marks || []).some(m => m && m.sourceFile === src))) cites.push(i);
-  const page = editing ? editing.page : (tk ? tk.page : opts.page), nx = editing ? editing.nx : (tk ? tk.nx : opts.nx), ny = editing ? editing.ny : (tk ? tk.ny : opts.ny);
+  let page = editing ? editing.page : (tk ? tk.page : opts.page), nx = editing ? editing.nx : (tk ? tk.nx : opts.nx), ny = editing ? editing.ny : (tk ? tk.ny : opts.ny);
   let ai = editing && editing.attributeIndex != null ? editing.attributeIndex : '';
   if (!editing && _currentAnnotationAttrIndex != null) { // the attribute chosen in the viewer header (its list includes untitled ones, this one does not)
     const ha = (wpTestAttributes[ref] || [])[_currentAnnotationAttrIndex], k = ha ? attrs.indexOf(ha) : -1;
@@ -16232,7 +16823,10 @@ function _rvOpenTickModal(opts) {
             <select class="rvt-attr" style="width:100%;font-size:12px;padding:5px;border:1px solid rgba(0,0,0,0.2);border-radius:4px">${tk ? '' : '<option value="">— None —</option>'}${attrs.map((a, i) => `<option value="${i}" ${String(ai) === String(i) ? 'selected' : ''}>${escHtml((a.attrRef || a.num ? (a.attrRef || a.num) + '. ' : '') + a.title)}</option>`).join('')}</select></label>
           <label style="display:flex;flex-direction:column;gap:3px"><span style="font-size:10px;text-transform:uppercase;letter-spacing:.3px;color:var(--text-tertiary)">Sample</span>
             <select class="rvt-samp" style="width:100%;font-size:12px;padding:5px;border:1px solid rgba(0,0,0,0.2);border-radius:4px">${tk ? '' : '<option value="">— None —</option>'}${Array.from({ length: nSamples }, (_, i) => `<option value="${i}" ${String(fi) === String(i) ? 'selected' : ''}>${escHtml(sampleLabel(i))}${cites.includes(i) ? '  (cites this file)' : ''}</option>`).join('')}</select></label>
+          ${tk ? `<label style="display:flex;flex-direction:column;gap:3px;width:110px"><span style="font-size:10px;text-transform:uppercase;letter-spacing:.3px;color:var(--text-tertiary)">Page</span>
+            <input type="number" class="rvt-page" min="1" max="${Math.max(previewTotalPages || 1, tk.page)}" value="${page}" style="width:100%;font-size:12px;padding:5px;border:1px solid rgba(0,0,0,0.2);border-radius:4px"></label>` : ''}
         </div>
+        ${tk ? `<div class="rvt-page-note" style="${page !== tk.page ? '' : 'display:none;'}padding:7px 10px;border:0.5px solid #fcd34d;background:#fffbeb;border-radius:6px;font-size:11.5px;color:#b45309"><strong>This tick mark will move to page <span class="rvt-page-n">${page}</span></strong>, at the same position on the page. Drag it into place afterwards.</div>` : ''}
         ${tk && (ai !== tk.ai || fi !== tk.fi) ? `<div style="padding:7px 10px;border:0.5px solid #fcd34d;background:#fffbeb;border-radius:6px;font-size:11.5px;color:#b45309"><strong>This tick mark will be moved</strong> to ${escHtml(cellLab(ai, fi))} in the Testwork Grid when you save. The cell it leaves keeps its current pass/fail result.</div>` : ''}
         ${full ? '' : `<div style="padding:7px 10px;border:0.5px solid #fcd34d;background:#fffbeb;border-radius:6px;font-size:11.5px;color:#b45309"><strong>The Testwork Grid will not be updated</strong> until both an attribute and a sample are selected. Until then this is saved as a general comment: no pass/fail, and it is not in the Testwork Grid or the Testwork file. An attribute or sample you pick is kept as a label only; it is not tied to a grid cell. You can still link an exception, finding or recommendation, tied to this file and page instead of a cell.</div>`}
         <div style="${full ? '' : 'opacity:.45;pointer-events:none'}"><div style="font-size:10px;text-transform:uppercase;letter-spacing:.3px;color:var(--text-tertiary);margin-bottom:3px">Pass / fail</div>
@@ -16252,6 +16846,12 @@ function _rvOpenTickModal(opts) {
     _rvWireModalGeometry(ov);
     ov.querySelector('.rvt-attr').onchange = e => { grab(); ai = e.target.value === '' ? '' : Number(e.target.value); render(); };
     ov.querySelector('.rvt-samp').onchange = e => { grab(); fi = e.target.value === '' ? '' : Number(e.target.value); render(); };
+    const pgIn = ov.querySelector('.rvt-page');
+    if (pgIn) pgIn.onchange = pgIn.oninput = e => { // no re-draw here: it would swallow the click on Save that made this field lose focus
+      const v = parseInt(e.target.value, 10); page = Math.max(1, Math.min(Math.max(previewTotalPages || 1, tk.page), Number.isFinite(v) ? v : tk.page));
+      const nt = ov.querySelector('.rvt-page-note'), nn = ov.querySelector('.rvt-page-n');
+      if (nt) nt.style.display = page !== tk.page ? '' : 'none'; if (nn) nn.textContent = page;
+    };
     ov.querySelectorAll('.rvt-res').forEach(b => b.onclick = () => { grab(); result = (result === b.dataset.r && !origResult) ? '' : b.dataset.r; render(); });
     ov.querySelector('.rvt-link-existing').onclick = async () => {
       grab();
@@ -16288,8 +16888,8 @@ function _rvOpenTickModal(opts) {
       }
       const prev = curFor();
       if (result && prev === 'fail' && result !== 'fail' && !(await _confirmFailToPass(ref, [{ ai, fi, target: result }]))) return;
-      const moved = !!tk && (ai !== tk.ai || fi !== tk.fi);
-      if (moved && !confirm('This tick mark will be assigned to a different cell of the Testwork Grid.\n\nFrom: ' + cellLab(tk.ai, tk.fi) + '\nTo: ' + cellLab(ai, fi) + '\n\n'
+      const cellMoved = !!tk && (ai !== tk.ai || fi !== tk.fi), moved = cellMoved || (!!tk && page !== tk.page);
+      if (cellMoved && !confirm('This tick mark will be assigned to a different cell of the Testwork Grid.\n\nFrom: ' + cellLab(tk.ai, tk.fi) + '\nTo: ' + cellLab(ai, fi) + '\n\n'
         + (result ? 'The new cell\'s pass/fail result will be set to ' + _rvResultLabel(result) + '. ' : '') + 'The cell it leaves keeps its current pass/fail result.'
         + (tk.aiMark && tk.folded ? '\n\nThis cell was overridden, so its AI tick marks are shown as one: all of them leave the cell.' : '')
         + '\n\nClick OK to move it, or Cancel to go back.')) return;
@@ -16374,11 +16974,13 @@ function _rvRenderTickLayer(tries) {
   const canvases = body.querySelectorAll('canvas.preview-page-canvas');
   if (!canvases.length || !(parseInt(ov.style.height) > 0)) { if ((tries || 0) < 25) setTimeout(() => _rvRenderTickLayer((tries || 0) + 1), 200); return; }
   const src = entry._annotatedFrom, tok = ++_rvTlTok;
+  if (_rvSelFile !== entry.name) { _rvSelFile = entry.name; _rvSelKey = null; } // a selection belongs to the file it was made in
   const kind = ((entry.name.match(/_annotated_(bi2|bi|ff|sn)/i) || [])[1] || '').toLowerCase();
   const marks = _rvTickLayerMarks(_fpRef, src);
   const draw = boxes => {
     if (tok !== _rvTlTok) return;
     ov.querySelectorAll('.rv-tick-marker').forEach(m => m.remove());
+    Object.keys(_rvActs).forEach(k => { if (k.slice(0, 3) !== 'mk:') delete _rvActs[k]; });
     const orr = ov.getBoundingClientRect(), zoom = _previewZoomLevel || 1;
     marks.forEach((t, i) => {
       const cv = canvases[t.page - 1]; if (!cv) return;
@@ -16386,7 +16988,9 @@ function _rvRenderTickLayer(tries) {
       const tag = t.items.length ? ' [' + t.items.join(', ') + ']' : '';
       const el = document.createElement('div');
       el.className = 'rv-tick-marker';
-      el.title = `${_rvResultLabel(t.result) || 'Tick mark'} — Attribute ${t.ref} ${t.title}${tag}\n${t.note}\n\n${t.placed ? 'Click to edit' : 'Click to edit (position is approximate)'}`;
+      const isPlaced = t.placed && t.rawIdx >= 0, key = t.fi + ':' + t.gi + ':' + (isPlaced ? 'p' + t.rawIdx : 'a' + t.n);
+      el.dataset.rvkey = key; el.dataset.fi = t.fi; el.dataset.gi = t.gi; el.dataset.n = t.n;
+      el.title = `${_rvResultLabel(t.result) || 'Tick mark'} — Attribute ${t.ref} ${t.title}${tag}\n${t.note}\n\nClick to select, double-click or press Enter to edit, drag to move${t.placed ? '' : '\n(position is approximate)'}`;
       // An invisible click target over the tick the PDF already shows. The burned-in copies cover the whole box
       // (symbol and explanation); the others cover the tick.
       let bx = boxes && boxes[i], x0, y1, w, h;
@@ -16418,18 +17022,133 @@ function _rvRenderTickLayer(tries) {
         const g = t.result === 'pass' ? '<polyline points="3,11 8,16 17,4"/>' : (t.result === 'fail' || t.result === 'pass_exception') ? '<line x1="4" y1="4" x2="16" y2="16"/><line x1="16" y1="4" x2="4" y2="16"/>' : '<line x1="4" y1="10" x2="16" y2="10"/>';
         el.innerHTML = `<svg viewBox="0 0 20 20" width="100%" height="100%" style="display:block;pointer-events:none;overflow:visible" fill="none" stroke="${col}" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round">${g}</svg>`;
       }
-      el.addEventListener('mousedown', e => e.stopPropagation());
-      el.addEventListener('click', e => {
-        e.stopPropagation();
-        if (t.placed && t.rawIdx >= 0) _rvOpenTickModal({ ref: _fpRef, src, openName: entry.name, tick: { ai: t.gi, fi: t.fi, markIdx: t.rawIdx, page: t.page, nx: t.nx, ny: t.ny } });
+      const edit = () => {
+        if (isPlaced) _rvOpenTickModal({ ref: _fpRef, src, openName: entry.name, tick: { ai: t.gi, fi: t.fi, markIdx: t.rawIdx, page: t.page, nx: t.nx, ny: t.ny } });
         else _rvOpenTickModal({ ref: _fpRef, src, openName: entry.name, tick: { aiMark: true, aiIdx: t.n, folded: t.folded, ai: t.gi, fi: t.fi, markIdx: -1, page: t.page, nx: t.nx, ny: t.ny, result: t.result, note: t.note, aiNote: t.aiNote } });
-      });
+      };
+      const del = async () => {
+        if (!confirm(isPlaced ? 'Delete this tick mark? Its explanation is removed from every annotated copy. The cell keeps its pass/fail result.' : 'Delete this AI tick mark? Its explanation is removed from every annotated copy of this file. The cell keeps its pass/fail result. Run Analyze again to bring the AI tick marks back.')) return;
+        _rvSelectKey(null);
+        if (await (isPlaced ? _deletePlacedTickMark(_fpRef, t.gi, t.fi, t.rawIdx) : _deleteAiTickMark(_fpRef, t.gi, t.fi, t.n, t.folded))) { await _rvReloadViewer(_fpRef, entry.name, src, t.page, t.nx, t.ny, t.gi); _rvRenderCommentMarkers(); }
+      };
+      _rvActs[key] = { edit, del };
+      el.addEventListener('mousedown', e => _rvTickPointerDown(e, el, t, key, entry, src));
+      el.addEventListener('click', e => e.stopPropagation());
+      el.addEventListener('dblclick', e => { e.stopPropagation(); e.preventDefault(); _rvSelectKey(key); edit(); });
+      if (key === _rvSelKey) { el.style.outline = '2px solid #2563eb'; el.style.outlineOffset = '1px'; el.style.background = 'rgba(37,99,235,0.10)'; }
       ov.appendChild(el);
     });
   };
-  _rvBurnedBoxes(kind, marks).then(draw).catch(() => draw(null));
+  _rvBurnedBoxes(kind, marks).then(m => { draw(m); try { _rvSyncSelectionToNav(); } catch (e) {} }).catch(() => draw(null));
 }
 let _rvTlTok = 0;
+// ── Selecting, editing and moving tick marks (and highlights / boxes) in the viewer ──────────────────────────────────
+// One click selects (a blue outline). Double-click, or Enter on the selected one, opens its edit window. Delete removes it
+// (after a confirmation). Dragging a tick mark moves it, to another spot or another page; a drag that does not pass a few
+// pixels is still a click. Esc, or a click on the blank page, clears the selection.
+let _rvSelKey = null, _rvSelFile = '';
+let _rvActs = {}; // key -> { edit(), del() } for the marks on the open file ('mk:' keys are highlights and boxes)
+function _rvSelectKey(key) {
+  _rvSelKey = key || null;
+  document.querySelectorAll('.rv-tick-marker, .rv-markup').forEach(m => {
+    const on = !!_rvSelKey && m.dataset.rvkey === _rvSelKey;
+    m.style.outline = on ? '2px solid #2563eb' : '';
+    m.style.outlineOffset = on ? '1px' : '';
+    if (m.classList.contains('rv-tick-marker')) m.style.background = on ? 'rgba(37,99,235,0.10)' : 'transparent';
+  });
+  const ae = document.activeElement; // so the keyboard acts on the selection, not on a toolbar control that kept the focus
+  if (_rvSelKey && ae && ae !== document.body && /^(BUTTON|SELECT|A)$/.test(ae.tagName) && ae.blur) ae.blur();
+}
+// The header's tick mark list and arrows select the tick mark they are on.
+function _rvSyncSelectionToNav() {
+  const mm = _attrCurMark && /^(\d+)\/(\d+):(\d+)$/.exec(String(_attrCurMark.id || ''));
+  if (!mm) return;
+  const attrs = wpTestAttributes[_fpRef] || [], gi = attrs.slice(0, Number(mm[1])).filter(x => x.title).length;
+  const el = document.querySelector(`.rv-tick-marker[data-fi="${mm[2]}"][data-gi="${gi}"][data-n="${mm[3]}"]`);
+  if (el && el.dataset.rvkey !== _rvSelKey) _rvSelectKey(el.dataset.rvkey);
+}
+document.addEventListener('keydown', e => {
+  if (!_rvSelKey || !['Enter', 'Delete', 'Backspace', 'Escape'].includes(e.key)) return;
+  const t = e.target;
+  if (t && (/^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName) || t.isContentEditable)) return;
+  if (document.querySelector('.rv-tick-overlay, .rv-mk-overlay')) return;
+  const act = _rvActs[_rvSelKey];
+  if (!act || !document.querySelector('[data-rvkey="' + _rvSelKey + '"]')) return;
+  e.preventDefault();
+  if (e.key === 'Enter') act.edit();
+  else if (e.key === 'Escape') _rvSelectKey(null);
+  else act.del();
+});
+document.addEventListener('mousedown', e => { // a click on the blank page clears the selection
+  if (!_rvSelKey || _mkTool || _rvAddTickArmed) return;
+  const body = document.getElementById('file-preview-body');
+  if (body && body.contains(e.target) && !(e.target.closest && e.target.closest('.rv-tick-marker, .rv-markup, .rv-gc-marker'))) _rvSelectKey(null);
+}, true);
+// Press on a tick mark: select it, and if the pointer then travels, carry it to wherever it is let go.
+function _rvTickPointerDown(e, el, t, key, entry, src) {
+  e.stopPropagation();
+  if (e.button !== 0) return;
+  e.preventDefault();
+  _rvSelectKey(key);
+  const body = document.getElementById('file-preview-body'), ov = document.getElementById('pdf-ann-overlay');
+  const canvases = Array.from(body.querySelectorAll('canvas.preview-page-canvas')), oldCv = canvases[t.page - 1];
+  if (!oldCv || !ov) return;
+  const sx = e.clientX, sy = e.clientY, ocr = oldCv.getBoundingClientRect();
+  const gx = sx - (ocr.left + t.nx * ocr.width), gy = sy - (ocr.top + (1 - t.ny) * ocr.height); // where the tick was grabbed, relative to its anchor
+  const r0 = el.getBoundingClientRect(), orr = ov.getBoundingClientRect();
+  let dragging = false, ghost = null;
+  const mv = ev => {
+    if (!dragging) {
+      if (Math.abs(ev.clientX - sx) + Math.abs(ev.clientY - sy) < 5) return;
+      dragging = true;
+      ghost = document.createElement('div');
+      ghost.style.cssText = `position:absolute;z-index:75;pointer-events:none;box-sizing:border-box;border:2px dashed #2563eb;background:rgba(37,99,235,0.12);width:${r0.width}px;height:${r0.height}px`;
+      ov.appendChild(ghost); el.style.opacity = '0.35'; body.style.cursor = 'grabbing';
+    }
+    ghost.style.left = (r0.left - orr.left + ev.clientX - sx) + 'px';
+    ghost.style.top = (r0.top - orr.top + ev.clientY - sy) + 'px';
+  };
+  const up = async ev => {
+    document.removeEventListener('mousemove', mv, true); document.removeEventListener('mouseup', up, true);
+    if (ghost) ghost.remove();
+    el.style.opacity = ''; body.style.cursor = _mkTool ? 'crosshair' : '';
+    if (!dragging) return;
+    const hit = canvases.find(c => { const r = c.getBoundingClientRect(); return ev.clientX >= r.left && ev.clientX <= r.right && ev.clientY >= r.top && ev.clientY <= r.bottom; });
+    if (!hit) return; // let go off the pages: it stays where it was
+    const cr = hit.getBoundingClientRect(), cl = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
+    await _rvMoveTick(t, entry, src, canvases.indexOf(hit) + 1, cl((ev.clientX - gx - cr.left) / cr.width, 0.01, 0.97), cl(1 - (ev.clientY - gy - cr.top) / cr.height, 0.02, 0.98));
+  };
+  document.addEventListener('mousemove', mv, true); document.addEventListener('mouseup', up, true);
+}
+// Puts a tick mark at a new page and position. A tick mark placed by hand just changes its position; an AI tick mark takes the
+// spot as its own (it is then drawn there instead of at the estimated place), keeping its result and explanation.
+async function _rvMoveTick(t, entry, src, page, nx, ny) {
+  const ref = _fpRef;
+  if (!ref || !_guardWpEdit(ref)) return;
+  const attr = (wpTestAttributes[ref] || []).filter(a => a.title)[t.gi];
+  const e = attr && (((_wpAnalysisResults[ref] || [])[t.fi] || {}).results || []).find(r => r.title === attr.title);
+  if (!e) return;
+  e.marks = e.marks || [];
+  if (t.placed && t.rawIdx >= 0) {
+    const mk = e.marks[t.rawIdx]; if (!mk) return;
+    mk.page = page; mk.nx = nx; mk.ny = ny;
+    if (t.rawIdx === e.marks.length - 1) e.page = page;
+  } else if (t.folded) { // the cell was overridden, so its AI tick marks are shown as one: they become one tick mark placed by hand
+    if (!confirm('This cell was overridden, so its AI tick marks are shown as one. Moving it replaces them with one tick mark placed by hand at the new spot. Continue?')) return;
+    if (!(await _deleteAiTickMark(ref, t.gi, t.fi, t.n, true))) return;
+    if (!(await _placeManualTickMark(ref, t.gi, t.fi, t.result, t.note, { sourceFile: src, page, nx, ny }, ''))) return;
+  } else {
+    const mk = e.marks[t.n];
+    if (mk && mk.nx == null) { mk.page = page; mk.nx = nx; mk.ny = ny; if (mk === e.marks[e.marks.length - 1]) e.page = page; }
+    else if (!e.marks.length) e.marks = [{ result: e.result || t.result || '', note: e.note || t.note || '', sourceFile: src, page, nx, ny, section: e.section || '', paragraph: e.paragraph || 0 }];
+    else return;
+  }
+  await _persistCellMarks(ref, t.gi, t.fi);
+  try { renderAnalysisResultsGrid(ref); } catch (er) {}
+  _rvSelectKey(null);
+  await _rvReloadViewer(ref, entry.name, src, page, nx, ny, t.gi);
+  _rvRenderCommentMarkers();
+}
 // Where each tick mark really sits in a burned-in (bi) or Stamp (bi2) copy, read back from the PDF itself: the position the
 // burn finally used (it nudges overlapping marks down) is found from the explanation text on the page (bi) or from the Stamp
 // annotation (bi2). Boxes are in PDF points, origin bottom left; a mark that cannot be found gets null.
@@ -16489,8 +17208,9 @@ async function _editPlacedTickMark(ref, ai, fi, markIdx, result, note, rationale
   const entry = attr && ((_wpAnalysisResults[ref] || [])[fi] || {}).results && _wpAnalysisResults[ref][fi].results.find(r => r.title === attr.title);
   const mark = entry && (entry.marks || [])[markIdx];
   if (!mark) return false;
+  const _prevState = _cellPrevState(ref, ai, fi);
   mark.result = result; mark.note = note;
-  if (markIdx === entry.marks.length - 1 && result) { entry.result = result; entry.note = note; await _postOverride(ref, ai, fi, result, note, rationale); }
+  if (markIdx === entry.marks.length - 1 && result) { entry.result = result; entry.note = note; await _postOverride(ref, ai, fi, result, note, rationale, { prev: _prevState }); }
   await _persistCellMarks(ref, ai, fi);
   renderAnalysisResultsGrid(ref);
   return true;
@@ -16688,14 +17408,15 @@ function _cellEffective(ref, ai, fi) {
 }
 const _resWord = r => r === 'pass' ? 'Pass' : r === 'fail' ? 'Fail' : (r ? String(r) : 'blank');
 // Adds (or, if this cell already has a note from the same change set, extends) a system change note.
-function _addChangeNote(ref, ai, fi, sentence, csId, size) {
+function _addChangeNote(ref, ai, fi, sentence, csId, size, flags) {
   const list = _cellNotesFor(ref, ai, fi);
   const prefix = size > 1 ? `Mass update (${size} cells): ` : '';
   const existing = list.find(n => n.system && n.changeSetId === csId);
-  if (existing) { existing.text += ' ' + sentence; }
+  if (existing) { existing.text += ' ' + sentence; if (flags) Object.assign(existing, flags); }
   else {
     const n = _rnNewNote(prefix + sentence);
     n.system = true; n.changeSetId = csId; n.changeSetSize = size;
+    if (flags) Object.assign(n, flags);
     list.push(n);
   }
   _rnScheduleSave(ref);
@@ -16856,7 +17577,7 @@ function _renderCellNotesSection(ref, ai, fi, containerEl, opts) {
     return `
       <div class="cell-rn-note" data-note-id="${note.id}" style="border:0.5px solid var(--border-light);border-radius:var(--radius-md);padding:8px;margin-bottom:8px;background:var(--bg-secondary)">
         <div style="display:flex;align-items:flex-start;justify-content:space-between;gap:6px">
-          <div style="font-size:10px;color:var(--text-secondary)">${_massBadge(note)}<strong>${escHtml(note.author)}</strong> · ${escHtml(note.ts)}</div>
+          <div style="font-size:10px;color:var(--text-secondary)">${_massBadge(note)}${_ovrBadge(note)}<strong>${escHtml(note.author)}</strong> · ${escHtml(note.ts)}</div>
           <div style="text-align:right;flex-shrink:0">
             <div style="display:inline-flex;border:0.5px solid var(--border-light);border-radius:10px;overflow:hidden" title="${segTitle}">
               <span data-cell-rn-toggle="${note.id}" style="font-size:9px;padding:2px 8px;letter-spacing:0.3px;${segCursor};${openSegStyle}">OPEN</span>
@@ -28787,6 +29508,19 @@ function _openOverridePopup(overlay, tickEl, opts) {
 // tick popup and the Test Attributes grid's popup can share the same
 // network call + cache update without duplicating either. Returns the
 // updated cached row, or null if the save failed (already alerted).
+// The state of a cell's result as it stands now, for callers that change their own copy of it before calling
+// _postOverride (so the review note can still say what was replaced, and whether Wavefire AI produced it).
+function _cellPrevState(ref, ai, fi) {
+  const row = (_attrSampleResultsCache[ref] || []).find(r => Number(r.attribute_index) === ai && Number(r.sample_row_index) === fi);
+  const ovr = row && row.override_result || null;
+  let aiRes = row && row.ai_result || null;
+  if (!aiRes && !ovr) {
+    const attr = (wpTestAttributes[ref] || []).filter(a => a.title)[ai];
+    const m = attr && (((_wpAnalysisResults[ref] || [])[fi] || {}).results || []).find(r => r.title === attr.title);
+    aiRes = m && m.result || null;
+  }
+  return { result: ovr || aiRes || null, source: ovr ? 'reviewer' : (aiRes ? 'ai' : null) };
+}
 async function _postOverride(ref, ai, fi, overrideResult, overrideNote, overrideRationale, opts) {
   const _silent = !!(opts && opts.silent); // bulk updates report failures themselves instead of one alert per cell
   // Real, new, per workpaper-review-lock-plan.md — the true lowest-level
@@ -28857,6 +29591,29 @@ async function _postOverride(ref, ai, fi, overrideResult, overrideNote, override
       const attrLabel = attr ? (attr.attrRef || attr.num || String(ai + 1)) : String(ai + 1);
       const sampleLabel = sampleRow?.sampleDesc || `Sample ${fi + 1}`;
       logEvent(ref, `Attribute ${attrLabel} (${sampleLabel}) overridden from Wavefire AI's "${aiResult}" to "${overrideResult}"`);
+    }
+
+    // A review note on the cell whenever the cell's pass/fail actually changes, saying whether the value it replaced was
+    // system generated or had been set by a reviewer. Callers that change several cells at once pass a shared
+    // change set (opts.csId / opts.csSize); opts.prev is the state captured BEFORE the caller touched its own copy of the
+    // result; opts.noNote is for housekeeping writes (grid creation / reset).
+    try { // a reviewed mark no longer stands once the cell's pass/fail changes
+      const _p0 = (opts && opts.prev) ? opts.prev.result : (previousOverrideResult || aiResult || null), _n0 = overrideResult || aiResult || null;
+      if (_p0 && _p0 !== _n0) _rqUnmarkOnChange(ref, ai, fi);
+    } catch (e) {}
+    if (!(opts && opts.noNote)) {
+      try {
+        const prev = (opts && opts.prev) || { result: previousOverrideResult || aiResult || null, source: previousOverrideResult ? 'reviewer' : (aiResult ? 'ai' : null) };
+        const nowRes = overrideResult || aiResult || null;
+        if (prev.result && prev.result !== nowRes) { // a cell with no prior result gets no comment
+          const who = src => src === 'ai' ? 'system generated' : 'set by reviewer';
+          let sentence;
+          if (!overrideResult) sentence = `Reviewer override removed; result reverted to ${nowRes ? _resWord(nowRes) + ' (system generated)' : 'blank'} (was ${_resWord(prev.result)}, ${who(prev.source)}).`;
+          else sentence = (prev.source === 'ai' ? 'System generated result overridden: c' : 'C') + `hanged from ${_resWord(prev.result)} (${who(prev.source)}) to ${_resWord(nowRes)} (set by reviewer).`;
+          if (overrideResult && String(overrideRationale || '').trim()) sentence += ' User-provided override rationale: ' + String(overrideRationale).trim();
+          _addChangeNote(ref, ai, fi, sentence, (opts && opts.csId) || _newChangeSetId(), (opts && opts.csSize) || 1, { resultChange: true, fromAi: prev.source === 'ai' });
+        }
+      } catch (e) { console.warn('[Change note]', e.message); }
     }
 
     row.override_result = overrideResult || null;
@@ -30015,6 +30772,7 @@ async function _placeManualTickMark(ref, ai, fi, result, note, evidence, rationa
   const attr = attributes[ai];
   if (!attr) return false;
 
+  const _prevState = _cellPrevState(ref, ai, fi);
   _wpAnalysisResults[ref] = _wpAnalysisResults[ref] || [];
   const fileResult = _wpAnalysisResults[ref][fi] || (_wpAnalysisResults[ref][fi] = { sampleDesc: '', sampleRowCells: {}, results: [], fields: [] });
   fileResult.results = fileResult.results || [];
@@ -30047,7 +30805,7 @@ async function _placeManualTickMark(ref, ai, fi, result, note, evidence, rationa
   entry.section    = mark.section;
   entry.paragraph  = mark.paragraph;
 
-  if (result) await _postOverride(ref, ai, fi, result, note, rationale);
+  if (result) await _postOverride(ref, ai, fi, result, note, rationale, { prev: _prevState });
   await _persistCellMarks(ref, ai, fi);
 
   try {
@@ -44084,7 +44842,7 @@ async function createTestworkGrid(ref) {
   if (createBtn) { createBtn.disabled = true; createBtn.textContent = 'Saving…'; }
   try {
     await Promise.all(
-      snapshot.flatMap((_, fi) => attributes.map((_, ai) => _postOverride(ref, ai, fi, null, null)))
+      snapshot.flatMap((_, fi) => attributes.map((_, ai) => _postOverride(ref, ai, fi, null, null, null, { noNote: true })))
     );
   } finally {
     if (createBtn) { createBtn.disabled = false; createBtn.innerHTML = '<i class="ti ti-table"></i>Create Testwork Grid'; }
@@ -44137,7 +44895,7 @@ async function clearTestworkGrid(ref, skipConfirm) {
   // "remove this override" convention).
   if (overrideRows.length) {
     await Promise.all(overrideRows.map(row =>
-      _postOverride(ref, row.attribute_index, row.sample_row_index, null, null)
+      _postOverride(ref, row.attribute_index, row.sample_row_index, null, null, null, { noNote: true })
     ));
   }
   _attrSampleResultsCache[ref] = [];
@@ -44984,7 +45742,7 @@ function _openAttrResultsModal(ref, attributeIndex, attrRefLabel, attrTitle, onl
       const _before = {};
       entries.forEach(([fi]) => { _before[fi] = _cellEffective(ref, attributeIndex, Number(fi)); });
       await Promise.all(entries.map(([fi, change]) =>
-        _postOverride(ref, attributeIndex, Number(fi), change.result, _noteWithEvidence(change.note, change.evidence), change.rationale)
+        _postOverride(ref, attributeIndex, Number(fi), change.result, _noteWithEvidence(change.note, change.evidence), change.rationale, { csId: _csId, csSize: entries.length })
       ));
       // Real, new, per manual-testwork-grid-plan.md Part 3 — no schema
       // change to attribute_sample_results for this first pass (per the
@@ -45001,11 +45759,11 @@ function _openAttrResultsModal(ref, attributeIndex, attrRefLabel, attrTitle, onl
       entries.forEach(([fi, change]) => {
         try {
           const b = _before[fi] || {}, parts = [];
-          if (change.result !== undefined && change.result !== b.result) parts.push(`Result changed from ${_resWord(b.result)} to ${_resWord(change.result)}.`);
+          const resultChanged = change.result !== undefined && change.result !== b.result; // the result part of the note is written when the result is saved
           // An empty override note means "the system's own explanation, not edited".
           const newNote = String(change.note || '').trim() || String(b.ai || '').trim(), oldNote = String(b.note || '').trim();
           if (newNote !== oldNote) parts.push(`Tick mark explanation edited${oldNote ? ' (was: “' + oldNote.slice(0, 200) + (oldNote.length > 200 ? '…' : '') + '”)' : ''}.`);
-          if (parts.length && String(change.rationale || '').trim()) parts.push('Rationale: ' + String(change.rationale).trim());
+          if (parts.length && !resultChanged && String(change.rationale || '').trim()) parts.push('Rationale: ' + String(change.rationale).trim());
           if (parts.length) _addChangeNote(ref, attributeIndex, Number(fi), parts.join(' '), _csId, entries.length);
         } catch (e) { console.warn('[Change note]', e.message); }
       });

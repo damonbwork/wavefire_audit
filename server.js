@@ -1910,6 +1910,24 @@ async function initDB() {
             PRIMARY KEY (tenant_id, workpaper_ref, markup_id)
           );
           CREATE INDEX IF NOT EXISTS idx_reviewer_markups_wp ON reviewer_markups(tenant_id, workpaper_ref);
+          CREATE TABLE IF NOT EXISTS cell_reviews (
+            tenant_id        TEXT NOT NULL,
+            workpaper_ref    TEXT NOT NULL,
+            attribute_index  INT  NOT NULL,
+            sample_row_index INT  NOT NULL,
+            reviewed_by      TEXT,
+            reviewed_by_name TEXT,
+            reviewed_at      TIMESTAMPTZ DEFAULT NOW(),
+            PRIMARY KEY (tenant_id, workpaper_ref, attribute_index, sample_row_index)
+          );
+          CREATE TABLE IF NOT EXISTS review_session_state (
+            tenant_id     TEXT NOT NULL,
+            workpaper_ref TEXT NOT NULL,
+            user_key      TEXT NOT NULL,
+            state         JSONB,
+            updated_at    TIMESTAMPTZ DEFAULT NOW(),
+            PRIMARY KEY (tenant_id, workpaper_ref, user_key)
+          );
         `);
         await pool.query(`CREATE INDEX IF NOT EXISTS idx_sample_files_version_of ON sample_files (tenant_id, ref, version_of) WHERE version_of IS NOT NULL`);
         // What each generated annotated PDF was last built from, so a stale one can be spotted and rebuilt.
@@ -6885,6 +6903,59 @@ app.delete('/api/workpapers/:ref/markups/:id', async (req, res) => {
     await pool.query(`DELETE FROM reviewer_markups WHERE tenant_id=$1 AND workpaper_ref=$2 AND markup_id=$3`, [req.currentTenantId, req.params.ref, req.params.id]);
     res.json({ ok: true });
   } catch (err) { return fail(res, err, 'DELETE /api/workpapers/:ref/markups/:id:'); }
+});
+// ── Cell review sign-off: who marked a Testwork Grid cell reviewed, and when ──
+app.get('/api/workpapers/:ref/cell-reviews', async (req, res) => {
+  if (!pool) return res.status(503).json({ error: 'No database' });
+  try {
+    const r = await pool.query(`SELECT attribute_index, sample_row_index, reviewed_by, reviewed_by_name, reviewed_at FROM cell_reviews WHERE tenant_id=$1 AND workpaper_ref=$2`, [req.currentTenantId, req.params.ref]);
+    res.json(r.rows.map(x => ({ ai: x.attribute_index, fi: x.sample_row_index, by: x.reviewed_by, byName: x.reviewed_by_name || x.reviewed_by, at: x.reviewed_at })));
+  } catch (err) { return fail(res, err, 'GET /api/workpapers/:ref/cell-reviews:'); }
+});
+// Body: { cells: [{ai, fi}], reviewed: true|false, byName }. Marking records the signed-in user and the server's time.
+app.put('/api/workpapers/:ref/cell-reviews', async (req, res) => {
+  if (!pool) return res.status(503).json({ error: 'No database' });
+  const b = req.body || {};
+  const cells = (Array.isArray(b.cells) ? b.cells : []).slice(0, 5000).map(c => ({ ai: Number(c && c.ai), fi: Number(c && c.fi) })).filter(c => Number.isInteger(c.ai) && Number.isInteger(c.fi) && c.ai >= 0 && c.fi >= 0);
+  if (!cells.length) return res.status(400).json({ error: 'cells is required' });
+  const by = req.currentUser?.login_id || '';
+  const byName = String(b.byName || '').slice(0, 120) || by;
+  try {
+    for (const c of cells) {
+      if (b.reviewed === false) {
+        await pool.query(`DELETE FROM cell_reviews WHERE tenant_id=$1 AND workpaper_ref=$2 AND attribute_index=$3 AND sample_row_index=$4`, [req.currentTenantId, req.params.ref, c.ai, c.fi]);
+      } else {
+        await pool.query(
+          `INSERT INTO cell_reviews (tenant_id, workpaper_ref, attribute_index, sample_row_index, reviewed_by, reviewed_by_name, reviewed_at)
+           VALUES ($1,$2,$3,$4,$5,$6,NOW())
+           ON CONFLICT (tenant_id, workpaper_ref, attribute_index, sample_row_index)
+           DO UPDATE SET reviewed_by=$5, reviewed_by_name=$6, reviewed_at=NOW()`,
+          [req.currentTenantId, req.params.ref, c.ai, c.fi, by, byName]);
+      }
+    }
+    const r = await pool.query(`SELECT attribute_index, sample_row_index, reviewed_by, reviewed_by_name, reviewed_at FROM cell_reviews WHERE tenant_id=$1 AND workpaper_ref=$2`, [req.currentTenantId, req.params.ref]);
+    res.json(r.rows.map(x => ({ ai: x.attribute_index, fi: x.sample_row_index, by: x.reviewed_by, byName: x.reviewed_by_name || x.reviewed_by, at: x.reviewed_at })));
+  } catch (err) { return fail(res, err, 'PUT /api/workpapers/:ref/cell-reviews:'); }
+});
+// A reviewer's own filters and queue position on one workpaper, so the session resumes where it was left.
+app.get('/api/workpapers/:ref/review-session', async (req, res) => {
+  if (!pool) return res.status(503).json({ error: 'No database' });
+  try {
+    const r = await pool.query(`SELECT state FROM review_session_state WHERE tenant_id=$1 AND workpaper_ref=$2 AND user_key=$3`, [req.currentTenantId, req.params.ref, req.currentUser?.login_id || '']);
+    res.json(r.rows[0] ? r.rows[0].state : null);
+  } catch (err) { return fail(res, err, 'GET /api/workpapers/:ref/review-session:'); }
+});
+app.put('/api/workpapers/:ref/review-session', async (req, res) => {
+  if (!pool) return res.status(503).json({ error: 'No database' });
+  const state = req.body && typeof req.body === 'object' ? req.body : null;
+  if (!state || JSON.stringify(state).length > 20000) return res.status(400).json({ error: 'a state object under 20 KB is required' });
+  try {
+    await pool.query(
+      `INSERT INTO review_session_state (tenant_id, workpaper_ref, user_key, state, updated_at) VALUES ($1,$2,$3,$4::jsonb,NOW())
+       ON CONFLICT (tenant_id, workpaper_ref, user_key) DO UPDATE SET state=$4::jsonb, updated_at=NOW()`,
+      [req.currentTenantId, req.params.ref, req.currentUser?.login_id || '', JSON.stringify(state)]);
+    res.json({ ok: true });
+  } catch (err) { return fail(res, err, 'PUT /api/workpapers/:ref/review-session:'); }
 });
 app.delete('/api/workpapers/:ref/general-comments/:id', async (req, res) => {
   if (!pool) return res.status(503).json({ error: 'No database' });
