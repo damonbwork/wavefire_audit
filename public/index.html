@@ -12876,6 +12876,24 @@ function _removeItemCell(ref, i, k) {
 // covers the cell through "all samples" / "all attributes" is expanded to its explicit remaining cells first. When
 // that leaves the item with no links at all, asks whether to remove the item too (otherwise it stays as General).
 // Resolves true when anything changed.
+// Removes several grid cells ([{a, s}]) from one item's links (expanding "all samples" / "all attributes" links as
+// needed), with no prompting or re-rendering. Returns how many links the item still has.
+function _unlinkCellsFromItem(ref, ex, remove) {
+  const i = (wpExceptions[ref] || []).indexOf(ex); if (i < 0) return -1;
+  const lists = _cellListsFor(ref);
+  const nA = lists.attrs.length, nS = Math.max(lists.rows.length, (_wpAnalysisResults[ref] || []).length);
+  const gone = new Set(remove.map(c => c.a + ':' + c.s)), next = [];
+  _itemCells(ref, ex, lists).forEach(c => {
+    if (c.stale) { next.push(..._cellsToRaw([c])); return; }
+    const as = c.a === null ? Array.from({ length: nA }, (_, k) => k) : [c.a];
+    const ss = c.s === null ? Array.from({ length: nS }, (_, k) => k) : [c.s];
+    let hit = false; as.forEach(a => ss.forEach(s => { if (gone.has(a + ':' + s)) hit = true; }));
+    if (!hit) { next.push(..._cellsToRaw([c])); return; }
+    as.forEach(a => ss.forEach(s => { if (!gone.has(a + ':' + s)) next.push({ a, s }); }));
+  });
+  _setItemCells(ref, i, next);
+  return next.length;
+}
 async function _unlinkItemFromCell(ref, ai, fi, itemRef) {
   if (!_guardWpEdit(ref)) return false;
   const list = wpExceptions[ref] || [];
@@ -13587,7 +13605,9 @@ function _openBulkResultModal() {
   let explText = '', explAppend = false; // optional tick mark explanation for every selected cell; replace (default) or append
   const _csId = _newChangeSetId();
   let stagedLinks = []; // indexes of existing items the selected cells will be linked to when OK is pressed
-  const _hasExc = c => c.hasExc || stagedLinks.length > 0;
+  let unlinkedN = 0;
+  let stagedUnlinks = new Set(); // existing items the selected cells will be unlinked from when OK is pressed (every selected cell)
+  const _hasExc = c => stagedLinks.length > 0 || (stagedUnlinks.size ? _itemsForCell(ref, c.ai, c.fi).some(e => !stagedUnlinks.has(e)) : c.hasExc);
   let failMode = 'all', failName = null, failDesc = null, failExisting = null; // failExisting: index of an existing item to attach the Fail cells to // what to do about Fail cells that have no linked item
 
   const overlay = document.createElement('div');
@@ -13642,11 +13662,19 @@ function _openBulkResultModal() {
     const list = wpExceptions[ref] || [];
     stagedLinks.forEach(i => { const e = list[i]; if (e && !(map.get(e) === cells.length)) map.set(e, -1); });
     return [...map].map(([e, n]) => {
-      const i = list.indexOf(e);
-      return `<div style="display:flex;align-items:center;gap:6px;font-size:11.5px"><span class="bl-eye" data-i="${i}" role="img" aria-label="Show all fields" style="display:inline-flex;align-items:center;justify-content:center;min-width:18px;min-height:18px;color:var(--text-secondary)"><i class="ti ti-eye" style="font-size:14px"></i></span><strong>${escHtml(e.ref || '')}</strong><span style="color:var(--text-tertiary)">${escHtml(_ITEM_TYPE_LABEL[e.type || 'exception'])}</span><span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;flex:1">${escHtml(e.name || e.desc || '')}</span><span style="color:var(--text-tertiary);white-space:nowrap">${n === -1 ? 'will link on OK' : n === cells.length ? 'all cells' : n + ' of ' + cells.length}</span></div>`;
+      const i = list.indexOf(e), gone = stagedUnlinks.has(e);
+      return `<div style="display:flex;align-items:center;gap:6px;font-size:11.5px${gone ? ';opacity:0.6;text-decoration:line-through' : ''}"><span class="bl-eye" data-i="${i}" role="img" aria-label="Show all fields" style="display:inline-flex;align-items:center;justify-content:center;min-width:18px;min-height:18px;color:var(--text-secondary)"><i class="ti ti-eye" style="font-size:14px"></i></span><strong>${escHtml(e.ref || '')}</strong><span style="color:var(--text-tertiary)">${escHtml(_ITEM_TYPE_LABEL[e.type || 'exception'])}</span><span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;flex:1">${escHtml(e.name || e.desc || '')}</span><span style="color:var(--text-tertiary);white-space:nowrap">${gone ? 'will unlink on OK' : n === -1 ? 'will link on OK' : n === cells.length ? 'all cells' : n + ' of ' + cells.length}</span><button class="btn-s bl-rm" data-i="${i}" style="font-size:10.5px;padding:1px 7px;text-decoration:none" title="${gone ? 'Keep this link' : 'Unlink this item from all ' + cells.length + ' selected cells'}">${gone ? 'Undo' : 'Remove'}</button></div>`;
     }).join('');
   };
   const applyStaged = () => {
+    const orphans = [];
+    if (stagedUnlinks.size) {
+      stagedUnlinks.forEach(ex => { if (_unlinkCellsFromItem(ref, ex, cells.map(c => ({ a: c.ai, s: c.fi }))) === 0) orphans.push(ex); });
+      unlinkedN = stagedUnlinks.size; stagedUnlinks = new Set();
+      renderExceptions(ref); renderAnalysisResultsGrid(ref);
+      // Items left with no links at all: ask, one at a time, whether to remove them too (otherwise they stay as General).
+      (async () => { for (const ex of orphans) { if (await _askRemoveOrphanItem(ref, ex)) { const j = (wpExceptions[ref] || []).indexOf(ex); if (j >= 0) await _deleteGridItem(ref, j); } } })();
+    }
     if (!stagedLinks.length) return 0;
     const cl = cells.map(c => ({ a: c.ai, s: c.fi })), n = stagedLinks.length;
     stagedLinks.forEach(i => _addCellsToItem(ref, i, cl));
@@ -13687,10 +13715,27 @@ function _openBulkResultModal() {
         <textarea class="bulk-expl" placeholder="Text for the tick mark explanation on each selected cell" style="width:100%;min-height:60px;box-sizing:border-box;font-size:11px;font-family:inherit;border:1px solid rgba(0,0,0,0.15);border-radius:4px;padding:5px 7px;resize:none">${escHtml(explText)}</textarea>
         <div class="bulk-ow" style="display:none;margin-top:6px;padding:6px 9px;border:0.5px solid #fcd34d;background:#fffbeb;border-radius:6px;font-size:11.5px;color:#b45309"></div>
         <div style="font-size:10.5px;color:var(--text-tertiary);margin-top:6px">This mass update process can modify the pass/fail designation and the tick mark explanation for the selected testwork grid cells, and modify the linked exceptions, findings and recommendations. With the box checked, your text is added after each cell's own explanation; unchecked, it replaces it.</div>
-        <div style="border-top:0.5px solid var(--border-light);margin-top:12px;padding-top:10px"><div style="font-size:11.5px;color:var(--text-secondary);margin-bottom:6px">Link to one or more existing Exceptions, Findings or Recommendations</div><button class="btn-s bulk-link-existing" style="font-size:11px">Link</button><div class="bulk-linked" style="margin-top:8px;display:flex;flex-direction:column;gap:3px">${linkedItemsHtml()}</div></div>
-      </div>` + foot(`<button class="btn-s bulk-cancel">Cancel</button><button class="btn-p bulk-ok" ${(chosen || stagedLinks.length || explText.trim()) ? '' : 'disabled style="opacity:0.5;cursor:not-allowed"'}>OK</button>`);
+        <div style="border-top:0.5px solid var(--border-light);margin-top:12px;padding-top:10px"><div style="font-size:11.5px;color:var(--text-secondary);margin-bottom:6px">Add a new Exception, Finding or Recommendation for these cells, or link them to existing ones</div><button class="btn-s bulk-link-new" style="font-size:11px;margin-right:6px" title="Create a new Exception, Finding or Recommendation linked to all ${cells.length} selected cells">Add new</button><button class="btn-s bulk-link-existing" style="font-size:11px">Link</button><div class="bulk-linked" style="margin-top:8px;display:flex;flex-direction:column;gap:3px">${linkedItemsHtml()}</div></div>
+      </div>` + foot(`<button class="btn-s bulk-cancel">Cancel</button><button class="btn-p bulk-ok" ${(chosen || stagedLinks.length || stagedUnlinks.size || explText.trim()) ? '' : 'disabled style="opacity:0.5;cursor:not-allowed"'}>OK</button>`);
     modal.querySelector('.bulk-pass').onclick = () => { grabText(); chosen = 'pass'; stepChoose(); };
     modal.querySelector('.bulk-fail').onclick = () => { grabText(); chosen = 'fail'; stepChoose(); };
+    // The same New item window as the single cell window's "Add new", with every selected cell already linked. The item
+    // is saved and linked when that window's OK is pressed (Cancel adds nothing), so it needs no staging here.
+    modal.querySelector('.bulk-link-new').onclick = async () => {
+      grabText();
+      const attrs = (wpTestAttributes[ref] || []).filter(a => a.title);
+      const titles = [...new Set(cells.map(c => (attrs[c.ai] || {}).title).filter(Boolean))];
+      const it = await _openNewItemModal(ref, { cells: cells.map(c => ({ a: c.ai, s: c.fi })), name: titles.length === 1 ? titles[0] : '', desc: explText.trim() });
+      if (it) refreshCells(); else stepChoose();
+    };
+    modal.querySelectorAll('.bl-rm').forEach(btn => btn.onclick = () => {
+      grabText();
+      const i = Number(btn.dataset.i), e = (wpExceptions[ref] || [])[i]; if (!e) return;
+      if (stagedUnlinks.has(e)) stagedUnlinks.delete(e);
+      else if (stagedLinks.includes(i)) stagedLinks = stagedLinks.filter(x => x !== i); // not linked yet: just drop the staged link
+      else stagedUnlinks.add(e);
+      stepChoose();
+    });
     modal.querySelector('.bulk-link-existing').onclick = () => {
       grabText();
       (async () => {
@@ -13712,14 +13757,14 @@ function _openBulkResultModal() {
     modal.querySelector('.bulk-append').onchange = syncOw;
     modal.querySelector('.bulk-expl').oninput = () => {
       syncOw();
-      const ok = modal.querySelector('.bulk-ok'), en = !!(chosen || stagedLinks.length || modal.querySelector('.bulk-expl').value.trim());
+      const ok = modal.querySelector('.bulk-ok'), en = !!(chosen || stagedLinks.length || stagedUnlinks.size || modal.querySelector('.bulk-expl').value.trim());
       ok.disabled = !en; ok.style.opacity = en ? '' : '0.5'; ok.style.cursor = en ? '' : 'not-allowed';
     };
     modal.querySelector('.bulk-ok').onclick = () => {
       grabText(); rationale = modal.querySelector('.bulk-reason') ? rationale.trim() : ''; explText = explText.trim();
       if (chosen) { stepConfirm(); return; }
       if (explText) { stepExplOnly(); return; }
-      if (!stagedLinks.length) return;
+      if (!stagedLinks.length && !stagedUnlinks.size) return;
       applyStaged(); _gmClear(); close();
     };
   };
@@ -13819,6 +13864,7 @@ function _openBulkResultModal() {
       modal.innerHTML = head(failed.length ? 'Finished with problems' : 'Done') + `<div style="padding:16px 18px;font-size:12.5px;line-height:1.5;overflow-y:auto">
         <div>Tick mark explanation ${explAppend ? 'added to' : 'replaced on'} ${plural(targets.length - failed.length, 'cell')}.</div>
         ${linkedStaged ? `<div style="margin-top:6px">Linked to ${plural(linkedStaged, 'existing item')}.</div>` : ''}
+        ${unlinkedN ? `<div style="margin-top:6px">Unlinked from ${plural(unlinkedN, 'item')}.</div>` : ''}
         ${failed.length ? `<div style="margin-top:8px;color:#b91c1c"><strong>${plural(failed.length, 'cell')} could not be saved</strong> and ${failed.length !== 1 ? 'were' : 'was'} left unchanged:${list(failed)}</div>` : ''}
         ${syncFailed.length ? `<div style="margin-top:8px;color:#b45309"><strong>Saved, but the annotated PDF was not updated</strong> for ${plural(syncFailed.length, 'cell')}:${list(syncFailed)}</div>` : ''}
       </div>` + foot(`<button class="btn-p bulk-cancel">Close</button>`);
@@ -13878,6 +13924,7 @@ function _openBulkResultModal() {
     modal.innerHTML = head(failed.length ? 'Finished with problems' : 'Done') + `<div style="padding:16px 18px;font-size:12.5px;line-height:1.5;overflow-y:auto">
       <div>${ok} of ${plural(total, 'cell')} set to <strong>${label(chosen)}</strong>.</div>
       ${linkedStaged ? `<div style="margin-top:6px">Linked to ${plural(linkedStaged, 'existing item')}.</div>` : ''}
+      ${unlinkedN ? `<div style="margin-top:6px">Unlinked from ${plural(unlinkedN, 'item')}.</div>` : ''}
       ${linkedExisting ? `<div style="margin-top:6px">${plural(linkedExisting, 'cell')} linked to ${escHtml(((wpExceptions[ref] || [])[failExisting] || {}).ref || 'the chosen item')}.</div>` : ''}
       ${createdItems ? `<div style="margin-top:6px">${plural(createdItems, 'exception')} created and linked to ${createdItems === 1 && failMode === 'all' ? 'these cells' : 'their cells'}. Review ${createdItems !== 1 ? 'them' : 'it'} under Exceptions, Findings and Recommendations.</div>` : ''}
       ${failed.length ? `<div style="margin-top:8px;color:#b91c1c"><strong>${plural(failed.length, 'cell')} could not be saved</strong> and ${failed.length !== 1 ? 'were' : 'was'} left unchanged:${list(failed)}</div>` : ''}
