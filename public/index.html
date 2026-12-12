@@ -420,6 +420,8 @@
   }
   #file-preview-overlay.open { display: flex; }
   body.rq-docked { padding-right: 460px; }
+  .rq-reviewed { box-shadow: inset 0 0 0 1.5px #2563eb; }
+  .rq-reviewed-other { box-shadow: inset 0 0 0 1.5px #93c5fd; }
   /* Review workspace: the one-screen reviewer floats over the workspace; in the second window it fills the window. */
   body.ws-on #file-preview-overlay { background: transparent; pointer-events: none; align-items: flex-start; justify-content: flex-end; padding: 54px 14px 14px; }
   body.ws-on #file-preview-modal { pointer-events: auto; width: 48vw; max-width: none; height: 72vh; box-shadow: 0 12px 40px rgba(0,0,0,0.38); border: 1px solid var(--border-strong); }
@@ -14337,9 +14339,10 @@ async function _handleEmptyCellClick(cellEl, ref, ai, fi, attrRefLabel, attrTitl
    A cell's "reviewed" mark records who and when (table cell_reviews). The reviewer's own filters, mode, saved views and
    position are kept per workpaper (table review_session_state) so a session resumes where it was left.
 ══════════════════════════════════════ */
-const _cellReviews = {};   // ref -> { 'ai:fi': { by, byName, at } }
+const _cellReviews = {};   // ref -> { 'ai:fi': [{ by, byName, at }, ...] }  one entry per reviewer
+const _rqMeKey = () => _currentDisplayUser?.login_id || _currentDisplayUser?.user_id || '';
 const _rqNoF = () => ({ res: [], note: [], item: [], rev: [], itemRef: '', person: '' });
-const _rq = { ref: null, on: false, f: _rqNoF(), order: 'row', follow: true, mode: 'cells', dock: true, pop: null, curNote: null, curItem: null, drill: null, views: [], viewSel: '', panes: { cell: true, comments: true, items: true, roll: true, expl: true }, rollAll: false, timer: null, saveT: null };
+const _rq = { ref: null, on: false, rvOff: [], rvOpen: false, f: _rqNoF(), order: 'row', follow: true, mode: 'cells', dock: true, pop: null, curNote: null, curItem: null, drill: null, views: [], viewSel: '', panes: { cell: true, comments: true, items: true, roll: true, expl: true }, rollAll: false, timer: null, saveT: null };
 const _RQ_GROUPS = [
   ['res', 'Result', [['pass', 'Pass'], ['fail', 'Fail'], ['blank', 'Not tested'], ['overridden', 'System result overridden']]],
   ['note', 'Comments', [['any', 'Any'], ['none', 'None'], ['open', 'Open'], ['cleared', 'Cleared'], ['awaiting', 'Awaiting approval'], ['approved', 'Approved'], ['rejected', 'Rejected']]],
@@ -14365,7 +14368,13 @@ function _rqInfo(ref, ai, fi, idx) {
   return {
     result, aiRes, overridden: !!(row && row.override_result && aiRes && row.override_result !== aiRes), row, m,
     explanation: ((row && row.override_note) || (m && m.note) || '').trim(),
-    notes, items, reviewed: (_cellReviews[ref] || {})[_rqKey(ai, fi)] || null,
+    notes, items, ...(() => {
+      // Tracked per reviewer; the view's scope (anyone / just me) decides which of them count as "reviewed".
+      const all = (_cellReviews[ref] || {})[_rqKey(ai, fi)] || [], me = _rqMeKey();
+      const mine = all.find(r => r.by === me) || null, scoped = all.filter(r => !_rq.rvOff.includes(r.by)); // reviewers switched off in the dropdown don't count
+      const latest = scoped.slice().sort((x, y) => String(y.at).localeCompare(String(x.at)))[0] || null;
+      return { reviewed: latest, reviewers: all, shown: scoped, mine: !!mine, mineShown: scoped.some(r => r.by === me) };
+    })(),
   };
 }
 function _rqNoteOk(n) {
@@ -14481,7 +14490,7 @@ function _rqRenderBar(ref) {
       <button type="button" class="btn-s" style="${btn}" onclick="_rqOpenPdf()" title="Open this cell's evidence in the reviewer">Open PDF</button>
       <label style="font-size:10.5px;color:var(--text-secondary);display:inline-flex;align-items:center;gap:3px" title="While the reviewer is open, stepping to another cell opens that cell's evidence there"><input type="checkbox" ${_rq.follow ? 'checked' : ''} onchange="_rqSet('follow',this.checked)">PDF follows</label>` : ''}
       ${_ws.on ? '' : `<button type="button" class="btn-s" style="${btn}" onclick="_rqToggleDock()" title="Show or hide the review panel">${_rq.on && (_rq.dock || _rqPopped()) ? 'Hide panel' : 'Show panel'}</button>`}
-      <span style="margin-left:auto;display:inline-flex;align-items:center;gap:6px;font-size:11px;color:var(--text-secondary)">Reviewed ${done} of ${withRes.length}<span style="width:70px;height:5px;background:var(--border);border-radius:3px;overflow:hidden;display:inline-block"><span style="display:block;height:100%;width:${withRes.length ? Math.round(done / withRes.length * 100) : 0}%;background:#16a34a"></span></span></span>
+      <span style="margin-left:auto;display:inline-flex;align-items:center;gap:6px;font-size:11px;color:var(--text-secondary)">${_rqReviewerMenu(ref)}Reviewed ${done} of ${withRes.length}<span style="width:70px;height:5px;background:var(--border);border-radius:3px;overflow:hidden;display:inline-block"><span style="display:block;height:100%;width:${withRes.length ? Math.round(done / withRes.length * 100) : 0}%;background:#16a34a"></span></span></span>
     </div>
     <div style="display:flex;flex-wrap:wrap;align-items:center;gap:6px 0;margin-top:7px">
       ${groups}
@@ -14540,12 +14549,15 @@ function _rqApplyToGrid(ref) {
     const c = byKey.get(el.dataset.cellKey);
     el.style.opacity = (focus && !focus.has(el.dataset.cellKey)) ? '0.28' : '';
     const old = el.querySelector('.rq-rv'); if (old) old.remove();
-    if (c && c.inf.reviewed) {
-      const s = document.createElement('span');
-      s.className = 'rq-rv'; s.title = `Reviewed by ${c.inf.reviewed.byName || c.inf.reviewed.by || ''} · ${_rqFmt(c.inf.reviewed.at)}`;
-      s.style.cssText = 'position:absolute;bottom:2px;left:3px;width:7px;height:7px;border-radius:50%;background:#0d9488;pointer-events:none';
-      el.appendChild(s);
-    }
+    // Reviewed cells carry a thin blue border, shown only inside the review workspace. Darker blue = reviewed by you,
+    // lighter blue = reviewed by someone else only (the "Me" scope shows just your own). Hover lists who and when.
+    const rv = c && c.inf.shown && c.inf.shown.length ? c.inf : null, vis = _ws.on && rv;
+    el.classList.toggle('rq-reviewed', !!vis && c.inf.mineShown);
+    el.classList.toggle('rq-reviewed-other', !!vis && !c.inf.mineShown);
+    if (_ws.on && rv) {
+      if (el.dataset.rqT0 === undefined) el.dataset.rqT0 = el.title || '';
+      el.title = (el.dataset.rqT0 ? el.dataset.rqT0 + '\n' : '') + rv.shown.slice().sort((x, y) => String(x.at).localeCompare(String(y.at))).map(r => `Reviewed by ${r.byName || r.by || ''}${r.by === _rqMeKey() ? ' (you)' : ''} · ${_rqFmt(r.at)}`).join('\n');
+    } else if (el.dataset.rqT0 !== undefined) { el.title = el.dataset.rqT0; delete el.dataset.rqT0; }
   });
   _rqMarkCurrent();
 }
@@ -14622,22 +14634,34 @@ function _rqOpenPdf(quiet) {
   const mk = m && Array.isArray(m.marks) && m.marks.length ? m.marks[m.marks.length - 1] : null;
   const src = (mk && mk.sourceFile) || (m && m.sourceFile), page = (mk && mk.page) || (m && m.page) || 1;
   if (!src) { if (!quiet) _rqToast('This cell has no evidence file.'); return; }
-  const shown = _rqViewerOpen() && _fpRef === ref && (inMemoryFiles[ref] && inMemoryFiles[ref][_fpBucket] || [])[_fpIdx];
-  if (shown && (shown.name === src || shown._annotatedFrom === src)) {
+  // Which copy: tick marks only exist on the annotated copies, so never the original while one exists. A copy the
+  // reviewer has chosen in the viewer's header stays chosen as the review moves on to other files.
+  const bucket = (inMemoryFiles[ref] && inMemoryFiles[ref].sample) || [];
+  const annKind = f => (((f.name || '').match(/_annotated_(bi2|bi|ff|sn|mn)(?:_\d{8}_\d{4})?\.pdf$/i) || [])[1] || '').toLowerCase();
+  const variants = bucket.map((f, i) => ({ i, k: f._annotatedFrom === src ? annKind(f) : '' })).filter(x => x.k);
+  const open = _rqViewerOpen() && _fpRef === ref ? bucket[_fpIdx] : null;
+  // The reviewer picked this copy themselves when it is not the one this review opened last.
+  const chosen = !!(open && _rq.lastAuto && _rq.lastAuto.ref === ref && _rq.lastAuto.idx !== _fpIdx);
+  let pick = variants[0] || null; // the first annotated copy, in the file list's order
+  if (open && open._annotatedFrom) pick = variants.find(v => v.k === annKind(open)) || pick; // stay on the copy kind in use
+  else if (open && chosen) pick = null; // the reviewer deliberately chose an original copy: stay with originals
+  if (open && (open.name === src || open._annotatedFrom === src) && (!pick || bucket[pick.i] === open || open._annotatedFrom)) {
     _currentAnnotationAttrIndex = cur.ai;
     try { _updateAttributeNavUI(); } catch (e) {}
     const body = document.getElementById('file-preview-body');
     if (body) { const h = body.scrollHeight / Math.max(1, previewTotalPages || 1); body.scrollTo({ top: Math.max(0, (page - 1) * h), behavior: 'smooth' }); }
     return;
   }
-  _openSampleFileAtMark(ref, src, page, true, cur.ai, cur.fi);
+  _rq.lastAuto = pick ? { ref, idx: pick.i } : { ref, idx: bucket.findIndex(f => f.name === src) };
+  _openSampleFileAtMark(ref, src, page, true, cur.ai, cur.fi, pick ? pick.i : undefined);
 }
 
 /* ── Mark reviewed ── */
 async function _rqMarkCells(ref, targets, unmark) {
   const map = _cellReviews[ref] || (_cellReviews[ref] = {});
-  const by = _currentDisplayUser?.login_id || _currentDisplayUser?.user_id || '', byName = _admCurrentUserName(), at = new Date().toISOString();
-  targets.forEach(t => { if (unmark) delete map[_rqKey(t.ai, t.fi)]; else map[_rqKey(t.ai, t.fi)] = { by, byName, at }; });
+  const by = _rqMeKey(), byName = _admCurrentUserName(), at = new Date().toISOString();
+  // Only the signed-in reviewer's own mark is added or taken back; other reviewers' marks are untouched.
+  targets.forEach(t => { const k = _rqKey(t.ai, t.fi), rest = (map[k] || []).filter(r => r.by !== by); map[k] = unmark ? rest : [...rest, { by, byName, at }]; if (!map[k].length) delete map[k]; });
   _rqRefresh();
   try {
     const res = await fetch('/api/workpapers/' + encodeURIComponent(ref) + '/cell-reviews', { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ cells: targets, reviewed: !unmark, byName }) });
@@ -14652,25 +14676,44 @@ async function _rqMarkCur(advance) {
   const cur = _rqDockCell(ref) || _rqCur(ref); if (!cur) { _rqToast('Select a cell first.'); return; }
   const multi = _gridMulti.ref === ref && _gridMulti.keys.size > 1 ? [..._gridMulti.keys].map(k => { const [a, f] = k.split(':').map(Number); return { ai: a, fi: f }; }) : null;
   const targets = multi || [{ ai: cur.ai, fi: cur.fi }], map = _cellReviews[ref] || {};
-  const unmark = !advance && targets.every(t => map[_rqKey(t.ai, t.fi)]);
+  const unmark = !advance && targets.every(t => (map[_rqKey(t.ai, t.fi)] || []).some(r => r.by === _rqMeKey()));
   await _rqMarkCells(ref, targets, unmark);
   if (advance) _rqStep(1);
 }
 async function _rqMarkItemCells() {
   const ref = _rq.ref, it = _rq.curItem && _rqFindItem(ref, _rq.curItem); if (!it || !_guardWpEdit(ref)) return;
   const cells = _rqItemCells(ref, it), map = _cellReviews[ref] || {};
-  const unmark = cells.length && cells.every(t => map[_rqKey(t.ai, t.fi)]);
+  const unmark = cells.length && cells.every(t => (map[_rqKey(t.ai, t.fi)] || []).some(r => r.by === _rqMeKey()));
   if (!unmark && !confirm(`Mark all ${cells.length} cells linked to ${it.ref} as reviewed?`)) return;
   await _rqMarkCells(ref, cells, !!unmark);
 }
+// People who have reviewed at least one cell, with how many each. The dropdown switches whose reviews show and count.
+function _rqReviewers(ref) {
+  const m = new Map();
+  Object.values(_cellReviews[ref] || {}).forEach(list => list.forEach(r => { const e = m.get(r.by) || { by: r.by, name: r.byName || r.by || 'Unknown', n: 0 }; e.n++; if (r.byName) e.name = r.byName; m.set(r.by, e); }));
+  return [...m.values()].sort((a, b) => a.name.localeCompare(b.name));
+}
+function _rqReviewerMenu(ref) {
+  const us = _rqReviewers(ref), off = _rq.rvOff, on = us.filter(u => !off.includes(u.by)).length;
+  const lbl = !us.length ? 'No reviews yet' : on === us.length ? 'All reviewers' : on === 0 ? 'No reviewers' : `${on} of ${us.length} reviewers`;
+  const me = _rqMeKey();
+  const pop = _rq.rvOpen && us.length ? `<div class="rq-rvpop" style="position:absolute;top:100%;right:0;margin-top:3px;z-index:9600;min-width:230px;max-height:300px;overflow:auto;background:var(--bg-primary);border:0.5px solid var(--border-strong);border-radius:8px;box-shadow:0 8px 24px rgba(0,0,0,.18);padding:6px 4px;font-size:11.5px;text-align:left">
+    <label style="display:flex;align-items:center;gap:7px;padding:3px 8px;cursor:pointer;font-weight:600;border-bottom:0.5px solid var(--border-light);margin-bottom:3px"><input type="checkbox" ${on === us.length ? 'checked' : ''} onchange="_rqRvAll(this.checked)"> All reviewers</label>
+    ${us.map(u => `<label style="display:flex;align-items:center;gap:7px;padding:3px 8px;cursor:pointer"><input type="checkbox" ${off.includes(u.by) ? '' : 'checked'} onchange="_rqRvToggle('${escAttr(u.by)}')"> <span style="flex:1">${escHtml(u.name)}${u.by === me ? ' (you)' : ''}</span><span style="color:var(--text-tertiary)">${u.n} cell${u.n === 1 ? '' : 's'}</span></label>`).join('')}</div>` : '';
+  return `<span class="rq-rvwrap" style="position:relative;display:inline-block"><button type="button" class="btn-s" ${us.length ? '' : 'disabled'} onclick="_rqRvOpen(event)" title="Whose reviews show as blue borders and count toward Reviewed" style="font-size:10.5px;padding:1px 9px">Reviewed by: ${escHtml(lbl)} ▾</button>${pop}</span>`;
+}
+function _rqRvOpen(ev) { if (ev) ev.stopPropagation(); _rq.rvOpen = !_rq.rvOpen; _rqRenderBar(_rq.ref); }
+function _rqRvToggle(by) { const i = _rq.rvOff.indexOf(by); if (i >= 0) _rq.rvOff.splice(i, 1); else _rq.rvOff.push(by); _rqRefresh(); _rqSaveSoon(); }
+function _rqRvAll(on) { _rq.rvOff = on ? [] : _rqReviewers(_rq.ref).map(u => u.by); _rqRefresh(); _rqSaveSoon(); }
+document.addEventListener('click', e => { if (_rq.rvOpen && !(e.target.closest && e.target.closest('.rq-rvwrap'))) { _rq.rvOpen = false; try { _rqRenderBar(_rq.ref); } catch (x) {} } });
 function _rqSetReviews(ref, rows) {
-  const m = {}; (rows || []).forEach(r => { m[_rqKey(r.ai, r.fi)] = { by: r.by, byName: r.byName, at: r.at }; }); _cellReviews[ref] = m;
+  const m = {}; (rows || []).forEach(r => { (m[_rqKey(r.ai, r.fi)] = m[_rqKey(r.ai, r.fi)] || []).push({ by: r.by, byName: r.byName, at: r.at }); }); _cellReviews[ref] = m;
 }
 // A reviewed mark no longer stands once the cell's pass/fail has changed.
 function _rqUnmarkOnChange(ref, ai, fi) {
   const m = _cellReviews[ref]; if (!m || !m[_rqKey(ai, fi)]) return;
   delete m[_rqKey(ai, fi)];
-  fetch('/api/workpapers/' + encodeURIComponent(ref) + '/cell-reviews', { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ cells: [{ ai, fi }], reviewed: false }) }).catch(() => {});
+  fetch('/api/workpapers/' + encodeURIComponent(ref) + '/cell-reviews', { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ cells: [{ ai, fi }], reviewed: false, everyone: true }) }).catch(() => {});
   try { _rqApplyToGrid(ref); _rqRenderBar(ref); _rqDockSoon(); } catch (e) {}
 }
 
@@ -14700,7 +14743,7 @@ async function _rqNoteAct(kind) {
 async function _rqLoad(ref) {
   if (!ref) return;
   if (_rq.ref !== ref && _ws.on) { try { _wsClose(); } catch (e) {} }
-  if (_rq.ref !== ref) { _rq.f = _rqNoF(); _rq.order = 'row'; _rq.on = false; _rq.mode = 'cells'; _rq.curItem = null; _rq.curNote = null; _rq.drill = null; _rq.views = []; _rq.viewSel = ''; }
+  if (_rq.ref !== ref) { _rq.f = _rqNoF(); _rq.rvOff = []; _rq.rvOpen = false; _rq.order = 'row'; _rq.on = false; _rq.mode = 'cells'; _rq.curItem = null; _rq.curNote = null; _rq.drill = null; _rq.views = []; _rq.viewSel = ''; }
   _rq.ref = ref;
   try {
     const [r1, r2] = await Promise.all([fetch('/api/workpapers/' + encodeURIComponent(ref) + '/cell-reviews'), fetch('/api/workpapers/' + encodeURIComponent(ref) + '/review-session')]);
@@ -14709,7 +14752,7 @@ async function _rqLoad(ref) {
       const st = await r2.json();
       if (st && typeof st === 'object') {
         _rq.f = Object.assign(_rqNoF(), st.f || {});
-        _rq.order = st.order === 'col' ? 'col' : 'row'; _rq.follow = st.follow !== false; _rq.dock = st.dock !== false;
+        _rq.order = st.order === 'col' ? 'col' : 'row'; _rq.follow = st.follow !== false; _rq.rvOff = Array.isArray(st.rvOff) ? st.rvOff.filter(x => typeof x === 'string').slice(0, 200) : []; _rq.dock = st.dock !== false;
         _rq.mode = ['cells', 'items', 'comments'].includes(st.mode) ? st.mode : 'cells'; _rq.curItem = st.curItem || null;
         _rq.views = Array.isArray(st.views) ? st.views.filter(v => v && v.name && v.f).slice(0, 30) : [];
         if (st.cell && Number.isInteger(st.cell.ai) && Number.isInteger(st.cell.fi) && !_selectedGridCell) _selectedGridCell = { ref, attributeIndex: st.cell.ai, sampleRowIndex: st.cell.fi };
@@ -14723,7 +14766,7 @@ function _rqSaveSoon() {
   _rq.saveT = setTimeout(() => {
     const ref = _rq.ref; if (!ref) return;
     const cur = _rqCur(ref);
-    fetch('/api/workpapers/' + encodeURIComponent(ref) + '/review-session', { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ f: _rq.f, order: _rq.order, follow: _rq.follow, dock: _rq.dock, mode: _rq.mode, curItem: _rq.curItem, views: _rq.views, cell: cur ? { ai: cur.ai, fi: cur.fi } : null }) }).catch(() => {});
+    fetch('/api/workpapers/' + encodeURIComponent(ref) + '/review-session', { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ f: _rq.f, order: _rq.order, follow: _rq.follow, rvOff: _rq.rvOff, dock: _rq.dock, mode: _rq.mode, curItem: _rq.curItem, views: _rq.views, cell: cur ? { ai: cur.ai, fi: cur.fi } : null }) }).catch(() => {});
   }, 800);
 }
 
@@ -14875,11 +14918,11 @@ function _rqUpdateFloat() {
 /* ── Keys: J next, K previous, M mark reviewed and move on ── */
 function _rqKey2(e) {
   if (!_rq.on || e.ctrlKey || e.metaKey || e.altKey) return;
-  const k = e.key.toLowerCase(); if (k !== 'j' && k !== 'k' && k !== 'm' && k !== 'n' && k !== 'p') return;
-  const t = e.target; if (t && (/^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName) || t.isContentEditable)) return;
+  const k = e.key === ' ' ? ' ' : e.key.toLowerCase(); if (k !== 'j' && k !== 'k' && k !== 'm' && k !== 'n' && k !== 'p' && k !== ' ') return;
+  const t = e.target; if (t && (/^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName) || t.isContentEditable || (k === ' ' && /^(BUTTON|A)$/.test(t.tagName)))) return;
   if (document.querySelector('.attr-results-modal-overlay:not(.ws-embed), .bulk-result-overlay:not(.ws-embed), .rv-tick-overlay, .rv-mk-overlay, .cell-review-notes-overlay, #cell-quick-popover')) return;
   e.preventDefault(); e.stopImmediatePropagation();
-  if (k === 'j' || k === 'n') _rqStep(1); else if (k === 'k' || k === 'p') _rqStep(-1); else _rqMarkCur(true);
+  if (k === 'j' || k === 'n') _rqStep(1); else if (k === 'k' || k === 'p') _rqStep(-1); else if (k === ' ') _rqMarkCur(false); else _rqMarkCur(true);
 }
 document.addEventListener('keydown', _rqKey2, true);
 
@@ -14959,7 +15002,7 @@ function _wsClose() {
   const el = _wsEl('rq-ws'); if (el) el.style.display = 'none';
   document.body.classList.remove('ws-on', 'ws-two');
   try { if (_rqViewerOpen()) closeFilePreview(); } catch (e) {}
-  try { _refreshGridSelectionHighlight(); } catch (e) {}
+  try { _refreshGridSelectionHighlight(); _rqApplyToGrid(_rq.ref); } catch (e) {}
 }
 function _wsTick() {
   if (!_ws.on) return;
@@ -15024,7 +15067,10 @@ function _wsRender(force) {
   const doc = notesEl.ownerDocument, ae = doc.activeElement;
   if (!(ae && notesEl.contains(ae) && /^(TEXTAREA|INPUT|SELECT)$/.test(ae.tagName))) {
     if (cell) {
-      let head = `<div style="font-size:12.5px;font-weight:600;margin:0 0 8px">Review notes · ${escHtml(_rqLabel(ref, cell.ai, cell.fi))}</div>`, bar = '';
+      const rinf = _rqInfo(ref, cell.ai, cell.fi), mine = rinf.mine, others = rinf.reviewers.filter(r => r.by !== _rqMeKey());
+      let head = `<div style="display:flex;align-items:center;gap:8px;margin:0 0 8px"><div style="font-size:12.5px;font-weight:600">Review notes · ${escHtml(_rqLabel(ref, cell.ai, cell.fi))}</div>
+        <button type="button" class="btn-s" onclick="_rqMarkCur(false)" title="Space bar does the same" style="margin-left:auto;font-size:11.5px;padding:3px 12px;${mine ? 'border:1.5px solid #2563eb;color:#1d4ed8;background:#eff6ff' : ''}">${mine ? '✓ Reviewed by you (click to undo)' : 'Mark reviewed'} <span style="opacity:.6;font-size:10px">Space</span></button></div>
+        ${rinf.reviewers.length ? `<div style="font-size:10.5px;color:var(--text-tertiary);margin:-4px 0 8px;text-align:right">${rinf.reviewers.slice().sort((x, y) => String(x.at).localeCompare(String(y.at))).map(r => escHtml((r.by === _rqMeKey() ? 'You' : (r.byName || r.by || '')) + ' · ' + _rqFmt(r.at))).join('<br>')}</div>` : ''}`, bar = '';
       if (_rq.mode === 'comments') {
         const n = _rqCurNote(ref), b = 'font-size:11px;padding:2px 9px';
         bar = n ? `<div style="border:0.5px solid #2563eb;border-radius:8px;padding:8px 10px;margin:0 0 8px;background:#eff6ff"><div style="font-size:10.5px;color:var(--text-secondary);margin-bottom:3px">${_massBadge(n)}${_ovrBadge(n)}<b>${escHtml(n.author)}</b> · ${escHtml(n.ts)} · ${n.status === 'cleared' ? 'Cleared' : 'Open'}</div><div style="font-size:11.5px;margin-bottom:6px;white-space:pre-wrap">${escHtml((n.text || '').slice(0, 400))}</div><div style="display:flex;gap:6px;flex-wrap:wrap"><button class="btn-s" style="${b}" onclick="_rqNoteAct('clear')">${n.status === 'cleared' ? 'Next' : 'Clear and next'}</button><button class="btn-s" style="${b};color:#166534" onclick="_rqNoteAct('approve')">Approve and next</button><button class="btn-s" style="${b};color:#991b1b" onclick="_rqNoteAct('reject')">Reject and next</button></div></div>` : '<div style="font-size:11px;color:var(--text-tertiary);margin:0 0 8px">Select a comment with Next or Prev.</div>';
@@ -46173,8 +46219,8 @@ function _openPdfInNewTab(ref, filename, page, isOriginal, attributeIndex, sampl
 // panel doesn't appear uninvited on every PDF someone happens to open.
 let _twGridPlacementCtx = null; // { ref, ai, fi } | null
 
-async function _openSampleFileAtMark(ref, filename, page, isOriginal, attributeIndex, sampleRowIndex) {
-  const idx = (inMemoryFiles[ref]?.sample || []).findIndex(f => f.name === filename);
+async function _openSampleFileAtMark(ref, filename, page, isOriginal, attributeIndex, sampleRowIndex, idxOverride) {
+  const idx = idxOverride != null ? idxOverride : (inMemoryFiles[ref]?.sample || []).findIndex(f => f.name === filename);
   if (idx < 0) {
     alert('That file could not be found among the attached sample files — it may have been removed or renamed.');
     return;

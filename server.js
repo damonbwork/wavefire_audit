@@ -1915,11 +1915,22 @@ async function initDB() {
             workpaper_ref    TEXT NOT NULL,
             attribute_index  INT  NOT NULL,
             sample_row_index INT  NOT NULL,
-            reviewed_by      TEXT,
+            reviewed_by      TEXT NOT NULL DEFAULT '',
             reviewed_by_name TEXT,
             reviewed_at      TIMESTAMPTZ DEFAULT NOW(),
-            PRIMARY KEY (tenant_id, workpaper_ref, attribute_index, sample_row_index)
+            PRIMARY KEY (tenant_id, workpaper_ref, attribute_index, sample_row_index, reviewed_by)
           );
+          -- Reviews are kept per reviewer. A table created by an earlier build (one review per cell) is converted in place.
+          UPDATE cell_reviews SET reviewed_by = '' WHERE reviewed_by IS NULL;
+          ALTER TABLE cell_reviews ALTER COLUMN reviewed_by SET DEFAULT '';
+          ALTER TABLE cell_reviews ALTER COLUMN reviewed_by SET NOT NULL;
+          DO $$ BEGIN
+            IF NOT EXISTS (SELECT 1 FROM pg_index i JOIN pg_attribute a ON a.attrelid = i.indrelid AND a.attnum = ANY(i.indkey)
+                           WHERE i.indrelid = 'cell_reviews'::regclass AND i.indisprimary AND a.attname = 'reviewed_by') THEN
+              ALTER TABLE cell_reviews DROP CONSTRAINT cell_reviews_pkey;
+              ALTER TABLE cell_reviews ADD PRIMARY KEY (tenant_id, workpaper_ref, attribute_index, sample_row_index, reviewed_by);
+            END IF;
+          END $$;
           CREATE TABLE IF NOT EXISTS review_session_state (
             tenant_id     TEXT NOT NULL,
             workpaper_ref TEXT NOT NULL,
@@ -6923,13 +6934,15 @@ app.put('/api/workpapers/:ref/cell-reviews', async (req, res) => {
   try {
     for (const c of cells) {
       if (b.reviewed === false) {
-        await pool.query(`DELETE FROM cell_reviews WHERE tenant_id=$1 AND workpaper_ref=$2 AND attribute_index=$3 AND sample_row_index=$4`, [req.currentTenantId, req.params.ref, c.ai, c.fi]);
+        // Taking back a review removes only the caller's own; everyone's is cleared only when the cell's result changed.
+        if (b.everyone === true) await pool.query(`DELETE FROM cell_reviews WHERE tenant_id=$1 AND workpaper_ref=$2 AND attribute_index=$3 AND sample_row_index=$4`, [req.currentTenantId, req.params.ref, c.ai, c.fi]);
+        else await pool.query(`DELETE FROM cell_reviews WHERE tenant_id=$1 AND workpaper_ref=$2 AND attribute_index=$3 AND sample_row_index=$4 AND reviewed_by=$5`, [req.currentTenantId, req.params.ref, c.ai, c.fi, by]);
       } else {
         await pool.query(
           `INSERT INTO cell_reviews (tenant_id, workpaper_ref, attribute_index, sample_row_index, reviewed_by, reviewed_by_name, reviewed_at)
            VALUES ($1,$2,$3,$4,$5,$6,NOW())
-           ON CONFLICT (tenant_id, workpaper_ref, attribute_index, sample_row_index)
-           DO UPDATE SET reviewed_by=$5, reviewed_by_name=$6, reviewed_at=NOW()`,
+           ON CONFLICT (tenant_id, workpaper_ref, attribute_index, sample_row_index, reviewed_by)
+           DO UPDATE SET reviewed_by_name=$6, reviewed_at=NOW()`,
           [req.currentTenantId, req.params.ref, c.ai, c.fi, by, byName]);
       }
     }
