@@ -48595,6 +48595,14 @@ function _showRealConsentScreen(resumeFn) {
   _resumeAfterConsent = resumeFn;
   const overlay = document.getElementById('consent-screen-overlay');
   if (overlay) overlay.style.display = 'flex';
+  try { // the consent button sits at the same height as the Sign In button just pressed, so the pointer need not move
+    const btn = document.getElementById('consent-screen-ok-btn'), card = btn && btn.closest('#consent-screen-overlay > div');
+    if (card && window._loginBtnTop != null) {
+      card.style.transform = '';
+      const dy = window._loginBtnTop - btn.getBoundingClientRect().top, r = card.getBoundingClientRect();
+      card.style.transform = 'translateY(' + Math.round(Math.max(8 - r.top, Math.min(window.innerHeight - 8 - r.bottom, dy))) + 'px)';
+    }
+  } catch (e) {}
 }
 // The Select your organization window that follows is moved so its OK button sits where the consent button was.
 function _alignTenantModalToConsent() {
@@ -48627,6 +48635,7 @@ async function _doRealLogin() {
   const passwordInput = document.getElementById('initial-login-password-input');
   const errEl = document.getElementById('initial-login-error');
   const okBtn = document.getElementById('initial-login-ok-btn');
+  try { if (okBtn) window._loginBtnTop = okBtn.getBoundingClientRect().top; } catch (e) {} // the consent window that follows lines its button up with this one
   const loginId = (useridInput?.value || '').trim();
   const password = passwordInput?.value || '';
 
