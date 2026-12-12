@@ -420,6 +420,12 @@
   }
   #file-preview-overlay.open { display: flex; }
   body.rq-docked { padding-right: 460px; }
+  /* Review workspace: the one-screen reviewer floats over the workspace; in the second window it fills the window. */
+  body.ws-on #file-preview-overlay { background: transparent; pointer-events: none; align-items: flex-start; justify-content: flex-end; padding: 54px 14px 14px; }
+  body.ws-on #file-preview-modal { pointer-events: auto; width: 48vw; max-width: none; height: 72vh; box-shadow: 0 12px 40px rgba(0,0,0,0.38); border: 1px solid var(--border-strong); }
+  body.ws-companion #file-preview-overlay { padding: 0; background: var(--bg-secondary); }
+  body.ws-companion #file-preview-modal { max-width: none; width: 100%; height: 100vh; border-radius: 0; }
+  #rq-ws .ws-embed > div { box-shadow: none; }
   body.rq-docked #file-preview-overlay { right: 460px; }
   #file-preview-modal {
     background: var(--bg-primary);
@@ -7939,6 +7945,7 @@ async function handleInitialHash() {
       currentAudit = AUDITS.find(a => a.name === w.auditName) || currentAudit;
       openWP(idx);
       _suppressHistory = false;
+      if (params.get('companion') === '1') { try { _wsStartCompanion(wpRef); } catch (e) { console.warn('[Review] companion start failed:', e.message); } }
       // Real, new, per explicit request — a deep link can additionally
       // ask to auto-open the PDF viewer to one specific sample file/
       // page, used by the new "Open PDF" link in the Testwork Grid's
@@ -13616,7 +13623,7 @@ function _openBulkResultModal() {
   const modal = document.createElement('div');
   modal.style.cssText = 'background:var(--bg-primary);border-radius:var(--radius-lg);width:min(460px,92vw);max-height:86vh;min-width:340px;min-height:200px;display:flex;flex-direction:column;box-shadow:0 20px 48px rgba(0,0,0,0.22);resize:both;overflow:hidden';
   overlay.appendChild(modal);
-  document.body.appendChild(overlay);
+  if (!_wsEmbed(overlay, modal)) document.body.appendChild(overlay);
   const close = () => overlay.remove();
   const _pinBulk = () => {
     if (modal.dataset.pinned) return;
@@ -13937,7 +13944,7 @@ function _openBulkResultModal() {
 }
 
 document.addEventListener('keydown', e => {
-  if (e.key === 'Escape' && _gridMulti.keys.size && !document.querySelector('.bulk-result-overlay, .attr-results-modal-overlay, #cell-quick-popover')) _gmClear();
+  if (e.key === 'Escape' && _gridMulti.keys.size && !document.querySelector('.bulk-result-overlay:not(.ws-embed), .attr-results-modal-overlay:not(.ws-embed), #cell-quick-popover')) _gmClear();
 });
 
 // ── Cell links: an Exception / Finding / Recommendation covers none, one or many grid cells ──
@@ -14284,6 +14291,7 @@ function _gridCellEl(ref, ai, fi) {
 }
 
 function _refreshGridSelectionHighlight() {
+  try { _wsSoon(); } catch (e) {}
   document.querySelectorAll('#analysis-grid-rows [data-cell-key]').forEach(el => { el.style.outline = ''; el.style.outlineOffset = ''; el.style.background = ''; delete el.dataset.msel; });
   try { _rqMarkCurrent(); } catch (e) {}
   // Multi-selected cells (Ctrl/Cmd+click, Shift+click, header clicks): blue tint + outline.
@@ -14472,7 +14480,7 @@ function _rqRenderBar(ref) {
       ${_rq.mode !== 'items' ? `<button type="button" class="btn-s" style="${btn}" onclick="_rqMarkCur(false)" title="Mark this cell reviewed (M marks and moves on)">${rv ? '✔ Reviewed · unmark' : 'Mark reviewed'}</button>${rv ? `<span style="font-size:10.5px;color:var(--text-secondary)">by ${escHtml(rv.byName || rv.by || '')} · ${escHtml(_rqFmt(rv.at))}</span>` : ''}
       <button type="button" class="btn-s" style="${btn}" onclick="_rqOpenPdf()" title="Open this cell's evidence in the reviewer">Open PDF</button>
       <label style="font-size:10.5px;color:var(--text-secondary);display:inline-flex;align-items:center;gap:3px" title="While the reviewer is open, stepping to another cell opens that cell's evidence there"><input type="checkbox" ${_rq.follow ? 'checked' : ''} onchange="_rqSet('follow',this.checked)">PDF follows</label>` : ''}
-      <button type="button" class="btn-s" style="${btn}" onclick="_rqToggleDock()" title="Show or hide the review panel">${_rq.on && (_rq.dock || _rqPopped()) ? 'Hide panel' : 'Show panel'}</button>
+      ${_ws.on ? '' : `<button type="button" class="btn-s" style="${btn}" onclick="_rqToggleDock()" title="Show or hide the review panel">${_rq.on && (_rq.dock || _rqPopped()) ? 'Hide panel' : 'Show panel'}</button>`}
       <span style="margin-left:auto;display:inline-flex;align-items:center;gap:6px;font-size:11px;color:var(--text-secondary)">Reviewed ${done} of ${withRes.length}<span style="width:70px;height:5px;background:var(--border);border-radius:3px;overflow:hidden;display:inline-block"><span style="display:block;height:100%;width:${withRes.length ? Math.round(done / withRes.length * 100) : 0}%;background:#16a34a"></span></span></span>
     </div>
     <div style="display:flex;flex-wrap:wrap;align-items:center;gap:6px 0;margin-top:7px">
@@ -14553,7 +14561,7 @@ function _rqMarkCurrent() {
 /* ── Stepping ── */
 function _rqStart() {
   const ref = typeof getWPRef === 'function' ? getWPRef() : _rq.ref; if (!ref) return;
-  _rq.ref = ref; _rq.on = true;
+  _rq.ref = ref; _rq.on = true; _wsOpen(ref);
   const entries = _rqEntries(ref);
   if (!entries.length) { _rqRefresh(); _rqToast('Nothing matches these filters.'); return; }
   const i = _rqIndex(ref, entries);
@@ -14561,6 +14569,7 @@ function _rqStart() {
   _rq.timer = _rq.timer || setInterval(_rqUpdateFloat, 400);
 }
 function _rqEnd() {
+  _wsClose();
   _rq.on = false; if (_rq.timer) { clearInterval(_rq.timer); _rq.timer = null; }
   try { if (_rq.pop && !_rq.pop.closed) _rq.pop.close(); } catch (e) {}
   _rq.pop = null; _rqRefresh(); _rqSaveSoon();
@@ -14690,6 +14699,7 @@ async function _rqNoteAct(kind) {
 /* ── Saved per workpaper and reviewer ── */
 async function _rqLoad(ref) {
   if (!ref) return;
+  if (_rq.ref !== ref && _ws.on) { try { _wsClose(); } catch (e) {} }
   if (_rq.ref !== ref) { _rq.f = _rqNoF(); _rq.order = 'row'; _rq.on = false; _rq.mode = 'cells'; _rq.curItem = null; _rq.curNote = null; _rq.drill = null; _rq.views = []; _rq.viewSel = ''; }
   _rq.ref = ref;
   try {
@@ -14743,6 +14753,7 @@ function _rqDockTarget() {
   return el;
 }
 function _rqRenderDock() {
+  if (_ws.on) { _wsRender(); return; }
   const ref = _rq.ref, popped = _rqPopped(), visible = _rq.on && (_rq.dock || popped) && ref && (_wpAnalysisResults[ref] || []).length;
   const mainEl = document.getElementById('rq-dock');
   if (!visible) { if (mainEl) mainEl.style.display = 'none'; document.body.classList.remove('rq-docked'); return; }
@@ -14846,7 +14857,7 @@ function _rqToast(msg) {
 }
 function _rqUpdateFloat() {
   let el = document.getElementById('rq-float');
-  const show = _rq.on && _rq.ref && _rqViewerOpen() && !(_rq.dock || _rqPopped());
+  const show = _rq.on && _rq.ref && _rqViewerOpen() && !(_rq.dock || _rqPopped()) && !_ws.on;
   if (!show) { if (el) el.style.display = 'none'; return; }
   if (!el) {
     el = document.createElement('div'); el.id = 'rq-float';
@@ -14866,11 +14877,266 @@ function _rqKey2(e) {
   if (!_rq.on || e.ctrlKey || e.metaKey || e.altKey) return;
   const k = e.key.toLowerCase(); if (k !== 'j' && k !== 'k' && k !== 'm' && k !== 'n' && k !== 'p') return;
   const t = e.target; if (t && (/^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName) || t.isContentEditable)) return;
-  if (document.querySelector('.attr-results-modal-overlay, .bulk-result-overlay, .rv-tick-overlay, .rv-mk-overlay, .cell-review-notes-overlay, #cell-quick-popover')) return;
+  if (document.querySelector('.attr-results-modal-overlay:not(.ws-embed), .bulk-result-overlay:not(.ws-embed), .rv-tick-overlay, .rv-mk-overlay, .cell-review-notes-overlay, #cell-quick-popover')) return;
   e.preventDefault(); e.stopImmediatePropagation();
   if (k === 'j' || k === 'n') _rqStep(1); else if (k === 'k' || k === 'p') _rqStep(-1); else _rqMarkCur(true);
 }
 document.addEventListener('keydown', _rqKey2, true);
+
+/* ══════════════════════════════════════
+   REVIEW WORKSPACE LAYOUT — a full-window workspace: the Testwork Grid (the real one, moved in) on top, the single
+   cell update window on the lower left and the cell's review notes on the lower right. Both follow the selected
+   cell(s). The PDF reviewer either floats over the workspace (one screen) or opens as a second browser window of this
+   same app (two screens, "companion"), kept in step over a BroadcastChannel in both directions.
+══════════════════════════════════════ */
+const _ws = { on: false, autoOpen: true, mode: 'float', win: null, chan: null, key: null, cell: null, fromViewer: false, ph: {}, t: null, timer: null, savedPos: null };
+window._wsEmbedTarget = null;
+// Called by the cell window and the mass update window as they are built: inside the workspace they fill the pane.
+function _wsEmbed(overlay, modal) {
+  const t = window._wsEmbedTarget; if (!t) return false;
+  overlay.classList.add('ws-embed');
+  overlay.style.cssText = 'position:static;background:none;display:block;height:100%;z-index:auto';
+  modal.style.cssText += ';width:100%;max-width:none;max-height:none;height:100%;min-width:0;min-height:0;box-shadow:none;border-radius:0;resize:none;margin:0';
+  t.appendChild(overlay); return true;
+}
+function _wsEl(id) { return document.getElementById(id); }
+function _wsEnsure() {
+  let el = _wsEl('rq-ws'); if (el) return el;
+  el = document.createElement('div'); el.id = 'rq-ws';
+  el.style.cssText = 'position:fixed;inset:0;z-index:8500;background:var(--bg-secondary);display:none;flex-direction:column';
+  el.innerHTML = `<div id="rq-ws-head" style="display:flex;align-items:center;gap:10px;padding:6px 12px;background:var(--wf-navy,#1e3a5f);color:#fff;font-size:12.5px;flex-shrink:0"></div>
+    <div id="rq-ws-barhost" style="flex-shrink:0"></div>
+    <div id="rq-ws-grid" style="flex:0 0 auto;max-height:46%;min-height:110px;overflow:auto;background:var(--bg-primary)"></div>
+    <div id="rq-ws-sep" title="Drag to resize" style="height:7px;cursor:row-resize;background:var(--border-light);flex-shrink:0"></div>
+    <div id="rq-ws-split" style="flex:1;min-height:0;display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr)">
+      <div id="rq-ws-cell" style="overflow:auto;border-right:0.5px solid var(--border);background:var(--bg-primary);min-width:0"></div>
+      <div id="rq-ws-notes" style="overflow:auto;background:var(--bg-primary);min-width:0;padding:10px 12px"></div>
+    </div>`;
+  document.body.appendChild(el);
+  const sep = el.querySelector('#rq-ws-sep'), grid = el.querySelector('#rq-ws-grid');
+  let drag = null;
+  sep.addEventListener('mousedown', e => { drag = { y: e.clientY, h: grid.getBoundingClientRect().height }; e.preventDefault(); });
+  document.addEventListener('mousemove', e => { if (!drag) return; const h = Math.max(90, Math.min(window.innerHeight - 260, drag.h + e.clientY - drag.y)); grid.style.flex = '0 0 ' + h + 'px'; grid.style.maxHeight = 'none'; });
+  document.addEventListener('mouseup', () => { drag = null; });
+  new MutationObserver(() => { if (_ws.on && !_wsEl('rq-ws-cell').querySelector('.ws-embed') && _ws.embedExpected) { clearTimeout(_ws.obsT); _ws.obsT = setTimeout(_wsEmbedClosed, 60); } }).observe(el.querySelector('#rq-ws-cell'), { childList: true });
+  return el;
+}
+function _wsHead() {
+  const h = _wsEl('rq-ws-head'); if (!h) return;
+  const w = (typeof WORKPAPERS !== 'undefined' && WORKPAPERS.find(x => x.ref === _rq.ref)) || {};
+  const b = (on) => `border:0.5px solid rgba(255,255,255,0.45);background:${on ? '#fff' : 'transparent'};color:${on ? '#1e3a5f' : '#fff'};border-radius:6px;padding:2px 10px;font-size:11.5px;cursor:pointer;font-family:inherit`;
+  const second = _ws.mode === 'second';
+  h.innerHTML = `<b style="font-weight:600">Review workspace</b><span style="opacity:.8">${escHtml((w.ref || _rq.ref || '') + (w.name ? ' — ' + w.name : ''))}</span>
+    <span style="margin-left:auto;display:inline-flex;align-items:center;gap:6px"><span style="opacity:.8">PDF reviewer:</span>
+    <button type="button" style="${b(!second)}" onclick="_wsSetMode('float')" title="One screen: the reviewer floats over the workspace">Floating</button>
+    <button type="button" style="${b(second)}" onclick="_wsSetMode('second')" title="Two screens: open the reviewer in its own window and move it to the other screen">Second screen</button>
+    <button type="button" style="${b(false)};margin-left:10px" onclick="_rqEnd()">Close workspace</button></span>`;
+}
+function _wsOpen(ref) {
+  if (_ws.on) return;
+  const el = _wsEnsure();
+  const bar = _wsEl('rq-bar'), rows = _wsEl('analysis-grid-rows'); if (!bar || !rows) return;
+  [['bar', bar], ['rows', rows]].forEach(([k, n]) => { const ph = document.createElement('span'); ph.hidden = true; ph.dataset.wsPh = k; n.parentNode.insertBefore(ph, n); _ws.ph[k] = ph; });
+  _wsEl('rq-ws-barhost').appendChild(bar); _wsEl('rq-ws-grid').appendChild(rows);
+  _ws.on = true; _ws.key = null; _ws.cell = null; _ws.autoOpen = true; _ws.mode = 'float'; _rq.dock = false;
+  el.style.display = 'flex'; document.body.classList.add('ws-on'); document.body.classList.remove('rq-docked');
+  const d = _wsEl('rq-dock'); if (d) d.style.display = 'none';
+  _wsHead();
+  _ws.timer = setInterval(_wsTick, 500);
+  _wsRender(true);
+}
+function _wsClose() {
+  if (!_ws.on) return;
+  _ws.on = false; clearInterval(_ws.timer); _ws.timer = null;
+  window._wsEmbedTarget = null;
+  const cell = _wsEl('rq-ws-cell'); if (cell) cell.innerHTML = '';
+  const nt = _wsEl('rq-ws-notes'); if (nt) nt.innerHTML = '';
+  const bar = _wsEl('rq-bar'), rows = _wsEl('analysis-grid-rows');
+  if (_ws.ph.bar && bar) _ws.ph.bar.replaceWith(bar); if (_ws.ph.rows && rows) _ws.ph.rows.replaceWith(rows);
+  _ws.ph = {};
+  try { if (_ws.win && !_ws.win.closed) _ws.win.close(); } catch (e) {}
+  _ws.win = null; _ws.mode = 'float';
+  const el = _wsEl('rq-ws'); if (el) el.style.display = 'none';
+  document.body.classList.remove('ws-on', 'ws-two');
+  try { if (_rqViewerOpen()) closeFilePreview(); } catch (e) {}
+  try { _refreshGridSelectionHighlight(); } catch (e) {}
+}
+function _wsTick() {
+  if (!_ws.on) return;
+  if (_ws.mode === 'second' && (!_ws.win || _ws.win.closed)) { _ws.win = null; _ws.mode = 'float'; document.body.classList.remove('ws-two'); _wsHead(); }
+  _wsSync();
+}
+// Selection changed anywhere (click, arrow keys, the reviewer): bring the panes and the reviewer along.
+let _wsSoonT = null;
+function _wsSoon() { if (!_ws.on) return; clearTimeout(_wsSoonT); _wsSoonT = setTimeout(_wsSync, 25); }
+function _wsKeyNow() {
+  const ref = _rq.ref; if (!ref) return 'none';
+  if (_gridMulti.keys.size > 1) return 'multi:' + [..._gridMulti.keys].sort().join(',');
+  if (_rq.mode === 'items' && !_rqDockCell(ref)) return 'items:' + (_rq.curItem || '');
+  const c = _rqDockCell(ref); return c ? c.ai + ':' + c.fi : 'none';
+}
+function _wsSync() { if (_ws.on && _wsKeyNow() !== _ws.key) _wsRender(); }
+function _wsEmbedClosed() {
+  if (!_ws.on) return;
+  if (_ws.key && _ws.key.startsWith('multi:')) { try { _gmClear(); _refreshGridSelectionHighlight(); } catch (e) {} }
+  _wsRender(true);
+}
+function _wsDirty() { const o = _wsEl('rq-ws-cell') && _wsEl('rq-ws-cell').querySelector('.ws-embed'); return !!(o && o._isDirty && o._isDirty()); }
+function _wsRender(force) {
+  if (!_ws.on) return;
+  const ref = _rq.ref; if (!ref) return;
+  const key = _wsKeyNow(), changed = key !== _ws.key;
+  if (changed && !force && _ws.key && _wsDirty() && !_ws.reverting) {
+    if (!confirm('You have unsaved changes to the cell on the left. Discard them?')) {
+      _ws.reverting = true;
+      if (_ws.cell) { _selectedGridCell = { ref, attributeIndex: _ws.cell.ai, sampleRowIndex: _ws.cell.fi }; try { _gmClear(); } catch (e) {} _refreshGridSelectionHighlight(); }
+      _ws.reverting = false; return;
+    }
+  }
+  const cellEl = _wsEl('rq-ws-cell'), notesEl = _wsEl('rq-ws-notes'); if (!cellEl || !notesEl) return;
+  const cell = _gridMulti.keys.size > 1 ? null : _rqDockCell(ref);
+  if (changed || force) {
+    _ws.key = key; _ws.cell = cell; _ws.embedExpected = false;
+    window._wsEmbedTarget = null; cellEl.innerHTML = '';
+    if (key.startsWith('multi:')) {
+      window._wsEmbedTarget = cellEl; _ws.embedExpected = true;
+      try { _openBulkResultModal(); } finally { window._wsEmbedTarget = null; }
+      if (!cellEl.querySelector('.ws-embed')) _ws.embedExpected = false;
+    } else if (cell) {
+      const inf = _rqInfo(ref, cell.ai, cell.fi);
+      if (inf.result) {
+        const attrs = (wpTestAttributes[ref] || []).filter(a => a.title), attr = attrs[cell.ai];
+        if (attr) {
+          window._wsEmbedTarget = cellEl; _ws.embedExpected = true;
+          try { _openAttrResultsModal(ref, cell.ai, attr.attrRef || attr.num || String(cell.ai + 1), attr.title, cell.fi); } finally { window._wsEmbedTarget = null; }
+          if (!cellEl.querySelector('.ws-embed')) _ws.embedExpected = false;
+        }
+      } else {
+        cellEl.innerHTML = `<div style="padding:14px"><div style="font-weight:600;font-size:12.5px;margin-bottom:6px">${escHtml(_rqLabel(ref, cell.ai, cell.fi))}</div><div style="font-size:12px;color:var(--text-secondary);margin-bottom:10px">This cell has no result yet.</div><button class="btn-p" style="font-size:12px" onclick="_openPopoverForCell('${escAttr(ref)}',${cell.ai},${cell.fi})">Set result…</button></div>`;
+      }
+    } else if (_rq.mode === 'items') {
+      const pb = (k, title, badge, body) => `<div style="border:0.5px solid var(--border-light);border-radius:8px;margin:0 0 8px;background:var(--bg-primary)"><div style="padding:6px 10px;font-size:12px;font-weight:600;border-bottom:0.5px solid var(--border-light)">${escHtml(title)} <span style="font-weight:400;color:var(--text-tertiary)">${escHtml(String(badge || ''))}</span></div><div style="padding:6px 10px">${body}</div></div>`;
+      cellEl.innerHTML = `<div style="padding:10px">${_rqRollupHtml(ref, pb)}</div>`;
+    } else cellEl.innerHTML = '<div style="padding:14px;font-size:12px;color:var(--text-tertiary)">Select a cell in the grid.</div>';
+    if (changed) { _wsBroadcastGoto(); if (!_ws.fromViewer) _wsPdf(); }
+  }
+  // Notes (right): redrawn with every refresh unless someone is typing in them.
+  const doc = notesEl.ownerDocument, ae = doc.activeElement;
+  if (!(ae && notesEl.contains(ae) && /^(TEXTAREA|INPUT|SELECT)$/.test(ae.tagName))) {
+    if (cell) {
+      let head = `<div style="font-size:12.5px;font-weight:600;margin:0 0 8px">Review notes · ${escHtml(_rqLabel(ref, cell.ai, cell.fi))}</div>`, bar = '';
+      if (_rq.mode === 'comments') {
+        const n = _rqCurNote(ref), b = 'font-size:11px;padding:2px 9px';
+        bar = n ? `<div style="border:0.5px solid #2563eb;border-radius:8px;padding:8px 10px;margin:0 0 8px;background:#eff6ff"><div style="font-size:10.5px;color:var(--text-secondary);margin-bottom:3px">${_massBadge(n)}${_ovrBadge(n)}<b>${escHtml(n.author)}</b> · ${escHtml(n.ts)} · ${n.status === 'cleared' ? 'Cleared' : 'Open'}</div><div style="font-size:11.5px;margin-bottom:6px;white-space:pre-wrap">${escHtml((n.text || '').slice(0, 400))}</div><div style="display:flex;gap:6px;flex-wrap:wrap"><button class="btn-s" style="${b}" onclick="_rqNoteAct('clear')">${n.status === 'cleared' ? 'Next' : 'Clear and next'}</button><button class="btn-s" style="${b};color:#166534" onclick="_rqNoteAct('approve')">Approve and next</button><button class="btn-s" style="${b};color:#991b1b" onclick="_rqNoteAct('reject')">Reject and next</button></div></div>` : '<div style="font-size:11px;color:var(--text-tertiary);margin:0 0 8px">Select a comment with Next or Prev.</div>';
+      }
+      notesEl.innerHTML = head + bar + '<div id="rq-ws-notes-body"></div>';
+      _renderCellNotesSection(ref, cell.ai, cell.fi, notesEl.querySelector('#rq-ws-notes-body'), { onChange: _rqNotesChanged });
+    } else if (_gridMulti.keys.size > 1) {
+      notesEl.innerHTML = `<div style="font-size:12px;color:var(--text-secondary)">${_gridMulti.keys.size} cells are selected. Review notes show for a single cell; the mass update is on the left.</div>`;
+    } else notesEl.innerHTML = '<div style="font-size:12px;color:var(--text-tertiary)">Review notes for the selected cell show here.</div>';
+  }
+}
+// ── The reviewer follows the selected cell ──
+function _wsPdf() {
+  if (!_rq.follow) return;
+  if (_ws.mode === 'second') return; // the second window is told through _wsBroadcastGoto
+  if (_rqViewerOpen() || _ws.autoOpen) _rqOpenPdf(true);
+}
+// ── Second screen: the reviewer in its own window of this app ──
+function _wsChan(ref) {
+  if (_ws.chan && _ws.chanRef === ref) return _ws.chan;
+  try { if (_ws.chan) _ws.chan.close(); } catch (e) {}
+  _ws.chanRef = ref;
+  try { _ws.chan = new BroadcastChannel('wf-review-' + ref); } catch (e) { _ws.chan = null; return null; }
+  _ws.chan.onmessage = ev => _wsOnMsg(ev.data || {});
+  return _ws.chan;
+}
+function _wsPost(msg) { const r = _rq.ref || window._wsCompanionRef; if (!r) return; const c = _wsChan(r); if (c) try { c.postMessage(Object.assign({ ref: r }, msg)); } catch (e) {} }
+function _wsBroadcastGoto() {
+  if (_ws.mode !== 'second' || !_rq.follow) return;
+  const c = _ws.cell; if (!c) return;
+  _wsPost({ t: 'goto', ai: c.ai, fi: c.fi });
+}
+let _wsFilesLoaded = false, _wsReloadT = null;
+async function _wsOnMsg(m) {
+  const ref = _rq.ref || window._wsCompanionRef; if (!m || m.ref !== ref) return;
+  if (m.t === 'goto' && window._wsCompanion) {
+    try {
+      if (!_wsFilesLoaded) { await _loadSampleFilesFromBackend(ref); _wsFilesLoaded = true; }
+      _rq.ref = ref; _selectedGridCell = { ref, attributeIndex: m.ai, sampleRowIndex: m.fi };
+      _rqOpenPdf(true);
+    } catch (e) { console.warn('[Review] companion could not follow:', e.message); }
+  } else if (m.t === 'select' && _ws.on) {
+    _wsSelectCell(m.ai, m.fi, true);
+  } else if (m.t === 'changed') {
+    clearTimeout(_wsReloadT); _wsReloadT = setTimeout(() => _wsReloadData(ref), 400);
+  }
+}
+async function _wsReloadData(ref) {
+  try {
+    delete _attrSampleResultsCache[ref];
+    await _loadAttrSampleResults(ref);
+    await loadReviewNotesFromDB(ref);
+    renderAnalysisResultsGrid(ref);
+    await _rvRefreshOpenViewer(ref);
+    if (_ws.on) _wsRender(true);
+  } catch (e) { console.warn('[Review] could not refresh after a change in the other window:', e.message); }
+}
+function _wsNotifyChanged() { try { if (_ws.on || window._wsCompanion) _wsPost({ t: 'changed' }); } catch (e) {} }
+async function _wsSetMode(mode) {
+  if (!_ws.on || _ws.mode === mode) return;
+  const ref = _rq.ref;
+  if (mode === 'second') {
+    const w = (typeof WORKPAPERS !== 'undefined' && WORKPAPERS.find(x => x.ref === ref)) || {};
+    const url = window.location.pathname + '#wpdetail&audit=' + encodeURIComponent(w.auditName || (currentAudit && currentAudit.name) || '') + '&wp=' + encodeURIComponent(ref) + '&companion=1';
+    let b = null; try { b = JSON.parse(localStorage.getItem('wf-ws-rev') || 'null'); } catch (e) {}
+    const feat = b && b.width ? `popup=yes,left=${b.left},top=${b.top},width=${b.width},height=${b.height}` : 'popup=yes,width=1100,height=900';
+    const win = window.open(url, 'wf-reviewer', feat);
+    if (!win) { _rqToast('The browser blocked the second window. Allow pop-ups for this site and try again.'); return; }
+    _ws.win = win; _ws.mode = 'second'; _ws.autoOpen = false;
+    document.body.classList.add('ws-two');
+    try { if (_rqViewerOpen()) closeFilePreview(); } catch (e) {}
+    _wsChan(ref); _wsHead();
+    // First use on a multi-screen computer (Chrome, Edge): with the user's permission, put the window on the other screen.
+    if (!(b && b.width)) (async () => { try { if (window.getScreenDetails && screen.isExtended) { const d = await window.getScreenDetails(), o = d.screens.find(s => s !== d.currentScreen); if (o && win && !win.closed) { win.moveTo(o.availLeft, o.availTop); win.resizeTo(o.availWidth, o.availHeight); } } } catch (e) {} })();
+    // The window needs a moment to load the workpaper; keep offering the current cell until it answers.
+    let tries = 0; const iv = setInterval(() => { if (!_ws.win || _ws.win.closed || ++tries > 20) return clearInterval(iv); _wsBroadcastGoto(); }, 1500);
+  } else {
+    try { if (_ws.win && !_ws.win.closed) _ws.win.close(); } catch (e) {}
+    _ws.win = null; _ws.mode = 'float'; _ws.autoOpen = true; document.body.classList.remove('ws-two');
+    _wsHead(); _wsPdf();
+  }
+}
+// ── The reviewer drives the workspace: a click on a tick mark selects its cell ──
+function _wsSelectCell(ai, fi, fromViewer) {
+  const ref = _rq.ref; if (!ref || !_ws.on) return;
+  _ws.fromViewer = !!fromViewer;
+  try {
+    _selectedGridCell = { ref, attributeIndex: ai, sampleRowIndex: fi };
+    if (typeof _gmAnchor !== 'undefined') _gmAnchor = { ai, fi };
+    if (_gridMulti.keys.size) _gmClear();
+    _refreshGridSelectionHighlight();
+    const el = _gridCellEl(ref, ai, fi); if (el) el.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+    _rqRenderBar(ref); _rqApplyToGrid(ref); _wsRender(); _rqSaveSoon();
+  } finally { _ws.fromViewer = false; }
+}
+function _wsFromViewer(key) {
+  if (!key) return;
+  const el = document.querySelector('.rv-tick-marker[data-rvkey="' + String(key).replace(/"/g, '') + '"]'); if (!el) return;
+  const ai = Number(el.dataset.gi), fi = Number(el.dataset.fi); if (!Number.isInteger(ai) || !Number.isInteger(fi)) return;
+  if (window._wsCompanion) _wsPost({ t: 'select', ai, fi });
+  else if (_ws.on) { const c = _rqCur(_rq.ref); if (!c || c.ai !== ai || c.fi !== fi) _wsSelectCell(ai, fi, true); }
+}
+// The second window: remember where the user put it, and take part in the conversation with the workspace.
+function _wsStartCompanion(ref) {
+  window._wsCompanion = true; window._wsCompanionRef = ref; _rq.ref = ref;
+  document.body.classList.add('ws-companion');
+  document.title = 'Reviewer — ' + ref;
+  _wsChan(ref);
+  const save = () => { try { localStorage.setItem('wf-ws-rev', JSON.stringify({ left: window.screenX, top: window.screenY, width: window.outerWidth, height: window.outerHeight })); } catch (e) {} };
+  setInterval(save, 2000); window.addEventListener('beforeunload', save);
+  _wsPost({ t: 'ready' });
+}
 
 let _cellQuickPopoverState = null; // { ref, ai, fi } while open
 
@@ -15141,7 +15407,7 @@ document.addEventListener('keydown', e => {
   // are left alone entirely so normal text-cursor movement inside any
   // open textarea/input keeps working. This modal has its own scrollable
   // list, not grid-style cell navigation, so it keeps blocking arrows.
-  const fullModalOpen = !!document.querySelector('.attr-results-modal-overlay');
+  const fullModalOpen = !!document.querySelector('.attr-results-modal-overlay:not(.ws-embed)');
   if (fullModalOpen) {
     if (e.key !== 'Enter') return;
     const active = document.activeElement;
@@ -16244,6 +16510,7 @@ function _rnScheduleSave(ref) {
   if (!ref || _rnLoading[ref]) return;
   clearTimeout(_rnTimers[ref]);
   _rnTimers[ref] = setTimeout(() => _rnFlush(ref), 700);
+  setTimeout(() => { try { _wsNotifyChanged(); } catch (e) {} }, 1800);
 }
 async function _rnFlush(ref, keepalive) {
   clearTimeout(_rnTimers[ref]); delete _rnTimers[ref];
@@ -17103,6 +17370,7 @@ function _rvSelectKey(key) {
     m.style.outlineOffset = on ? '1px' : '';
     if (m.classList.contains('rv-tick-marker')) m.style.background = on ? 'rgba(37,99,235,0.10)' : 'transparent';
   });
+  try { _wsFromViewer(_rvSelKey); } catch (e) {}
   const ae = document.activeElement; // so the keyboard acts on the selection, not on a toolbar control that kept the focus
   if (_rvSelKey && ae && ae !== document.body && /^(BUTTON|SELECT|A)$/.test(ae.tagName) && ae.blur) ae.blur();
 }
@@ -29569,6 +29837,11 @@ function _cellPrevState(ref, ai, fi) {
   return { result: ovr || aiRes || null, source: ovr ? 'reviewer' : (aiRes ? 'ai' : null) };
 }
 async function _postOverride(ref, ai, fi, overrideResult, overrideNote, overrideRationale, opts) {
+  const r = await _postOverrideCore(ref, ai, fi, overrideResult, overrideNote, overrideRationale, opts);
+  try { _wsNotifyChanged(); } catch (e) {} // the other review window (workspace or reviewer) reloads
+  return r;
+}
+async function _postOverrideCore(ref, ai, fi, overrideResult, overrideNote, overrideRationale, opts) {
   const _silent = !!(opts && opts.silent); // bulk updates report failures themselves instead of one alert per cell
   // Real, new, per workpaper-review-lock-plan.md — the true lowest-level
   // chokepoint for every override write (the live-tick popup, the full
@@ -39276,6 +39549,7 @@ function openFilePreviewOverlay() {
   document.getElementById('file-preview-overlay').classList.add('open');
 }
 function closeFilePreview() {
+  if (_ws.on) _ws.autoOpen = false; // closed by hand: stop re-opening it on every cell until the user asks for it again
   try { _rvSetAddTick(false); } catch (e) {}
   // Real, new — captured before anything below resets state, so the
   // silent sync check after this function returns still knows exactly
@@ -45593,7 +45867,7 @@ function _openAttrResultsModal(ref, attributeIndex, attrRefLabel, attrTitle, onl
         ${onlySampleRowIndex != null ? '' : placeHtml}
         ${onlySampleRowIndex != null ? '<div class="wf-cell-notes-host" style="margin-top:14px;border-top:0.5px solid var(--border-light);padding-top:10px"></div>' : ''}
       `;
-      { const _nh = body.querySelector('.wf-cell-notes-host'); if (_nh) _renderCellNotesSection(ref, attributeIndex, Number(fi), _nh, { onChange: () => { try { renderAnalysisResultsGrid(ref); } catch (e) {} } }); }
+      { const _nh = body.querySelector('.wf-cell-notes-host'); if (_nh && overlay.classList.contains('ws-embed')) { /* in the review workspace the notes have their own pane */ _nh.remove(); } else if (_nh) _renderCellNotesSection(ref, attributeIndex, Number(fi), _nh, { onChange: () => { try { renderAnalysisResultsGrid(ref); } catch (e) {} } }); }
       body.querySelector('.attr-modal-place-toggle')?.addEventListener('click', function() {
         const wrap = body.querySelector('.attr-modal-place-wrap');
         wrap.style.display = '';
@@ -45853,7 +46127,8 @@ function _openAttrResultsModal(ref, attributeIndex, attrRefLabel, attrTitle, onl
   };
   overlay.addEventListener('mousedown', ev => { if (ev.target === overlay) closeModal(); });
 
-  document.body.appendChild(overlay);
+  overlay._isDirty = isDirty;
+  if (!_wsEmbed(overlay, modal)) document.body.appendChild(overlay);
   renderList();
 }
 
