@@ -13546,7 +13546,7 @@ function _gmCellInfo(ref, ai, fi) {
   return {
     ai, fi, saved,
     aiResult: saved?.ai_result || match?.result || null,       // Wavefire AI's own original result
-    current: saved?.override_result || match?.result || null,  // what the grid shows now (null = blank)
+    current: _ovRes(saved, match?.result),  // what the grid shows now (null = blank)
     note: (saved?.override_note || saved?.ai_note || match?.note || '').trim(), // the tick mark explanation the grid shows now
     hasExc: _itemsForCell(ref, ai, fi).length > 0,
   };
@@ -13609,7 +13609,7 @@ function _openBulkResultModal() {
   document.querySelectorAll('.bulk-result-overlay').forEach(el => el.remove());
   const cells = [..._gridMulti.keys].map(k => { const [a, f] = k.split(':').map(Number); return _gmCellInfo(ref, a, f); }).filter(Boolean);
   if (!cells.length) return;
-  const label = r => r === 'pass' ? 'Pass' : 'Fail';
+  const label = r => r === 'pass' ? 'Pass' : r === 'none' ? 'No Result' : 'Fail';
   let chosen = null, rationale = '';
   let explText = '', explAppend = false; // optional tick mark explanation for every selected cell; replace (default) or append
   const _csId = _newChangeSetId();
@@ -13654,7 +13654,7 @@ function _openBulkResultModal() {
   const plural = (n, w) => `${n} ${w}${n !== 1 ? 's' : ''}`;
 
   const planFor = r => {
-    const change = cells.filter(c => c.current !== r);
+    const change = cells.filter(c => r === 'none' ? !!c.current : c.current !== r); // No Result only changes cells that show a result now (a cell already blank, or already forced blank, has nothing to remove)
     return {
       change,
       unchanged: cells.length - change.length,
@@ -13710,13 +13710,14 @@ function _openBulkResultModal() {
     const blankNow = cells.filter(c => !c.current).length;
     const rp = chosen ? planFor(chosen) : null, showReason = !!(rp && rp.change.length); // the rationale field appears only once a Pass / Fail choice would change a cell's current result
     const sel = r => chosen === r
-      ? (r === 'pass' ? 'border:1px solid #16a34a;background:rgba(22,163,74,0.15)' : 'border:1px solid #dc2626;background:rgba(220,38,38,0.15)')
+      ? (r === 'pass' ? 'border:1px solid #16a34a;background:rgba(22,163,74,0.15)' : r === 'none' ? 'border:1px solid #6b7280;background:rgba(107,114,128,0.18)' : 'border:1px solid #dc2626;background:rgba(220,38,38,0.15)')
       : 'border:1px solid rgba(0,0,0,0.15);background:#fff';
     modal.innerHTML = head(`Mass update:  modify the results for ${plural(cells.length, 'cell')}`, blankNow ? `${blankNow} of these ${blankNow !== 1 ? 'are' : 'is'} currently blank` : '') + `
       <div style="padding:16px 18px;overflow-y:auto;flex:1;min-height:0">
         <div style="display:flex;gap:8px;margin-bottom:14px">
           <button class="bulk-pass" style="flex:1;padding:8px 0;border-radius:4px;cursor:pointer;font-weight:700;color:#16a34a;${sel('pass')}">Pass</button>
           <button class="bulk-fail" style="flex:1;padding:8px 0;border-radius:4px;cursor:pointer;font-weight:700;color:#dc2626;${sel('fail')}">Fail</button>
+          <button class="bulk-none" title="Force the selected cells to show no result, even where the system generated one" style="flex:1;padding:8px 0;border-radius:4px;cursor:pointer;font-weight:700;color:#6b7280;${sel('none')}">No Result</button>
         </div>
         ${showReason ? `<div style="font-size:9.5px;color:var(--text-tertiary);text-transform:uppercase;letter-spacing:0.3px;margin-bottom:3px">Rationale (optional): why is the existing pass/fail designation being overwritten? ${plural(rp.change.length, 'cell')} will change to ${label(chosen)}</div>
         <textarea class="bulk-reason" placeholder="Explain why the existing pass/fail designation is being overwritten" style="width:100%;min-height:60px;box-sizing:border-box;font-size:11px;font-family:inherit;border:1px solid rgba(0,0,0,0.15);border-radius:4px;padding:5px 7px;resize:none">${escHtml(rationale)}</textarea>` : ''}
@@ -13728,6 +13729,7 @@ function _openBulkResultModal() {
       </div>` + foot(`<button class="btn-s bulk-cancel">Cancel</button><button class="btn-p bulk-ok" ${(chosen || stagedLinks.length || stagedUnlinks.size || explText.trim()) ? '' : 'disabled style="opacity:0.5;cursor:not-allowed"'}>OK</button>`);
     modal.querySelector('.bulk-pass').onclick = () => { grabText(); chosen = 'pass'; stepChoose(); };
     modal.querySelector('.bulk-fail').onclick = () => { grabText(); chosen = 'fail'; stepChoose(); };
+    modal.querySelector('.bulk-none').onclick = () => { grabText(); chosen = 'none'; stepChoose(); };
     // The same New item window as the single cell window's "Add new", with every selected cell already linked. The item
     // is saved and linked when that window's OK is pressed (Cancel adds nothing), so it needs no staging here.
     modal.querySelector('.bulk-link-new').onclick = async () => {
@@ -13787,7 +13789,7 @@ function _openBulkResultModal() {
       modal.querySelector('.bulk-cancel').onclick = () => { applyStaged(); close(); };
       return;
     }
-    const lines = p.change.length ? [`You are about to update <strong>${plural(p.change.length, 'cell')}</strong> to <strong style="color:${chosen === 'pass' ? '#16a34a' : '#dc2626'}">${L}</strong>.`] : [`You are about to update the tick mark explanation on <strong>${plural(cells.length, 'cell')}</strong>. The result stays ${L}.`];
+    const lines = p.change.length ? [`You are about to update <strong>${plural(p.change.length, 'cell')}</strong> to <strong style="color:${chosen === 'pass' ? '#16a34a' : chosen === 'none' ? '#6b7280' : '#dc2626'}">${L}</strong>.`] : [`You are about to update the tick mark explanation on <strong>${plural(cells.length, 'cell')}</strong>. The result stays ${L}.`];
     if (p.blank) lines.push(`${plural(p.blank, 'currently blank cell')} will also be assigned ${L}.`);
     if (p.unchanged && p.change.length) lines.push(`${plural(p.unchanged, 'cell')} already ${L} will keep that result${explText ? '' : ' and be left as ' + (p.unchanged !== 1 ? 'they are' : 'it is')}.`);
     lines.push(explText
@@ -14117,7 +14119,10 @@ function renderAnalysisResultsGrid(ref) {
       // edge via absolute positioning so it doesn't skew that centering.
       // The G icon's own color is now the same light gray as the ref
       // text (var(--text-tertiary)), not the darker navy it used to be.
-      return `<div style="${headCellStyle}display:flex;align-items:center;justify-content:center;position:relative;cursor:pointer${ai === 0 ? ';' + firstAttrBorder : ''}" onclick="_gridSelectLine(event,'${ref}','col',${ai})" title="${escHtml((a.attrRef ? a.attrRef + '. ' : (a.num ? a.num + '. ' : '')) + a.title)}">
+      // headCellStyle has no trailing semicolon, so one is needed before these declarations or they are all dropped.
+      // The side padding is equal on both sides (room for the G button) so the label stays truly centered and can
+      // never run underneath the G.
+      return `<div style="${headCellStyle};padding-left:22px;padding-right:22px;display:flex;align-items:center;justify-content:center;position:relative;cursor:pointer${ai === 0 ? ';' + firstAttrBorder : ''}" onclick="_gridSelectLine(event,'${ref}','col',${ai})" title="${escHtml((a.attrRef ? a.attrRef + '. ' : (a.num ? a.num + '. ' : '')) + a.title)}">
         <span>${escHtml(attrLabel)}</span><span onclick="event.stopPropagation();_wpChatSetLastFocus('${ref}',${ai},null);_toggleAttrGuidanceModal('${ref}',${ai},'${escAttr(attrLabel)}','${escAttr(a.title)}')" title="Show the AI's testwork guidance for this attribute" style="position:absolute;right:4px;top:50%;transform:translateY(-50%);display:inline-flex;align-items:center;justify-content:center;width:14px;height:14px;border-radius:50%;border:1px solid var(--text-tertiary);color:var(--text-tertiary);font-size:9px;font-weight:700;cursor:pointer">G</span>
       </div>`;
     }).join('')}
@@ -14149,7 +14154,7 @@ function renderAnalysisResultsGrid(ref) {
       // while the grid cell behind it still showed the AI's stale,
       // pre-override symbol.
       const overrideRow = ref ? _findOverrideFor(ref, ai, fi) : null;
-      const result = overrideRow?.override_result || aiResult;
+      const result = _ovRes(overrideRow, aiResult);
       const tick   = TICK[result] || '–';
       const color  = TICK_COLOR[result] || '#9ca3af';
       const cellItems = _itemsForCell(ref, ai, fi, null, _cellItemIdx).filter(e => e.ref);
@@ -14341,11 +14346,11 @@ async function _handleEmptyCellClick(cellEl, ref, ai, fi, attrRefLabel, attrTitl
 ══════════════════════════════════════ */
 const _cellReviews = {};   // ref -> { 'ai:fi': [{ by, byName, at }, ...] }  one entry per reviewer
 const _rqMeKey = () => _currentDisplayUser?.login_id || _currentDisplayUser?.user_id || '';
-const _rqNoF = () => ({ res: [], note: [], item: [], rev: [], itemRef: '', person: '' });
-const _rq = { ref: null, on: false, rvOff: [], rvOpen: false, f: _rqNoF(), order: 'row', follow: true, mode: 'cells', dock: true, pop: null, curNote: null, curItem: null, drill: null, views: [], viewSel: '', panes: { cell: true, comments: true, items: true, roll: true, expl: true }, rollAll: false, timer: null, saveT: null };
+const _rqNoF = () => ({ res: [], note: [], item: [], rev: [], revBy: [], revByMode: 'any', itemRef: '', person: '' });
+const _rq = { ref: null, on: false, rvOff: [], rvOpen: false, efrOpen: false, ddOpen: '', f: _rqNoF(), order: 'row', follow: true, mode: 'cells', dock: true, pop: null, curNote: null, curItem: null, drill: null, views: [], viewSel: '', panes: { cell: true, comments: true, items: true, roll: true, expl: true }, rollAll: false, timer: null, saveT: null };
 const _RQ_GROUPS = [
   ['res', 'Result', [['pass', 'Pass'], ['fail', 'Fail'], ['blank', 'Not tested'], ['overridden', 'System result overridden']]],
-  ['note', 'Comments', [['any', 'Any'], ['none', 'None'], ['open', 'Open'], ['cleared', 'Cleared'], ['awaiting', 'Awaiting approval'], ['approved', 'Approved'], ['rejected', 'Rejected']]],
+  ['note', 'Review notes', [['any', 'Any'], ['none', 'None'], ['open', 'Open'], ['cleared', 'Cleared'], ['awaiting', 'Awaiting approval'], ['approved', 'Approved'], ['rejected', 'Rejected']]],
   ['item', 'E/F/R', [['any', 'Any'], ['none', 'None'], ['exception', 'Exception'], ['finding', 'Finding'], ['recommendation', 'Recommendation']]],
   ['rev', 'Reviewed', [['not', 'Not yet reviewed'], ['yes', 'Reviewed']]],
 ];
@@ -14358,11 +14363,11 @@ const _RQ_VIEWS = [
   ['b:efr', 'Cells with E/F/R', { item: ['any'] }],
 ];
 function _rqKey(ai, fi) { return ai + ':' + fi; }
-function _rqHasFilter() { const f = _rq.f; return !!(f.res.length || f.note.length || f.item.length || f.rev.length || f.itemRef || f.person); }
+function _rqHasFilter() { const f = _rq.f; return !!(f.res.length || f.note.length || f.item.length || f.rev.length || (f.revBy || []).length || f.itemRef || f.person); }
 function _rqInfo(ref, ai, fi, idx) {
   const row = _findOverrideFor(ref, ai, fi), m = _cellMatch(ref, ai, fi);
   const aiRes = (row && row.ai_result) || (m && m.result) || null;
-  const result = (row && row.override_result) || aiRes || null;
+  const result = _ovRes(row, aiRes);
   const notes = ((cellReviewNotes[ref] || {})[_rqKey(ai, fi)] || []).filter(n => (n.text || '').trim());
   const items = _itemsForCell(ref, ai, fi, null, idx).filter(e => e.ref);
   return {
@@ -14396,6 +14401,10 @@ function _rqMatchInfo(inf, skipItem) {
     if (f.itemRef && !inf.items.some(e => e.ref === f.itemRef)) return false;
   }
   if (!any(f.rev, v => v === 'yes' ? !!inf.reviewed : !inf.reviewed)) return false;
+  if ((f.revBy || []).length) { // reviewed by the chosen people: by any of them, or only by them (a cell reviewed by others as well drops out)
+    const sh = inf.shown || [], pick = r => f.revBy.includes(r.by);
+    if (!(f.revByMode === 'only' ? sh.length > 0 && sh.every(pick) : sh.some(pick))) return false;
+  }
   if (f.person && !inf.notes.some(n => n.author === f.person || n.clearedByName === f.person)) return false;
   return true;
 }
@@ -14460,14 +14469,28 @@ function _rqIndex(ref, entries) {
 const _rqUnit = () => _rq.mode === 'items' ? 'items' : _rq.mode === 'comments' ? 'comments' : 'cells';
 
 /* ── The bar above the grid ── */
+// One-line recaps shown beside the Start / Close Reviewer Workspace button: testwork results and review progress.
+function _rqRecap(ref, reviewOnly) {
+  const cells = _rqCells(ref), tot = cells.length, pct = n => tot ? Math.round(n * 100 / tot) : 0;
+  const pass = cells.filter(c => c.inf.result === 'pass').length, fail = cells.filter(c => c.inf.result === 'fail').length, none = tot - pass - fail;
+  const items = (wpExceptions[ref] || []).filter(e => e && e.ref), nt = t => items.filter(e => (e.type || 'exception') === t).length;
+  const notes = Object.values(cellReviewNotes[ref] || {}).flat().filter(n => (n.text || '').trim());
+  const cleared = notes.filter(n => n.status === 'cleared'), approved = cleared.filter(n => _rnApprovalInfo(n).state === 'approved').length;
+  const withRes = cells.filter(c => c.inf.result), rev = withRes.filter(c => c.inf.reviewed).length, rp = withRes.length ? Math.round(rev * 100 / withRes.length) : 0;
+  const box = (title, html) => `<span title="${title}" style="font-size:11px;color:var(--text-secondary);padding:2px 10px;border:0.5px solid var(--border);border-radius:8px;background:var(--bg-primary);line-height:1.5">${html}</span>`;
+  const b = (t, c) => `<b style="color:${c}">${t}</b>`, pl = (n, w) => `${n} ${w}${n !== 1 ? 's' : ''}`;
+  return (reviewOnly ? '' : box('Testwork recap', `<b>Testwork:</b> ${b(pass + ' pass', '#16a34a')} (${pct(pass)}%) · ${b(fail + ' fail', '#dc2626')} (${pct(fail)}%) · ${b(none + ' no result', '#6b7280')} (${pct(none)}%) of ${pl(tot, 'cell')} · ${pl(nt('exception'), 'exception')} · ${pl(nt('finding'), 'finding')} · ${pl(nt('recommendation'), 'recommendation')}`)) + box('Review recap (cells counted are those with a result)', `<b>Review:</b> ${pl(notes.length, 'review comment')}, ${cleared.length} cleared, ${approved} of the cleared approved · ${rev} of ${withRes.length} cells reviewed (${rp}%)`);
+}
 function _rqRenderBar(ref) {
   const el = document.getElementById('rq-bar'); if (!el) return;
   if (!ref || !(_wpAnalysisResults[ref] || []).length) { el.innerHTML = ''; return; }
+  // Before the workspace is started the grid carries one button and nothing else: no filters, no dimmed cells.
+  if (!_rq.on) { el.innerHTML = `<div style="display:flex;flex-wrap:wrap;align-items:center;gap:6px 10px;padding:8px 12px;border-bottom:0.5px solid var(--border-light);background:var(--bg-secondary)"><button type="button" class="btn-s" style="font-size:11px;padding:3px 12px" onclick="_rqStart()" title="Open the full-window review workspace">Start Reviewer Workspace</button>${_rqRecap(ref)}</div>`; return; }
   const entries = _rqEntries(ref), i = _rqIndex(ref, entries), cur = _rqCur(ref);
   const cells = _rqCells(ref), withRes = cells.filter(c => c.inf.result), done = withRes.filter(c => c.inf.reviewed).length;
   const curCell = cur ? cells.find(c => c.ai === cur.ai && c.fi === cur.fi) : null;
   const chip = (g, v, label, on) => `<button type="button" onclick="_rqToggle('${g}','${v}')" style="font-size:10.5px;padding:1px 8px;border-radius:10px;cursor:pointer;border:0.5px solid ${on ? '#2563eb' : 'var(--border-strong,#cbd5e1)'};background:${on ? '#dbeafe' : 'transparent'};color:${on ? '#1e3a8a' : 'var(--text-secondary)'};font-family:inherit">${label}</button>`;
-  const groups = _RQ_GROUPS.map(([g, label, opts]) => `<span style="display:inline-flex;flex-wrap:wrap;align-items:center;gap:4px;margin-right:10px"><span style="font-size:10px;color:var(--text-tertiary);text-transform:uppercase;letter-spacing:0.4px">${label}</span>${opts.map(([v, l]) => chip(g, v, l, _rq.f[g].includes(v))).join('')}</span>`).join('');
+  const groups = _RQ_GROUPS.map(([g, label, opts]) => g === 'res' || g === 'note' || g === 'rev' ? `<span style="display:inline-flex;align-items:center;gap:6px;margin-right:10px">${_rqDd(g, label, opts)}${g === 'rev' ? _rqRevByDd(ref) : ''}</span>` : `<span style="display:inline-flex;flex-wrap:wrap;align-items:center;gap:4px;margin-right:10px"><span style="font-size:10px;color:var(--text-tertiary);text-transform:uppercase;letter-spacing:0.4px">${label}</span>${opts.map(([v, l]) => chip(g, v, l, _rq.f[g].includes(v))).join('')}</span>`).join('');
   const people = [...new Set(Object.values(cellReviewNotes[ref] || {}).flat().flatMap(n => [n.author, n.clearedByName]).filter(Boolean))].sort();
   const refs = (wpExceptions[ref] || []).map(e => e.ref).filter(Boolean);
   const sel = (key, ph, opts) => `<select onchange="_rqSet('${key}',this.value)" style="font-size:10.5px;padding:1px 4px;border:0.5px solid var(--border);border-radius:6px;background:var(--bg-secondary);max-width:150px"><option value="">${ph}</option>${opts.map(o => `<option value="${escAttr(o)}"${_rq.f[key] === o ? ' selected' : ''}>${escHtml(o)}</option>`).join('')}</select>`;
@@ -14479,9 +14502,10 @@ function _rqRenderBar(ref) {
   if (_rq.mode === 'items') { const it = _rq.curItem && _rqFindItem(ref, _rq.curItem); where = it ? escHtml(it.ref + (it.name ? ' · ' + it.name : '')) : 'No item selected'; }
   else where = curCell ? escHtml(_rqLabel(ref, cur.ai, cur.fi)) : 'No cell selected';
   el.innerHTML = `<div style="padding:8px 12px;border-bottom:0.5px solid var(--border-light);background:var(--bg-secondary)">
+    <div style="display:flex;flex-wrap:wrap;gap:6px 10px;margin-bottom:7px">${_rqRecap(ref, true)}</div>
     <div style="display:flex;flex-wrap:wrap;align-items:center;gap:8px">
-      <button type="button" class="btn-s" style="${btn};${_rq.on ? 'background:#1e40af;color:#fff;border-color:#1e40af' : ''}" onclick="${_rq.on ? '_rqEnd()' : '_rqStart()'}" title="Step through the queue (keys: J next, K previous, M mark reviewed)">${_rq.on ? 'End review' : 'Start review'}</button>
-      <span style="display:inline-flex;border:0.5px solid var(--border);border-radius:8px;overflow:hidden" title="What the queue steps through">${modeBtn('cells', 'Cells')}${modeBtn('items', 'Findings and exceptions')}${modeBtn('comments', 'Comments')}</span>
+      <button type="button" class="btn-s" style="${btn};${_rq.on ? 'background:#1e40af;color:#fff;border-color:#1e40af' : ''}" onclick="${_rq.on ? '_rqEnd()' : '_rqStart()'}" title="Close the review workspace and return to the workpaper">${_rq.on ? 'Close Reviewer Workspace' : 'Start Reviewer Workspace'}</button>
+      <span style="display:inline-flex;border:0.5px solid var(--border);border-radius:8px;overflow:hidden" title="What the queue steps through">${modeBtn('cells', 'Cells')}${modeBtn('comments', 'Comments')}</span>${_rqEfrControl()}
       <button type="button" class="btn-s" style="${btn}" onclick="_rqStep(-1)" title="Previous (K)">‹ Prev</button>
       <span style="font-size:11.5px;min-width:100px;text-align:center"><b>${i >= 0 ? i + 1 : '–'}</b> of ${entries.length} ${_rqUnit()}</span>
       <button type="button" class="btn-s" style="${btn}" onclick="_rqStep(1)" title="Next (J)">Next ›</button>
@@ -14489,12 +14513,11 @@ function _rqRenderBar(ref) {
       ${_rq.mode !== 'items' ? `<button type="button" class="btn-s" style="${btn}" onclick="_rqMarkCur(false)" title="Mark this cell reviewed (M marks and moves on)">${rv ? '✔ Reviewed · unmark' : 'Mark reviewed'}</button>${rv ? `<span style="font-size:10.5px;color:var(--text-secondary)">by ${escHtml(rv.byName || rv.by || '')} · ${escHtml(_rqFmt(rv.at))}</span>` : ''}
       <button type="button" class="btn-s" style="${btn}" onclick="_rqOpenPdf()" title="Open this cell's evidence in the reviewer">Open PDF</button>
       <label style="font-size:10.5px;color:var(--text-secondary);display:inline-flex;align-items:center;gap:3px" title="While the reviewer is open, stepping to another cell opens that cell's evidence there"><input type="checkbox" ${_rq.follow ? 'checked' : ''} onchange="_rqSet('follow',this.checked)">PDF follows</label>` : ''}
-      ${_ws.on ? '' : `<button type="button" class="btn-s" style="${btn}" onclick="_rqToggleDock()" title="Show or hide the review panel">${_rq.on && (_rq.dock || _rqPopped()) ? 'Hide panel' : 'Show panel'}</button>`}
       <span style="margin-left:auto;display:inline-flex;align-items:center;gap:6px;font-size:11px;color:var(--text-secondary)">${_rqReviewerMenu(ref)}Reviewed ${done} of ${withRes.length}<span style="width:70px;height:5px;background:var(--border);border-radius:3px;overflow:hidden;display:inline-block"><span style="display:block;height:100%;width:${withRes.length ? Math.round(done / withRes.length * 100) : 0}%;background:#16a34a"></span></span></span>
     </div>
     <div style="display:flex;flex-wrap:wrap;align-items:center;gap:6px 0;margin-top:7px">
       ${groups}
-      <span style="display:inline-flex;align-items:center;gap:4px;margin-right:10px">${sel('itemRef', 'Any E/F/R', refs)}${sel('person', 'Comments by anyone', people)}</span>
+      <span style="display:inline-flex;align-items:center;gap:4px;margin-right:10px">${sel('itemRef', 'Any E/F/R', refs)}${sel('person', 'Review notes by anyone', people)}</span>
       <span style="display:inline-flex;align-items:center;gap:4px;margin-right:10px"><span style="font-size:10px;color:var(--text-tertiary);text-transform:uppercase;letter-spacing:0.4px">Order</span>${chip('order', 'row', 'By sample', _rq.order === 'row')}${chip('order', 'col', 'By attribute', _rq.order === 'col')}</span>
       <span style="display:inline-flex;align-items:center;gap:4px">${views}</span>
       ${_rqHasFilter() ? `<button type="button" class="btn-s" style="font-size:10.5px;padding:1px 8px;margin-left:8px" onclick="_rqClear()">Clear filters</button>` : ''}
@@ -14538,6 +14561,7 @@ function _rqRefresh() { const ref = _rq.ref || (typeof getWPRef === 'function' ?
 
 /* ── On the grid itself: dim cells outside the queue, mark reviewed cells, outline the current one ── */
 function _rqFocusKeys(ref, cells) {
+  if (!_rq.on) return null; // nothing is dimmed until the workspace has begun
   if (_rq.mode === 'items') { const it = _rq.curItem && _rqFindItem(ref, _rq.curItem); return it ? new Set(_rqItemCells(ref, it).map(c => _rqKey(c.ai, c.fi))) : null; }
   return _rqHasFilter() ? new Set(cells.filter(c => c.match).map(c => _rqKey(c.ai, c.fi))) : null;
 }
@@ -14549,14 +14573,14 @@ function _rqApplyToGrid(ref) {
     const c = byKey.get(el.dataset.cellKey);
     el.style.opacity = (focus && !focus.has(el.dataset.cellKey)) ? '0.28' : '';
     const old = el.querySelector('.rq-rv'); if (old) old.remove();
-    // Reviewed cells carry a thin blue border, shown only inside the review workspace. Darker blue = reviewed by you,
-    // lighter blue = reviewed by someone else only (the "Me" scope shows just your own). Hover lists who and when.
+    // Reviewed cells carry the same thin blue border whoever reviewed them, shown only inside the review workspace.
+    // Hover (workspace only) lists every reviewer and when; the "Show reviews by" menu decides which reviews draw a border.
     const rv = c && c.inf.shown && c.inf.shown.length ? c.inf : null, vis = _ws.on && rv;
-    el.classList.toggle('rq-reviewed', !!vis && c.inf.mineShown);
-    el.classList.toggle('rq-reviewed-other', !!vis && !c.inf.mineShown);
+    el.classList.toggle('rq-reviewed', !!vis); // one colour whoever reviewed it
+    el.classList.remove('rq-reviewed-other');
     if (_ws.on && rv) {
       if (el.dataset.rqT0 === undefined) el.dataset.rqT0 = el.title || '';
-      el.title = (el.dataset.rqT0 ? el.dataset.rqT0 + '\n' : '') + rv.shown.slice().sort((x, y) => String(x.at).localeCompare(String(y.at))).map(r => `Reviewed by ${r.byName || r.by || ''}${r.by === _rqMeKey() ? ' (you)' : ''} · ${_rqFmt(r.at)}`).join('\n');
+      el.title = (el.dataset.rqT0 ? el.dataset.rqT0 + '\n' : '') + rv.reviewers.slice().sort((x, y) => String(x.at).localeCompare(String(y.at))).map(r => `Reviewed by ${r.byName || r.by || ''}${r.by === _rqMeKey() ? ' (you)' : ''} · ${_rqFmt(r.at)}`).join('\n');
     } else if (el.dataset.rqT0 !== undefined) { el.title = el.dataset.rqT0; delete el.dataset.rqT0; }
   });
   _rqMarkCurrent();
@@ -14700,12 +14724,60 @@ function _rqReviewerMenu(ref) {
   const pop = _rq.rvOpen && us.length ? `<div class="rq-rvpop" style="position:absolute;top:100%;right:0;margin-top:3px;z-index:9600;min-width:230px;max-height:300px;overflow:auto;background:var(--bg-primary);border:0.5px solid var(--border-strong);border-radius:8px;box-shadow:0 8px 24px rgba(0,0,0,.18);padding:6px 4px;font-size:11.5px;text-align:left">
     <label style="display:flex;align-items:center;gap:7px;padding:3px 8px;cursor:pointer;font-weight:600;border-bottom:0.5px solid var(--border-light);margin-bottom:3px"><input type="checkbox" ${on === us.length ? 'checked' : ''} onchange="_rqRvAll(this.checked)"> All reviewers</label>
     ${us.map(u => `<label style="display:flex;align-items:center;gap:7px;padding:3px 8px;cursor:pointer"><input type="checkbox" ${off.includes(u.by) ? '' : 'checked'} onchange="_rqRvToggle('${escAttr(u.by)}')"> <span style="flex:1">${escHtml(u.name)}${u.by === me ? ' (you)' : ''}</span><span style="color:var(--text-tertiary)">${u.n} cell${u.n === 1 ? '' : 's'}</span></label>`).join('')}</div>` : '';
-  return `<span class="rq-rvwrap" style="position:relative;display:inline-block"><button type="button" class="btn-s" ${us.length ? '' : 'disabled'} onclick="_rqRvOpen(event)" title="Whose reviews show as blue borders and count toward Reviewed" style="font-size:10.5px;padding:1px 9px">Reviewed by: ${escHtml(lbl)} ▾</button>${pop}</span>`;
+  return `<span class="rq-rvwrap" style="position:relative;display:inline-block"><button type="button" class="btn-s" ${us.length ? '' : 'disabled'} onclick="_rqRvOpen(event)" title="Whose reviews show as blue borders and count toward Reviewed" style="font-size:10.5px;padding:1px 9px">Show reviews by: ${escHtml(lbl)} ▾</button>${pop}</span>`;
+}
+// Multi-select dropdown buttons for the Result, Review notes and Reviewed filters. A box ticked = that value counts.
+function _rqDdBtn(key, text, count, popHtml) {
+  const on = count > 0, open = _rq.ddOpen === key;
+  return `<span class="rq-ddwrap" style="position:relative;display:inline-block"><button type="button" onclick="_rqDdOpen(event,'${key}')" style="font-size:10.5px;padding:2px 10px;border-radius:8px;cursor:pointer;font-family:inherit;border:0.5px solid ${on ? '#2563eb' : 'var(--border-strong,#cbd5e1)'};background:${on ? '#dbeafe' : 'transparent'};color:${on ? '#1e40af' : 'var(--text-secondary)'}">${text}${on ? ' (' + count + ')' : ''} ▾</button>${open ? `<div class="rq-ddpop" style="position:absolute;top:100%;left:0;margin-top:3px;z-index:9600;min-width:210px;background:var(--bg-primary);border:0.5px solid var(--border-strong);border-radius:8px;box-shadow:0 8px 24px rgba(0,0,0,.18);padding:6px 4px;font-size:11.5px;text-align:left">${popHtml}</div>` : ''}</span>`;
+}
+function _rqDd(g, label, opts) {
+  const sel = _rq.f[g];
+  const pop = opts.map(([v, l]) => `<label style="display:flex;align-items:center;gap:7px;padding:3px 8px;cursor:pointer"><input type="checkbox" ${sel.includes(v) ? 'checked' : ''} onchange="_rqToggle('${g}','${v}')"> ${escHtml(l)}</label>`).join('')
+    + (sel.length ? `<div style="border-top:0.5px solid var(--border-light);margin-top:3px;padding:3px 8px"><a href="#" onclick="event.preventDefault();_rqDdClear('${g}')" style="font-size:11px;color:#2563eb">Clear</a></div>` : '');
+  return _rqDdBtn(g, escHtml(label), sel.length, pop);
+}
+function _rqRevByDd(ref) {
+  const us = _rqReviewers(ref), sel = _rq.f.revBy || [], me = _rqMeKey();
+  const pop = (us.length ? us.map(u => `<label style="display:flex;align-items:center;gap:7px;padding:3px 8px;cursor:pointer"><input type="checkbox" ${sel.includes(u.by) ? 'checked' : ''} onchange="_rqRevByToggle('${escAttr(u.by)}')"> <span style="flex:1">${escHtml(u.name)}${u.by === me ? ' (you)' : ''}</span><span style="color:var(--text-tertiary)">${u.n}</span></label>`).join('') : '<div style="padding:4px 8px;color:var(--text-tertiary)">No one has reviewed a cell yet.</div>')
+    + `<div style="border-top:0.5px solid var(--border-light);margin-top:3px;padding:4px 8px;line-height:1.6"><label style="display:flex;align-items:center;gap:6px;cursor:pointer"><input type="radio" name="rqrbm" ${_rq.f.revByMode !== 'only' ? 'checked' : ''} onchange="_rqRevByMode('any')"> Reviewed by any of them</label><label style="display:flex;align-items:center;gap:6px;cursor:pointer" title="Cells that anyone else has also reviewed are left out"><input type="radio" name="rqrbm" ${_rq.f.revByMode === 'only' ? 'checked' : ''} onchange="_rqRevByMode('only')"> Reviewed only by them</label></div>`
+    + (sel.length ? `<div style="padding:3px 8px"><a href="#" onclick="event.preventDefault();_rqDdClear('revBy')" style="font-size:11px;color:#2563eb">Clear</a></div>` : '');
+  return _rqDdBtn('revBy', 'Reviewed by', sel.length, pop);
+}
+function _rqDdOpen(ev, key) { if (ev) ev.stopPropagation(); _rq.ddOpen = _rq.ddOpen === key ? '' : key; _rqRenderBar(_rq.ref); }
+function _rqDdClear(g) { _rq.f[g] = []; _rq.viewSel = ''; _rqRefresh(); _rqSaveSoon(); }
+function _rqRevByToggle(by) { const a = _rq.f.revBy, i = a.indexOf(by); if (i >= 0) a.splice(i, 1); else a.push(by); _rq.viewSel = ''; _rqRefresh(); _rqSaveSoon(); }
+function _rqRevByMode(m) { _rq.f.revByMode = m === 'only' ? 'only' : 'any'; _rq.viewSel = ''; _rqRefresh(); _rqSaveSoon(); }
+// E/F/R button: dims every cell that has no linked Exception, Finding or Recommendation. Its dropdown (shown while the
+// button is on) narrows that to the types that stay ticked. It drives the same filter as the E/F/R chips below.
+const _RQ_EFR = [['exception', 'Exception'], ['finding', 'Finding'], ['recommendation', 'Recommendation']];
+function _rqEfrTypes() { return _rq.f.item.filter(v => _RQ_EFR.some(t => t[0] === v)); }
+function _rqEfrOn() { return _rq.f.item.includes('any') || _rqEfrTypes().length > 0; }
+function _rqEfrControl() {
+  const on = _rqEfrOn(), ty = _rqEfrTypes(), all = ty.length === 0 || ty.length === 3;
+  const base = 'font-size:11px;padding:2px 11px;cursor:pointer;font-family:inherit;border:0.5px solid ' + (on ? '#1e40af' : 'var(--border)') + ';background:' + (on ? '#1e40af' : 'transparent') + ';color:' + (on ? '#fff' : 'var(--text-secondary)');
+  const pop = on && _rq.efrOpen ? `<div class="rq-efrpop" style="position:absolute;top:100%;left:0;margin-top:3px;z-index:9600;min-width:170px;background:var(--bg-primary);border:0.5px solid var(--border-strong);border-radius:8px;box-shadow:0 8px 24px rgba(0,0,0,.18);padding:6px 4px;font-size:11.5px;text-align:left">
+    ${_RQ_EFR.map(([v, l]) => `<label style="display:flex;align-items:center;gap:7px;padding:3px 8px;cursor:pointer"><input type="checkbox" ${all || ty.includes(v) ? 'checked' : ''} onchange="_rqEfrToggle('${v}')"> ${l}</label>`).join('')}</div>` : '';
+  return `<span class="rq-efrwrap" style="position:relative;display:inline-flex;margin-left:2px"><button type="button" onclick="_rqEfrPress()" title="Grey out every cell that has no linked Exception, Finding or Recommendation" style="${base};border-radius:8px ${on ? '0 0 8px' : '8px 8px 8px'}">E/F/R${on && !all ? ' (' + ty.length + ' of 3)' : ''}</button>${on ? `<button type="button" onclick="_rqEfrOpen(event)" title="Choose which types stay visible" style="${base};border-left:0.5px solid rgba(255,255,255,.45);border-radius:0 8px 8px 0;padding:2px 7px">▾</button>` : ''}${pop}</span>`;
+}
+function _rqEfrPress() { _rq.f.item = _rqEfrOn() ? [] : [..._RQ_EFR.map(t => t[0])]; _rq.efrOpen = false; _rq.viewSel = ''; _rqRefresh(); _rqSaveSoon(); }
+function _rqEfrOpen(ev) { if (ev) ev.stopPropagation(); _rq.efrOpen = !_rq.efrOpen; _rqRenderBar(_rq.ref); }
+function _rqEfrToggle(v) {
+  const cur = _rqEfrTypes(), set = new Set(cur.length ? cur : _RQ_EFR.map(t => t[0]));
+  if (set.has(v)) set.delete(v); else set.add(v);
+  _rq.f.item = [..._RQ_EFR.map(t => t[0]).filter(t => set.has(t))]; // none left = the button turns off
+  if (!_rq.f.item.length) _rq.efrOpen = false;
+  _rq.viewSel = ''; _rqRefresh(); _rqSaveSoon();
 }
 function _rqRvOpen(ev) { if (ev) ev.stopPropagation(); _rq.rvOpen = !_rq.rvOpen; _rqRenderBar(_rq.ref); }
 function _rqRvToggle(by) { const i = _rq.rvOff.indexOf(by); if (i >= 0) _rq.rvOff.splice(i, 1); else _rq.rvOff.push(by); _rqRefresh(); _rqSaveSoon(); }
 function _rqRvAll(on) { _rq.rvOff = on ? [] : _rqReviewers(_rq.ref).map(u => u.by); _rqRefresh(); _rqSaveSoon(); }
-document.addEventListener('click', e => { if (_rq.rvOpen && !(e.target.closest && e.target.closest('.rq-rvwrap'))) { _rq.rvOpen = false; try { _rqRenderBar(_rq.ref); } catch (x) {} } });
+document.addEventListener('click', e => {
+  const t = e.target.closest ? e.target : null;
+  const a = _rq.rvOpen && !(t && t.closest('.rq-rvwrap')), b = _rq.efrOpen && !(t && t.closest('.rq-efrwrap')), c = _rq.ddOpen && !(t && t.closest('.rq-ddwrap'));
+  if (a) _rq.rvOpen = false; if (b) _rq.efrOpen = false; if (c) _rq.ddOpen = '';
+  if (a || b || c) { try { _rqRenderBar(_rq.ref); } catch (x) {} }
+});
 function _rqSetReviews(ref, rows) {
   const m = {}; (rows || []).forEach(r => { (m[_rqKey(r.ai, r.fi)] = m[_rqKey(r.ai, r.fi)] || []).push({ by: r.by, byName: r.byName, at: r.at }); }); _cellReviews[ref] = m;
 }
@@ -14753,7 +14825,7 @@ async function _rqLoad(ref) {
       if (st && typeof st === 'object') {
         _rq.f = Object.assign(_rqNoF(), st.f || {});
         _rq.order = st.order === 'col' ? 'col' : 'row'; _rq.follow = st.follow !== false; _rq.rvOff = Array.isArray(st.rvOff) ? st.rvOff.filter(x => typeof x === 'string').slice(0, 200) : []; _rq.dock = st.dock !== false;
-        _rq.mode = ['cells', 'items', 'comments'].includes(st.mode) ? st.mode : 'cells'; _rq.curItem = st.curItem || null;
+        _rq.mode = ['cells', 'comments'].includes(st.mode) ? st.mode : 'cells'; _rq.curItem = st.curItem || null;
         _rq.views = Array.isArray(st.views) ? st.views.filter(v => v && v.name && v.f).slice(0, 30) : [];
         if (st.cell && Number.isInteger(st.cell.ai) && Number.isInteger(st.cell.fi) && !_selectedGridCell) _selectedGridCell = { ref, attributeIndex: st.cell.ai, sampleRowIndex: st.cell.fi };
       }
@@ -15433,7 +15505,7 @@ function _openPopoverForCell(ref, ai, fi) {
   }
   const aiResult = match ? match.result : null;
   const overrideRow = _findOverrideFor(ref, ai, fi);
-  const result = overrideRow?.override_result || aiResult;
+  const result = _ovRes(overrideRow, aiResult);
   if (result) {
     _openAttrResultsModal(ref, ai, attrLabel, attr.title, fi);
   } else {
@@ -17765,9 +17837,11 @@ function openReviewNotesGrid() {
 function _newChangeSetId() { return 'cs_' + Date.now().toString(36) + '_' + Math.random().toString(36).slice(2, 6); }
 function _cellEffective(ref, ai, fi) {
   const row = (_attrSampleResultsCache[ref] || []).find(r => Number(r.attribute_index) === ai && Number(r.sample_row_index) === fi);
-  return { result: (row && (row.override_result || row.ai_result)) || null, note: (row && (row.override_note != null && row.override_note !== '' ? row.override_note : row.ai_note)) || '', ai: (row && row.ai_note) || '' };
+  return { result: _ovRes(row, row && row.ai_result), note: (row && (row.override_note != null && row.override_note !== '' ? row.override_note : row.ai_note)) || '', ai: (row && row.ai_note) || '' };
 }
-const _resWord = r => r === 'pass' ? 'Pass' : r === 'fail' ? 'Fail' : (r ? String(r) : 'blank');
+const _resWord = r => r === 'pass' ? 'Pass' : r === 'fail' ? 'Fail' : (r && r !== 'none' ? String(r) : 'blank');
+// A reviewer can force a cell to "No Result": stored as the override value 'none', it hides the system's own Pass/Fail and the cell reads as blank.
+function _ovRes(row, sys) { const o = row && row.override_result; return o === 'none' ? null : (o || sys || null); }
 // Adds (or, if this cell already has a note from the same change set, extends) a system change note.
 function _addChangeNote(ref, ai, fi, sentence, csId, size, flags) {
   const list = _cellNotesFor(ref, ai, fi);
@@ -29801,7 +29875,7 @@ function _openOverridePopup(overlay, tickEl, opts) {
     'border:1.5px solid rgba(180,170,100,0.7);border-radius:6px;' +
     'box-shadow:0 4px 16px rgba(0,0,0,0.25);width:260px;font-family:inherit;font-size:11px';
 
-  let selected = row?.override_result || aiResult;
+  let selected = _ovRes(row, aiResult);
   const startedAs = selected; // the result when the popup opened
 
   function render() {
@@ -29897,6 +29971,7 @@ async function _postOverrideCore(ref, ai, fi, overrideResult, overrideNote, over
   // here once, rather than only at each caller, means no future override
   // entry point can accidentally bypass the lock.
   if (!_guardWpEdit(ref)) return null;
+  if (overrideResult === 'none') { const _r0 = _findOverrideFor(ref, ai, fi), _m0 = _cellMatch(ref, ai, fi); if (!((_r0 && _r0.ai_result) || (_m0 && _m0.result))) overrideResult = null; } // nothing from the system to blank out
   try {
     const res = await fetch('/api/workpapers/' + encodeURIComponent(ref) + '/attribute-sample-results/override', {
       method: 'POST', headers: { 'Content-Type': 'application/json' },
@@ -29964,13 +30039,13 @@ async function _postOverrideCore(ref, ai, fi, overrideResult, overrideNote, over
     // change set (opts.csId / opts.csSize); opts.prev is the state captured BEFORE the caller touched its own copy of the
     // result; opts.noNote is for housekeeping writes (grid creation / reset).
     try { // a reviewed mark no longer stands once the cell's pass/fail changes
-      const _p0 = (opts && opts.prev) ? opts.prev.result : (previousOverrideResult || aiResult || null), _n0 = overrideResult || aiResult || null;
+      const _p0 = (opts && opts.prev) ? opts.prev.result : _ovRes({ override_result: previousOverrideResult }, aiResult), _n0 = _ovRes({ override_result: overrideResult }, aiResult);
       if (_p0 && _p0 !== _n0) _rqUnmarkOnChange(ref, ai, fi);
     } catch (e) {}
     if (!(opts && opts.noNote)) {
       try {
-        const prev = (opts && opts.prev) || { result: previousOverrideResult || aiResult || null, source: previousOverrideResult ? 'reviewer' : (aiResult ? 'ai' : null) };
-        const nowRes = overrideResult || aiResult || null;
+        const prev = (opts && opts.prev) || { result: _ovRes({ override_result: previousOverrideResult }, aiResult), source: previousOverrideResult ? 'reviewer' : (aiResult ? 'ai' : null) };
+        const nowRes = _ovRes({ override_result: overrideResult }, aiResult);
         if (prev.result && prev.result !== nowRes) { // a cell with no prior result gets no comment
           const who = src => src === 'ai' ? 'system generated' : 'set by reviewer';
           let sentence;
@@ -30305,7 +30380,7 @@ async function _checkFileSyncStatus(ref, entry) {
       // color; see _resultFromAnnotColor's own comment for why ff/bi2
       // can't offer this).
       if (result !== undefined && result !== null) {
-        const expectedResult = saved?.override_result || saved?.ai_result || match.result || null;
+        const expectedResult = _ovRes(saved, saved?.ai_result || match.result);
         if (expectedResult && result !== expectedResult) {
           diffs.push({ kind: 'result', ai, fi, attrLabel, currentPdfResult: result, expectedResult });
         }
@@ -30370,7 +30445,7 @@ async function _applySyncResolution(ref, d, finalValue) {
     const currentNote = saved?.override_note || saved?.ai_note || '';
     await _postOverride(ref, d.ai, d.fi, finalValue, currentNote);
   } else {
-    const currentResult = saved?.override_result || saved?.ai_result || 'pass';
+    const currentResult = _ovRes(saved, saved?.ai_result) || 'pass';
     await _postOverride(ref, d.ai, d.fi, currentResult, finalValue);
   }
   renderAnalysisResultsGrid(ref);
@@ -30417,7 +30492,7 @@ async function _reconcileCollect(ref) {
       cellsHere.forEach(({ ai, attr, match }) => {
         const saved = _findOverrideFor(ref, ai, fi);
         const grid = {
-          result: saved?.override_result || saved?.ai_result || match.result || null,
+          result: _ovRes(saved, saved?.ai_result || match.result),
           note: (saved?.override_note || saved?.ai_note || match.note || '').trim(),
           ref: gridRefByCell[`${fi}-${ai}`] || '',
         };
@@ -31530,7 +31605,7 @@ function placeInteractiveAnnotations(fileResult, attributes, exMap, fi, currentF
     // carries it, and the override popup always shows it — this only
     // decides which one the tick itself displays.
     const overrideRow = ref ? _findOverrideFor(ref, ai, fi) : null;
-    const result = overrideRow?.override_result || aiResult;
+    const result = _ovRes(overrideRow, aiResult);
     const sym    = TICK_SYMS[result] || '–';
     const col    = TICK_COLS[result] || '#6b7280';
     const bg     = TICK_BG[result]  || 'rgba(107,114,128,0.1)';
@@ -31717,7 +31792,7 @@ function placeLegendOverlay(fileResult, attributes, exMap, fi, ref) {
     // same lookup so this box can never show something the matrix
     // itself already contradicts.
     const overrideRow = ref ? _findOverrideFor(ref, ai, fi) : null;
-    const result  = overrideRow?.override_result || aiResult;
+    const result  = _ovRes(overrideRow, aiResult);
     const tick    = TICK_SYMS[result] || '–';
     const exRef   = exMap[`${fi}-${ai}`] ? ' [' + exMap[`${fi}-${ai}`] + ']' : '';
     // Real, new, per explicit request — "OVR" -> "Override", shown only
@@ -38470,7 +38545,7 @@ function _expMatch(fileResult, attr) {
 // original AI output. `ai` is the index among the attributes that have a title; -1 when unknown.
 function _expCell(ref, ai, fi, match) {
   const row = ai >= 0 ? (typeof _findOverrideFor === 'function' ? _findOverrideFor(ref, ai, fi) : null) : null;
-  const result = (row && row.override_result) || (match && match.result) || null;
+  const result = _ovRes(row, match && match.result);
   const note = (row && row.override_note) ? row.override_note : ((match && match.note) || '');
   return { result, note, changed: !!(row && row.override_result && match && row.override_result !== match.result), aiResult: match ? match.result : null };
 }
@@ -38931,7 +39006,7 @@ async function _openNewAnnotationsPrompt(ref) {
       try {
         const saved = _findOverrideFor(ref, ai, fi), match = _cellMatch(ref, ai, fi);
         if (!match) { msg.textContent = 'That attribute has no result for this sample.'; add.disabled = keep.disabled = sSel.disabled = aSel.disabled = false; return; }
-        const curRes = saved?.override_result || saved?.ai_result || match.result || 'pass';
+        const curRes = _ovRes(saved, saved?.ai_result || match.result) || 'pass';
         const curNote = (saved?.override_note || saved?.ai_note || match.note || '').trim();
         const text = ((a.parsed ? a.parsed.rest : a.text) || '').trim() || `(annotation without text, page ${a.page})`;
         await _postOverride(ref, ai, fi, curRes, curNote ? curNote + ' ' + text : text);
@@ -45667,9 +45742,10 @@ function _openAttrResultsModal(ref, attributeIndex, attrRefLabel, attrTitle, onl
     // ticks for the same samples. Falls back to findMatchForSample(fi)'s
     // own real, live result, the same source of truth the rest of the
     // app already trusts.
-    const savedEffective = saved?.override_result || saved?.ai_result || findMatchForSample(fi)?.result;
+    const savedEffective = _ovRes(saved, saved?.ai_result || findMatchForSample(fi)?.result), savedNone = !!(saved && saved.override_result === 'none');
     const change = pending[fi];
-    const effective = change ? change.result : savedEffective;
+    const noneSel = change ? change.result === 'none' : savedNone;
+    const effective = change ? (change.result === 'none' ? null : change.result) : savedEffective;
     const isExpanded = expanded.has(fi);
     const isPending = !!change;
 
@@ -45731,7 +45807,7 @@ function _openAttrResultsModal(ref, attributeIndex, attrRefLabel, attrTitle, onl
       const body = document.createElement('div');
       body.style.cssText = 'padding:0 14px 12px 38px';
       body.className = 'wf-row-body';
-      const selected = effective;
+      const selected = effective, curSel = noneSel ? 'none' : (selected || savedEffective || 'pass');
       // Stored/pending note form: '' means "system generated" (the AI's own
       // explanation is shown, never copied into the override). Any
       // auto-prepended "Evidenced by:" line is stripped so it is not
@@ -45812,8 +45888,9 @@ function _openAttrResultsModal(ref, attributeIndex, attrRefLabel, attrTitle, onl
       // staged right now.
       // Also shown whenever the user changes the cell's current result in this window, whoever set that result before
       // (the AI, or an earlier override, or a person who entered it by hand).
-      const isChangingValue = !!(savedEffective && effective && effective !== savedEffective);
-      const isActuallyOverridingAi = !!((aiOriginalResult && effective && effective !== aiOriginalResult) || isChangingValue);
+      const effRat = noneSel ? 'none' : effective;
+      const isChangingValue = !!(savedEffective && effRat && effRat !== savedEffective);
+      const isActuallyOverridingAi = !!((aiOriginalResult && effRat && effRat !== aiOriginalResult) || isChangingValue);
       // Real, new, per explicit request — since the copy above no longer
       // says "override the AI's result," this notes explicitly whether
       // the currently-selected Pass/Fail came from a person or from
@@ -45867,7 +45944,7 @@ function _openAttrResultsModal(ref, attributeIndex, attrRefLabel, attrTitle, onl
       // already evidence on file (a prior manual entry, or an override
       // that already recorded some) — existing content is never hidden
       // from view without the user's own action.
-      const _resultChanged = !!(isPending && change.result !== savedEffective);
+      const _resultChanged = !!(isPending && (change.result === 'none' ? !savedNone : (savedNone || change.result !== savedEffective)));
       const _noteChanged = !!(isPending && change.note !== (savedNoteClean === aiNote ? '' : savedNoteClean));
       const noteFieldHtml = `
         <div class="wf-note-wrap" style="position:relative;margin-bottom:6px">
@@ -45904,6 +45981,9 @@ function _openAttrResultsModal(ref, attributeIndex, attrRefLabel, attrTitle, onl
           <button class="attr-modal-fail" style="flex:1;padding:4px 0;border-radius:4px;cursor:pointer;font-weight:700;
             border:${_resultChanged && selected === 'fail' ? '2px solid #f97316' : '1px solid ' + (selected === 'fail' ? '#dc2626' : 'rgba(0,0,0,0.15)')};
             background:${selected === 'fail' ? 'rgba(220,38,38,0.15)' : '#fff'};color:#dc2626">Fail</button>
+          <button class="attr-modal-none" title="Force this cell to show no result, even if the system generated one" style="flex:1;padding:4px 0;border-radius:4px;cursor:pointer;font-weight:700;
+            border:${_resultChanged && noneSel ? '2px solid #f97316' : '1px solid ' + (noneSel ? '#6b7280' : 'rgba(0,0,0,0.15)')};
+            background:${noneSel ? 'rgba(107,114,128,0.18)' : '#fff'};color:#6b7280">No Result</button>
         </div>
         ${sourceLabelHtml}
         ${noteFieldHtml}
@@ -45934,7 +46014,7 @@ function _openAttrResultsModal(ref, attributeIndex, attrRefLabel, attrTitle, onl
         // rather than leaving a no-op "change" queued. A rationale with
         // no other change still counts as a real pending change, since
         // it's meant to be captured even on a note-only edit.
-        if (result === savedEffective && note === (savedNoteClean === aiNote ? '' : savedNoteClean) && evidenceUnchanged && !effRationale) {
+        if ((result === 'none' ? savedNone : (!savedNone && result === savedEffective)) && note === (savedNoteClean === aiNote ? '' : savedNoteClean) && evidenceUnchanged && !effRationale) {
           delete pending[fi];
         } else {
           pending[fi] = { result, note, evidence: eff, rationale: effRationale };
@@ -45943,9 +46023,10 @@ function _openAttrResultsModal(ref, attributeIndex, attrRefLabel, attrTitle, onl
       };
       body.querySelector('.attr-modal-pass').onclick = () => setPending('pass', noteVal);
       body.querySelector('.attr-modal-fail').onclick = () => setPending('fail', noteVal);
+      body.querySelector('.attr-modal-none').onclick = () => setPending('none', noteVal);
       // Text equal to the system explanation is stored as '' (not edited).
       const normNote = v => (String(v || '').trim() === aiNote ? '' : String(v || '').trim());
-      body.querySelector('.attr-modal-note').addEventListener('change', ev => setPending(selected || savedEffective || 'pass', normNote(ev.target.value)));
+      body.querySelector('.attr-modal-note').addEventListener('change', ev => setPending(curSel, normNote(ev.target.value)));
       body.querySelector('.wf-link-item')?.addEventListener('click', () => _openLinkToItemModal(ref, [{ a: attributeIndex, s: Number(fi) }], () => renderList(), { mode: 'new', desc: (body.querySelector('.attr-modal-note')?.value || '').trim() }));
       body.querySelector('.wf-link-existing')?.addEventListener('click', () => _linkCellsToExisting(ref, [{ a: attributeIndex, s: Number(fi) }], () => renderList()));
       body.querySelectorAll('.wf-open-item').forEach(el => {
@@ -45987,10 +46068,10 @@ function _openAttrResultsModal(ref, attributeIndex, attrRefLabel, attrTitle, onl
         });
         _eye.addEventListener('mouseleave', () => _sampleEyeHide());
       }
-      body.querySelector('.attr-modal-revert-note')?.addEventListener('click', () => setPending(selected || savedEffective || 'pass', ''));
-      body.querySelector('.attr-modal-rationale')?.addEventListener('change', () => setPending(selected || savedEffective || 'pass', normNote(body.querySelector('.attr-modal-note').value)));
+      body.querySelector('.attr-modal-revert-note')?.addEventListener('click', () => setPending(curSel, ''));
+      body.querySelector('.attr-modal-rationale')?.addEventListener('change', () => setPending(curSel, normNote(body.querySelector('.attr-modal-note').value)));
       ['attr-modal-evidence-file', 'attr-modal-evidence-page', 'attr-modal-evidence-section', 'attr-modal-evidence-para'].forEach(cls => {
-        body.querySelector('.' + cls)?.addEventListener('change', () => setPending(selected || savedEffective || 'pass', noteVal));
+        body.querySelector('.' + cls)?.addEventListener('change', () => setPending(curSel, noteVal));
       });
       if (body.querySelector('.attr-modal-open-pdf')) body.querySelector('.attr-modal-open-pdf').onclick = () => {
         const file = body.querySelector('.attr-modal-evidence-file')?.value;
@@ -45999,7 +46080,7 @@ function _openAttrResultsModal(ref, attributeIndex, attrRefLabel, attrTitle, onl
       };
       if (body.querySelector('.attr-modal-place-tick')) body.querySelector('.attr-modal-place-tick').onclick = async () => {
         const btn = body.querySelector('.attr-modal-place-tick');
-        const r = selected || savedEffective || 'pass';
+        const r = curSel === 'none' ? (savedEffective || 'pass') : curSel;
         const evidence = readEvidence();
         const rationaleVal2 = body.querySelector('.attr-modal-rationale')?.value || '';
         if (r === 'pass' && !(await _confirmFailToPass(ref, [{ ai: attributeIndex, fi: Number(fi), target: 'pass' }]))) return;
