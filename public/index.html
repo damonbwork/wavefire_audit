@@ -45673,6 +45673,47 @@ function _noteWithEvidence(note, evidence) {
 // row (auto-expanded) rather than the full sampleRows list; omitting it
 // (undefined) keeps the original all-samples behavior for any future
 // caller that still wants that view.
+// ── Single Cell window: hover (or click to pin) the sample number or the attribute reference to see that whole row ──
+function _scTable(headers, values) {
+  const th = 'padding:5px 10px;font-size:10px;font-weight:700;text-transform:uppercase;letter-spacing:0.4px;color:var(--text-tertiary);background:#eef2f7;border:1px solid #94a3b8;text-align:left;white-space:nowrap;vertical-align:bottom';
+  const td = 'padding:6px 10px;font-size:12px;color:var(--text-primary);border:1px solid #94a3b8;vertical-align:top;max-width:280px;min-width:60px;white-space:pre-wrap;word-break:break-word';
+  return `<table style="border-collapse:collapse"><thead><tr>${headers.map(h => `<th style="${th}">${escHtml(h)}</th>`).join('')}</tr></thead><tbody><tr>${values.map(v => `<td style="${td}">${escHtml(v === undefined || v === null ? '' : String(v))}</td>`).join('')}</tr></tbody></table>`;
+}
+function _scRowHtml(kind, ref, fi, ai) {
+  if (kind === 's') {
+    const cols = (_daSampleDataFor(ref).columns || []), fr = (_wpAnalysisResults[ref] || [])[fi];
+    const cells = fr ? (fr.sampleRowCells || {}) : (((_daSampleDataFor(ref).rows || [])[fi] || {}).cells || {});
+    return `<div style="font-size:11px;font-weight:600;color:var(--text-secondary);margin-bottom:5px">Sample ${fi + 1} — sample data row</div>` + _scTable(['Sample #'].concat(cols.map(c => c.title || '(untitled column)')), [fi + 1].concat(cols.map(c => cells[c.id])));
+  }
+  const a = (wpTestAttributes[ref] || []).filter(x => x.title)[ai] || {};
+  return `<div style="font-size:11px;font-weight:600;color:var(--text-secondary);margin-bottom:5px">Attribute ${escHtml(a.attrRef || a.num || String(ai + 1))} — test attribute row</div>`
+    + _scTable(['#', 'Ref', 'Title', 'Description', 'Additional Information', 'Success Criteria', 'Failure Criteria'], [a.num, a.attrRef, a.title, a.desc, a.additionalInfo, a.successCriteria, a.failureCriteria]);
+}
+let _scPin = null;
+function _scClosePop() { document.getElementById('sc-hover-pop')?.remove(); _scPin = null; }
+function _scShowPop(el, kind, ref, fi, ai, pin) {
+  document.getElementById('sc-hover-pop')?.remove();
+  const pop = document.createElement('div'); pop.id = 'sc-hover-pop';
+  pop.style.cssText = 'position:fixed;z-index:10200;max-width:min(92vw,1100px);max-height:60vh;overflow:auto;background:var(--bg-primary);border:0.5px solid var(--border);border-radius:8px;box-shadow:0 10px 30px rgba(0,0,0,0.28);padding:10px 12px;color:var(--text-primary);font-weight:400;text-transform:none;letter-spacing:0';
+  pop.innerHTML = _scRowHtml(kind, ref, fi, ai);
+  pop.onmousedown = e => e.stopPropagation();
+  document.body.appendChild(pop);
+  const r = el.getBoundingClientRect(), w = pop.offsetWidth;
+  pop.style.left = Math.max(8, Math.min(r.left, window.innerWidth - w - 8)) + 'px';
+  pop.style.top = Math.min(r.bottom + 6, window.innerHeight - pop.offsetHeight - 8) + 'px';
+  _scPin = pin ? el : null;
+}
+function _scWireHovers(modal, ref, fi, ai) {
+  modal.querySelectorAll('.sc-hv').forEach(el => {
+    const kind = el.dataset.k;
+    el.onmousedown = e => e.stopPropagation(); // the header drags the window; these are not a drag handle
+    el.onmouseenter = () => { if (!_scPin) _scShowPop(el, kind, ref, fi, ai, false); };
+    el.onmouseleave = () => { if (!_scPin) document.getElementById('sc-hover-pop')?.remove(); };
+    el.onclick = e => { e.stopPropagation(); _scShowPop(el, kind, ref, fi, ai, true); };
+  });
+}
+// A click anywhere else closes a pinned hover.
+document.addEventListener('click', e => { if (_scPin && !e.target.closest('#sc-hover-pop')) _scClosePop(); });
 function _openAttrResultsModal(ref, attributeIndex, attrRefLabel, attrTitle, onlySampleRowIndex) {
   document.querySelectorAll('.attr-results-modal-overlay').forEach(el => el.remove());
 
@@ -46184,8 +46225,11 @@ function _openAttrResultsModal(ref, attributeIndex, attrRefLabel, attrTitle, onl
 
   modal.innerHTML = `
     <div style="background:var(--wf-navy);color:#fff;padding:14px 18px;border-radius:var(--radius-lg) var(--radius-lg) 0 0;flex-shrink:0">
-      <div style="font-size:14px;font-weight:600">${escHtml(attrRefLabel)}. ${escHtml(attrTitle)}</div>
-      ${onlySampleRowIndex != null ? '' : `<div style="font-size:11px;opacity:0.75;margin-top:2px">Results across all samples</div>`}
+      ${onlySampleRowIndex != null
+        ? `<div style="font-size:14px;font-weight:600">Single cell update: <span class="sc-hv" data-k="s" title="Hover for the full sample row, click to keep it open" style="cursor:pointer;border-bottom:1px dotted rgba(255,255,255,0.7)">Sample ${onlySampleRowIndex + 1}</span> · <span class="sc-hv" data-k="a" title="Hover for the full attribute row, click to keep it open" style="cursor:pointer;border-bottom:1px dotted rgba(255,255,255,0.7)">${escHtml(attrRefLabel)}</span></div>
+           <div style="font-size:11px;opacity:0.75;margin-top:2px">${escHtml(attrTitle)}</div>`
+        : `<div style="font-size:14px;font-weight:600">${escHtml(attrRefLabel)}. ${escHtml(attrTitle)}</div>
+           <div style="font-size:11px;opacity:0.75;margin-top:2px">Results across all samples</div>`}
     </div>
     ${onlySampleRowIndex != null ? `<div style="padding:10px 18px 0;flex-shrink:0">
       <div style="font-size:14px;font-weight:700;color:var(--text-primary);display:flex;align-items:center;gap:6px">
@@ -46200,6 +46244,7 @@ function _openAttrResultsModal(ref, attributeIndex, attrRefLabel, attrTitle, onl
     </div>
   `;
   modal.querySelector('.attr-results-modal-cancel').onclick = closeModal;
+  if (onlySampleRowIndex != null) _scWireHovers(modal, ref, onlySampleRowIndex, attributeIndex);
   (function wireDragResize() {
     if (onlySampleRowIndex == null) return;
     const head = modal.firstElementChild;
