@@ -16690,9 +16690,19 @@ function _rnScheduleSave(ref) {
   _rnTimers[ref] = setTimeout(() => _rnFlush(ref), 700);
   setTimeout(() => { try { _wsNotifyChanged(); } catch (e) {} }, 1800);
 }
+// A visible warning when review notes cannot be saved or loaded (before, this only went to the browser console).
+function _rnWarn(msg) {
+  let el = document.getElementById('rn-save-warn');
+  if (!msg) { if (el) el.remove(); return; }
+  if (!el) { el = document.createElement('div'); el.id = 'rn-save-warn'; el.style.cssText = 'position:fixed;left:50%;bottom:16px;transform:translateX(-50%);z-index:100500;background:#7c2d12;color:#fff;padding:9px 16px;border-radius:8px;font-size:12px;box-shadow:0 6px 20px rgba(0,0,0,0.3);max-width:80vw'; document.body.appendChild(el); }
+  el.textContent = msg;
+}
+function _rnRetrySoon(ref) { if (_rnTimers[ref] === undefined) _rnTimers[ref] = setTimeout(() => _rnFlush(ref), 15000); }
 async function _rnFlush(ref, keepalive) {
   clearTimeout(_rnTimers[ref]); delete _rnTimers[ref];
-  if (!_rnSaved[ref]) return; // never loaded from the server — don't risk saving against an unknown baseline
+  // If the notes were never loaded from the server (the load failed), send only what is here, as new or changed notes and
+  // never as deletions, rather than silently saving nothing.
+  if (!_rnSaved[ref]) _rnSaved[ref] = {};
   const snap = _rnSnapshot(ref), saved = _rnSaved[ref];
   const upserts = Object.keys(snap).filter(k => saved[k] !== snap[k].json).map(k => ({ scope: snap[k].scope, scopeKey: snap[k].scopeKey, position: snap[k].position, note: snap[k].note }));
   const deletes = Object.keys(saved).filter(k => !snap[k]).map(k => { const [scope, scopeKey, ...rest] = k.split('|'); return { scope, scopeKey, noteId: rest.join('|') }; });
@@ -16702,19 +16712,20 @@ async function _rnFlush(ref, keepalive) {
       method: 'PUT', headers: { 'Content-Type': 'application/json' }, keepalive: !!keepalive,
       body: JSON.stringify({ upserts, deletes }),
     });
-    if (!res.ok) { console.warn('[Review notes] save returned', res.status); return; }
+    if (!res.ok) { console.warn('[Review notes] save returned', res.status); _rnWarn('Review notes could not be saved (server error ' + res.status + '). What you typed is still on screen; it will retry.'); _rnRetrySoon(ref); return; }
+    _rnWarn(null);
     // Record exactly what was sent (not the live state, which may have moved on while the request was in flight)
     upserts.forEach(u => { saved[u.scope + '|' + u.scopeKey + '|' + u.note.id] = JSON.stringify(u.note); });
     deletes.forEach(d => { delete saved[d.scope + '|' + d.scopeKey + '|' + d.noteId]; });
     if (_rnTimers[ref] === undefined && Object.keys(_rnSnapshot(ref)).some(k => saved[k] !== _rnSnapshot(ref)[k].json)) _rnScheduleSave(ref);
-  } catch (e) { console.warn('[Review notes] save failed:', e.message); }
+  } catch (e) { console.warn('[Review notes] save failed:', e.message); _rnWarn('Review notes could not be saved (' + e.message + '). What you typed is still on screen; it will retry.'); _rnRetrySoon(ref); }
 }
 async function loadReviewNotesFromDB(ref) {
   if (!ref || _rnTimers[ref]) return; // unsaved local changes pending — keep them
   _rnLoading[ref] = true;
   try {
     const res = await fetch('/api/workpapers/' + encodeURIComponent(ref) + '/review-notes');
-    if (!res.ok) { console.warn('[Review notes] load returned', res.status); return; }
+    if (!res.ok) { console.warn('[Review notes] load returned', res.status); _rnWarn('Saved review notes could not be loaded (server error ' + res.status + ').'); return; }
     const data = await res.json();
     const clean = list => list.map(n => { const c = Object.assign({}, n); delete c._createdBy; c.responses = c.responses || []; c.attachments = c.attachments || []; return c; });
     reviewNotes[ref] = {}; cellReviewNotes[ref] = {};
@@ -18081,7 +18092,7 @@ function _renderCellNotesSection(ref, ai, fi, containerEl, opts) {
             ${clearedFooter}
           </div>
         </div>
-        <textarea data-cell-rn-text="${note.id}" placeholder="Enter a review note…" style="width:100%;margin-top:6px;min-height:44px;box-sizing:border-box;font-size:11px;font-family:inherit;border:1px solid rgba(0,0,0,0.15);border-radius:4px;padding:5px 7px;resize:vertical">${escHtml(note.text)}</textarea>
+        <textarea data-cell-rn-text="${note.id}" placeholder="Enter a review note… (Enter records it, Shift+Enter starts a new line)" style="width:100%;margin-top:6px;min-height:44px;box-sizing:border-box;font-size:11px;font-family:inherit;border:1px solid rgba(0,0,0,0.15);border-radius:4px;padding:5px 7px;resize:vertical">${escHtml(note.text)}</textarea>
         ${_rnAttachmentsHtml(ref, note.attachments)}
         ${_cellRnAttachToolbarHtml(ref, note.id, null)}
         <div style="margin-top:4px">${responsesHtml}</div>
@@ -18162,6 +18173,18 @@ function _renderCellNotesSection(ref, ai, fi, containerEl, opts) {
     el.addEventListener('change', () => {
       const note = _cellFindNote(ref, ai, fi, el.dataset.cellRnText);
       if (note) { note.text = el.value; rerender(); }
+    });
+    // Save while typing, not only when the box loses focus: closing the window, pressing Esc or moving to another cell
+    // removes a focused box without a "change", which used to drop the text.
+    el.addEventListener('input', () => {
+      const note = _cellFindNote(ref, ai, fi, el.dataset.cellRnText);
+      if (!note) return;
+      note.text = el.value;
+      clearTimeout(_rnTimers[ref]); _rnTimers[ref] = setTimeout(() => _rnFlush(ref), 700);
+    });
+    // Enter records the note (leaving the box); Shift+Enter starts a new line.
+    el.addEventListener('keydown', e => {
+      if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); e.stopPropagation(); el.blur(); }
     });
   });
   containerEl.querySelectorAll('[data-cell-rn-respond]').forEach(el => {
