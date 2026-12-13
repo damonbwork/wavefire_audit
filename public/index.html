@@ -17020,6 +17020,33 @@ function _mkSetTool(t) {
   if (body) body.style.cursor = _mkTool ? 'crosshair' : '';
 }
 document.addEventListener('keydown', e => { if (e.key === 'Escape' && _mkTool) _mkSetTool(null); });
+// Escape does what Cancel does on whichever window is on top. Windows that handle Escape themselves (they call
+// preventDefault) are left alone, as are the Reviewer Workspace's embedded windows and screens with no Cancel/Close button.
+document.addEventListener('keydown', e => {
+  if (e.key !== 'Escape' || e.defaultPrevented || e.isComposing) return;
+  try {
+    const vw = window.innerWidth, vh = window.innerHeight;
+    let best = null, bestZ = -1;
+    document.querySelectorAll('body > *, [class*="overlay"], [class*="modal"], [id*="overlay"], [id*="modal"]').forEach(el => {
+      if (el.id === 'rq-ws' || el.classList.contains('ws-embed') || el.closest('.ws-embed') || el.id === 'sc-hover-pop') return;
+      const cs = getComputedStyle(el);
+      if (cs.position !== 'fixed' || cs.display === 'none' || cs.visibility === 'hidden') return;
+      const r = el.getBoundingClientRect();
+      if (r.width < vw * 0.9 || r.height < vh * 0.9) return; // a window's dimmed backdrop covers the screen
+      const z = parseInt(cs.zIndex, 10) || 0;
+      if (z >= bestZ) { best = el; bestZ = z; }
+    });
+    if (!best) return;
+    const vis = b => b.offsetParent !== null || getComputedStyle(b).position === 'fixed';
+    const btns = [...best.querySelectorAll('button, [role="button"]')].filter(vis);
+    const txt = b => (b.innerText || b.textContent || '').trim().toLowerCase();
+    const pick = btns.find(b => txt(b) === 'cancel') || btns.find(b => txt(b) === 'close')
+      || btns.find(b => /^(close|cancel)\b/i.test((b.getAttribute('title') || b.getAttribute('aria-label') || '')));
+    if (!pick) return;
+    e.preventDefault(); e.stopPropagation();
+    pick.click();
+  } catch (err) { console.warn('[Escape]', err.message); }
+});
 document.addEventListener('mousedown', e => {
   if (!_mkTool || e.button !== 0) return;
   const body = document.getElementById('file-preview-body'), ov = document.getElementById('pdf-ann-overlay');
