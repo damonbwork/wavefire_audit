@@ -1939,6 +1939,24 @@ async function initDB() {
             updated_at    TIMESTAMPTZ DEFAULT NOW(),
             PRIMARY KEY (tenant_id, workpaper_ref, user_key)
           );
+          -- Guided workpaper import: one row per import conversation. state = confirmed elements, chat = the
+          -- conversation, source = text extracted from the uploaded files (the files themselves stay in the browser).
+          CREATE TABLE IF NOT EXISTS import_sessions (
+            tenant_id   TEXT NOT NULL,
+            id          TEXT NOT NULL,
+            audit_name  TEXT DEFAULT '',
+            created_by  TEXT DEFAULT '',
+            title       TEXT DEFAULT '',
+            mode        TEXT DEFAULT '',
+            status      TEXT DEFAULT 'open',
+            draft_ref   TEXT DEFAULT '',
+            state       JSONB,
+            chat        JSONB,
+            source      JSONB,
+            created_at  TIMESTAMPTZ DEFAULT NOW(),
+            updated_at  TIMESTAMPTZ DEFAULT NOW(),
+            PRIMARY KEY (tenant_id, id)
+          );
         `);
         await pool.query(`CREATE INDEX IF NOT EXISTS idx_sample_files_version_of ON sample_files (tenant_id, ref, version_of) WHERE version_of IS NOT NULL`);
         // What each generated annotated PDF was last built from, so a stale one can be spotted and rebuilt.
@@ -2886,6 +2904,8 @@ async function ensureTemplateUsedColumn() {
   if (!pool) return;
   try {
     await pool.query(`ALTER TABLE workpapers ADD COLUMN IF NOT EXISTS template_used TEXT DEFAULT NULL`);
+    // The guided import that produced this workpaper (blank for every other workpaper); lets an unfinished import draft be told apart.
+    await pool.query(`ALTER TABLE workpapers ADD COLUMN IF NOT EXISTS import_session_id TEXT DEFAULT ''`);
     console.log('DB: workpapers.template_used column confirmed ready (standalone check)');
   } catch (err) {
     console.error('DB: standalone template_used check FAILED:', err.message, err.code);
@@ -3285,7 +3305,7 @@ app.use((req, res, next) => {
 // a chance to run, silently defeating it. This skip is what makes the
 // route-level override in each handler actually work.
 app.use(function(req, res, next) {
-  if (req.path === '/api/ai/analyze' || req.path === '/api/claude') return next();
+  if (req.path === '/api/ai/analyze' || req.path === '/api/claude' || /^\/api\/import-sessions\/[^/]+\/source$/.test(req.path)) return next();
   express.json({ limit: process.env.JSON_BODY_LIMIT || '2mb' })(req, res, next);
 });
 
@@ -5139,7 +5159,7 @@ app.post('/api/risks', async (req, res) => {
 
 app.delete('/api/risks/:id', async (req, res) => {
   if (!pool) return res.status(503).json({ error: 'No database' });
-  try { await pool.query('DELETE FROM risks WHERE id=$1', [req.params.id]); res.json({ ok:true }); }
+  try { await pool.query('DELETE FROM risks WHERE tenant_id=$1 AND id=$2', [req.currentTenantId, req.params.id]); res.json({ ok:true }); }
   catch(err) { return fail(res, err, 'api'); }
 });
 
@@ -5159,9 +5179,9 @@ app.post('/api/controls', async (req, res) => {
   if (!id) return res.status(400).json({ error: 'id required' });
   try {
     await pool.query(`INSERT INTO controls
-        (id,name,category,objective,objective_id,description,additional_info,ctrl_owner,proc_owner,extra_ctrl_owners,extra_proc_owners,frequency,control_type,linked_risks,linked_entities,linked_accounts,updated_at)
-      VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,NOW())
-      ON CONFLICT (id) DO UPDATE SET
+        (tenant_id,id,name,category,objective,objective_id,description,additional_info,ctrl_owner,proc_owner,extra_ctrl_owners,extra_proc_owners,frequency,control_type,linked_risks,linked_entities,linked_accounts,updated_at)
+      VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,NOW())
+      ON CONFLICT (tenant_id, id) DO UPDATE SET
         name=EXCLUDED.name, category=EXCLUDED.category, objective=EXCLUDED.objective,
         objective_id=EXCLUDED.objective_id,
         description=EXCLUDED.description, additional_info=EXCLUDED.additional_info,
@@ -5170,7 +5190,7 @@ app.post('/api/controls', async (req, res) => {
         frequency=EXCLUDED.frequency, control_type=EXCLUDED.control_type,
         linked_risks=EXCLUDED.linked_risks, linked_entities=EXCLUDED.linked_entities,
         linked_accounts=EXCLUDED.linked_accounts, updated_at=NOW()`,
-      [id, name||'', category||'', objective||'', objective_id||'', description||'', additional_info||'',
+      [req.currentTenantId, id, name||'', category||'', objective||'', objective_id||'', description||'', additional_info||'',
        ctrl_owner||'', proc_owner||'',
        JSON.stringify(extra_ctrl_owners||[]),
        JSON.stringify(extra_proc_owners||[]),
@@ -5184,7 +5204,7 @@ app.post('/api/controls', async (req, res) => {
 
 app.delete('/api/controls/:id', async (req, res) => {
   if (!pool) return res.status(503).json({ error: 'No database' });
-  try { await pool.query('DELETE FROM controls WHERE id=$1', [req.params.id]); res.json({ ok:true }); }
+  try { await pool.query('DELETE FROM controls WHERE tenant_id=$1 AND id=$2', [req.currentTenantId, req.params.id]); res.json({ ok:true }); }
   catch(err) { return fail(res, err, 'api'); }
 });
 
@@ -5229,12 +5249,12 @@ app.post('/api/entities', async (req, res) => {
   try {
     await pool.query(`
       INSERT INTO assessment_entities
-        (id,name,type,category,address,city,state,poc,sub,description,
+        (tenant_id,id,name,type,category,address,city,state,poc,sub,description,
          app_purpose,user_count,txn_volume,txn_dollar,change_volume,
          change_complexity,admin_users,key_integrations,external_integrations,
          custom_fields,updated_at)
-      VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,NOW())
-      ON CONFLICT (id) DO UPDATE SET
+      VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,NOW())
+      ON CONFLICT (tenant_id, id) DO UPDATE SET
         name=EXCLUDED.name, type=EXCLUDED.type, category=EXCLUDED.category,
         address=EXCLUDED.address, city=EXCLUDED.city, state=EXCLUDED.state,
         poc=EXCLUDED.poc, sub=EXCLUDED.sub, description=EXCLUDED.description,
@@ -5244,7 +5264,7 @@ app.post('/api/entities', async (req, res) => {
         admin_users=EXCLUDED.admin_users, key_integrations=EXCLUDED.key_integrations,
         external_integrations=EXCLUDED.external_integrations,
         custom_fields=EXCLUDED.custom_fields, updated_at=NOW()
-    `, [id, name||'', type||'Facility', category||'facility',
+    `, [req.currentTenantId, id, name||'', type||'Facility', category||'facility',
         address||'', city||'', state||'', poc||'', sub||'', description||'',
         app_purpose||'', user_count||'', txn_volume||'', txn_dollar||'',
         change_volume||'', change_complexity||'', admin_users||'',
@@ -5257,7 +5277,7 @@ app.post('/api/entities', async (req, res) => {
 app.delete('/api/entities/:id', async (req, res) => {
   if (!pool) return res.status(503).json({ error: 'No database configured' });
   try {
-    await pool.query('DELETE FROM assessment_entities WHERE id=$1', [req.params.id]);
+    await pool.query('DELETE FROM assessment_entities WHERE tenant_id=$1 AND id=$2', [req.currentTenantId, req.params.id]);
     res.json({ ok: true });
   } catch(err) { return fail(res, err, 'DELETE /api/entities:'); }
 });
@@ -6970,6 +6990,67 @@ app.put('/api/workpapers/:ref/review-session', async (req, res) => {
     res.json({ ok: true });
   } catch (err) { return fail(res, err, 'PUT /api/workpapers/:ref/review-session:'); }
 });
+// ── Guided workpaper import sessions ─────────────────────────────────────────
+// Each session belongs to the user who started it; every query is scoped to the tenant and that user.
+const _impKey = req => req.currentUser?.login_id || '';
+const _impId = id => typeof id === 'string' && /^[A-Za-z0-9_-]{6,64}$/.test(id);
+app.get('/api/import-sessions', async (req, res) => {
+  if (!pool) return res.json([]);
+  try {
+    const r = await pool.query(`SELECT id, audit_name, title, mode, status, draft_ref, created_at, updated_at FROM import_sessions
+      WHERE tenant_id=$1 AND created_by=$2 AND status<>'deleted' ORDER BY updated_at DESC LIMIT 100`, [req.currentTenantId, _impKey(req)]);
+    res.json(r.rows);
+  } catch (err) { return fail(res, err, 'GET /api/import-sessions:'); }
+});
+app.get('/api/import-sessions/:id', async (req, res) => {
+  if (!pool) return res.status(503).json({ error: 'No database' });
+  if (!_impId(req.params.id)) return res.status(400).json({ error: 'bad id' });
+  try {
+    const r = await pool.query(`SELECT id, audit_name, title, mode, status, draft_ref, state, chat, source, created_at, updated_at FROM import_sessions
+      WHERE tenant_id=$1 AND id=$2 AND created_by=$3 AND status<>'deleted'`, [req.currentTenantId, req.params.id, _impKey(req)]);
+    if (!r.rows[0]) return res.status(404).json({ error: 'not found' });
+    res.json(r.rows[0]);
+  } catch (err) { return fail(res, err, 'GET /api/import-sessions/:id:'); }
+});
+app.put('/api/import-sessions/:id', async (req, res) => {
+  if (!pool) return res.status(503).json({ error: 'No database' });
+  if (!_impId(req.params.id)) return res.status(400).json({ error: 'bad id' });
+  const b = req.body || {};
+  const state = b.state && typeof b.state === 'object' ? b.state : {}, chat = Array.isArray(b.chat) ? b.chat : [];
+  if (JSON.stringify(state).length > 1500000 || JSON.stringify(chat).length > 1500000) return res.status(400).json({ error: 'state or chat too large' });
+  try {
+    await pool.query(`INSERT INTO import_sessions (tenant_id,id,audit_name,created_by,title,mode,status,state,chat,updated_at)
+      VALUES ($1,$2,$3,$4,$5,$6,$7,$8::jsonb,$9::jsonb,NOW())
+      ON CONFLICT (tenant_id,id) DO UPDATE SET title=EXCLUDED.title, mode=EXCLUDED.mode, status=EXCLUDED.status, state=EXCLUDED.state, chat=EXCLUDED.chat, updated_at=NOW()
+      WHERE import_sessions.created_by=EXCLUDED.created_by`,
+      [req.currentTenantId, req.params.id, String(b.audit_name || '').slice(0, 300), _impKey(req), String(b.title || '').slice(0, 300), String(b.mode || '').slice(0, 30),
+       ['open', 'done'].includes(b.status) ? b.status : 'open', JSON.stringify(state), JSON.stringify(chat)]);
+    res.json({ ok: true });
+  } catch (err) { return fail(res, err, 'PUT /api/import-sessions/:id:'); }
+});
+// The text read from the uploaded files, kept so a session can be resumed. Larger body limit than the rest of the API.
+app.put('/api/import-sessions/:id/source', express.json({ limit: '12mb' }), async (req, res) => {
+  if (!pool) return res.status(503).json({ error: 'No database' });
+  if (!_impId(req.params.id)) return res.status(400).json({ error: 'bad id' });
+  const src = req.body && Array.isArray(req.body.units) ? req.body : null;
+  if (!src) return res.status(400).json({ error: 'units array required' });
+  try {
+    const r = await pool.query(`UPDATE import_sessions SET source=$4::jsonb, updated_at=NOW() WHERE tenant_id=$1 AND id=$2 AND created_by=$3`,
+      [req.currentTenantId, req.params.id, _impKey(req), JSON.stringify(src)]);
+    if (!r.rowCount) return res.status(404).json({ error: 'not found' });
+    res.json({ ok: true });
+  } catch (err) { return fail(res, err, 'PUT /api/import-sessions/:id/source:'); }
+});
+app.delete('/api/import-sessions/:id', async (req, res) => {
+  if (!pool) return res.status(503).json({ error: 'No database' });
+  if (!_impId(req.params.id)) return res.status(400).json({ error: 'bad id' });
+  try {
+    await pool.query(`UPDATE import_sessions SET status='deleted', source=NULL, chat=NULL, state=NULL, updated_at=NOW() WHERE tenant_id=$1 AND id=$2 AND created_by=$3`,
+      [req.currentTenantId, req.params.id, _impKey(req)]);
+    res.json({ ok: true });
+  } catch (err) { return fail(res, err, 'DELETE /api/import-sessions/:id:'); }
+});
+
 app.delete('/api/workpapers/:ref/general-comments/:id', async (req, res) => {
   if (!pool) return res.status(503).json({ error: 'No database' });
   try {
@@ -9338,6 +9419,13 @@ app.post('/api/ai/analyze', express.json({ limit: AI_ANALYZE_BODY_LIMIT }), aiRa
 // ══════════════════════════════════════════════════════════════════════════════
 
 // ── Datasets ──────────────────────────────────────────────────────────────────
+// Every dataset, column, label and model-run route below must prove the dataset belongs to the caller's tenant.
+async function _daOwnsDataset(req, id) {
+  try { return (await pool.query('SELECT 1 FROM da_datasets WHERE id=$1 AND tenant_id=$2', [id, req.currentTenantId])).rowCount > 0; } catch (e) { return false; }
+}
+async function _daOwnsRun(req, runId) {
+  try { return (await pool.query('SELECT 1 FROM da_model_runs r JOIN da_datasets d ON d.id=r.dataset_id WHERE r.id=$1 AND d.tenant_id=$2', [runId, req.currentTenantId])).rowCount > 0; } catch (e) { return false; }
+}
 app.get('/api/da/datasets', async (req, res) => {
   if (!pool) return res.json([]);
   try {
@@ -9368,8 +9456,8 @@ app.post('/api/da/datasets', async (req, res) => {
     if (existing.rows.length) {
       // Update last_used and return existing id
       await pool.query(
-        'UPDATE da_datasets SET last_used=NOW(), name=$1, row_count=$2, col_count=$3 WHERE id=$4',
-        [name||filename, row_count||0, col_count||0, existing.rows[0].id]
+        'UPDATE da_datasets SET last_used=NOW(), name=$1, row_count=$2, col_count=$3 WHERE id=$4 AND tenant_id=$5',
+        [name||filename, row_count||0, col_count||0, existing.rows[0].id, req.currentTenantId]
       );
       return res.json({ id: existing.rows[0].id, existing: true });
     }
@@ -9410,6 +9498,7 @@ app.delete('/api/da/datasets/:id', async (req, res) => {
 // ── Columns ───────────────────────────────────────────────────────────────────
 app.get('/api/da/datasets/:id/columns', async (req, res) => {
   if (!pool) return res.json([]);
+  if (!(await _daOwnsDataset(req, req.params.id))) return res.json([]);
   try {
     const { rows } = await pool.query(
       'SELECT * FROM da_columns WHERE dataset_id=$1 ORDER BY col_index',
@@ -9421,6 +9510,7 @@ app.get('/api/da/datasets/:id/columns', async (req, res) => {
 
 app.post('/api/da/datasets/:id/columns', async (req, res) => {
   if (!pool) return res.status(503).json({ error: 'No database' });
+  if (!(await _daOwnsDataset(req, req.params.id))) return res.status(404).json({ error: 'not found' });
   const cols = req.body.columns; // array of column definitions
   if (!Array.isArray(cols)) return res.status(400).json({ error: 'columns array required' });
   try {
@@ -9450,6 +9540,7 @@ app.post('/api/da/datasets/:id/columns', async (req, res) => {
 // ── Labels ────────────────────────────────────────────────────────────────────
 app.get('/api/da/datasets/:id/labels', async (req, res) => {
   if (!pool) return res.json([]);
+  if (!(await _daOwnsDataset(req, req.params.id))) return res.json([]);
   try {
     const { rows } = await pool.query(
       'SELECT * FROM da_labels WHERE dataset_id=$1 ORDER BY row_index',
@@ -9461,6 +9552,7 @@ app.get('/api/da/datasets/:id/labels', async (req, res) => {
 
 app.post('/api/da/datasets/:id/labels', async (req, res) => {
   if (!pool) return res.status(503).json({ error: 'No database' });
+  if (!(await _daOwnsDataset(req, req.params.id))) return res.status(404).json({ error: 'not found' });
   const { row_index, label, labeled_by, notes } = req.body;
   if (row_index == null || !label) return res.status(400).json({ error: 'row_index and label required' });
   if (!['anomaly','normal','uncertain'].includes(label))
@@ -9480,6 +9572,7 @@ app.post('/api/da/datasets/:id/labels', async (req, res) => {
 
 app.post('/api/da/datasets/:id/labels/bulk', async (req, res) => {
   if (!pool) return res.status(503).json({ error: 'No database' });
+  if (!(await _daOwnsDataset(req, req.params.id))) return res.status(404).json({ error: 'not found' });
   const labels = req.body.labels; // [{row_index, label, labeled_by, notes}]
   if (!Array.isArray(labels)) return res.status(400).json({ error: 'labels array required' });
   try {
@@ -9505,6 +9598,7 @@ app.post('/api/da/datasets/:id/labels/bulk', async (req, res) => {
 
 app.delete('/api/da/datasets/:id/labels/:rowIndex', async (req, res) => {
   if (!pool) return res.status(503).json({ error: 'No database' });
+  if (!(await _daOwnsDataset(req, req.params.id))) return res.status(404).json({ error: 'not found' });
   try {
     await pool.query(
       'DELETE FROM da_labels WHERE dataset_id=$1 AND row_index=$2',
@@ -9517,6 +9611,7 @@ app.delete('/api/da/datasets/:id/labels/:rowIndex', async (req, res) => {
 // ── Model Runs ────────────────────────────────────────────────────────────────
 app.get('/api/da/datasets/:id/runs', async (req, res) => {
   if (!pool) return res.json([]);
+  if (!(await _daOwnsDataset(req, req.params.id))) return res.json([]);
   try {
     const { rows } = await pool.query(
       `SELECT id, dataset_id, model_type, params, thresholds, weights,
@@ -9531,6 +9626,7 @@ app.get('/api/da/datasets/:id/runs', async (req, res) => {
 
 app.get('/api/da/runs/:runId', async (req, res) => {
   if (!pool) return res.json(null);
+  if (!(await _daOwnsRun(req, req.params.runId))) return res.json(null);
   try {
     const { rows } = await pool.query(
       'SELECT * FROM da_model_runs WHERE id=$1',
@@ -9542,6 +9638,7 @@ app.get('/api/da/runs/:runId', async (req, res) => {
 
 app.post('/api/da/datasets/:id/runs', async (req, res) => {
   if (!pool) return res.status(503).json({ error: 'No database' });
+  if (!(await _daOwnsDataset(req, req.params.id))) return res.status(404).json({ error: 'not found' });
   const { model_type, params, scores, thresholds, weights, label_count } = req.body;
   if (!model_type) return res.status(400).json({ error: 'model_type required' });
   try {
@@ -9556,13 +9653,14 @@ app.post('/api/da/datasets/:id/runs', async (req, res) => {
        label_count||0]
     );
     // Update dataset last_used
-    await pool.query('UPDATE da_datasets SET last_used=NOW() WHERE id=$1', [req.params.id]);
+    await pool.query('UPDATE da_datasets SET last_used=NOW() WHERE id=$1 AND tenant_id=$2', [req.params.id, req.currentTenantId]);
     res.json({ id: rows[0].id });
   } catch(err) { return fail(res, err, 'api'); }
 });
 
 app.patch('/api/da/runs/:runId', async (req, res) => {
   if (!pool) return res.status(503).json({ error: 'No database' });
+  if (!(await _daOwnsRun(req, req.params.runId))) return res.status(404).json({ error: 'not found' });
   const { thresholds, weights } = req.body;
   try {
     await pool.query(
@@ -9580,6 +9678,7 @@ app.patch('/api/da/runs/:runId', async (req, res) => {
 
 app.delete('/api/da/runs/:runId', async (req, res) => {
   if (!pool) return res.status(503).json({ error: 'No database' });
+  if (!(await _daOwnsRun(req, req.params.runId))) return res.status(404).json({ error: 'not found' });
   try {
     await pool.query('DELETE FROM da_model_runs WHERE id=$1', [req.params.runId]);
     res.json({ ok: true });
@@ -9600,7 +9699,7 @@ app.get('/api/da/datasets/by-hash/:hash', async (req, res) => {
       [req.currentTenantId, req.params.hash]
     );
     if (!rows.length) return res.json(null);
-    await pool.query('UPDATE da_datasets SET last_used=NOW() WHERE id=$1', [rows[0].id]);
+    await pool.query('UPDATE da_datasets SET last_used=NOW() WHERE id=$1 AND tenant_id=$2', [rows[0].id, req.currentTenantId]);
     res.json(rows[0]);
   } catch(err) { return fail(res, err, 'api'); }
 });
@@ -9782,16 +9881,16 @@ app.post('/api/control-objectives', async (req, res) => {
   const { id, title, description } = req.body;
   if (!id) return res.status(400).json({ error: 'id required' });
   try {
-    await pool.query(`INSERT INTO control_objectives (id,title,description,updated_at)
-      VALUES ($1,$2,$3,NOW())
-      ON CONFLICT (id) DO UPDATE SET title=EXCLUDED.title, description=EXCLUDED.description, updated_at=NOW()`,
-      [id, title||'', description||'']);
+    await pool.query(`INSERT INTO control_objectives (tenant_id,id,title,description,updated_at)
+      VALUES ($1,$2,$3,$4,NOW())
+      ON CONFLICT (tenant_id, id) DO UPDATE SET title=EXCLUDED.title, description=EXCLUDED.description, updated_at=NOW()`,
+      [req.currentTenantId, id, title||'', description||'']);
     res.json({ ok:true });
   } catch(err) { return fail(res, err, 'api'); }
 });
 app.delete('/api/control-objectives/:id', async (req, res) => {
   if (!pool) return res.status(503).json({ error: 'No database' });
-  try { await pool.query('DELETE FROM control_objectives WHERE id=$1', [req.params.id]); res.json({ ok:true }); }
+  try { await pool.query('DELETE FROM control_objectives WHERE tenant_id=$1 AND id=$2', [req.currentTenantId, req.params.id]); res.json({ ok:true }); }
   catch(err) { return fail(res, err, 'api'); }
 });
 
@@ -9809,16 +9908,16 @@ app.post('/api/fs-accounts', async (req, res) => {
   if (!id) return res.status(400).json({ error: 'id required' });
   try {
     await pool.query(`INSERT INTO fs_accounts
-        (id,code,description,section,cur_balance,py_balance,materiality,txn_volume,inherent_risk,key_account,assertions,audit_approach,notes,fn_text,updated_at)
-      VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,NOW())
-      ON CONFLICT (id) DO UPDATE SET
+        (tenant_id,id,code,description,section,cur_balance,py_balance,materiality,txn_volume,inherent_risk,key_account,assertions,audit_approach,notes,fn_text,updated_at)
+      VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,NOW())
+      ON CONFLICT (tenant_id, id) DO UPDATE SET
         code=EXCLUDED.code, description=EXCLUDED.description, section=EXCLUDED.section,
         cur_balance=EXCLUDED.cur_balance, py_balance=EXCLUDED.py_balance,
         materiality=EXCLUDED.materiality, txn_volume=EXCLUDED.txn_volume,
         inherent_risk=EXCLUDED.inherent_risk, key_account=EXCLUDED.key_account,
         assertions=EXCLUDED.assertions, audit_approach=EXCLUDED.audit_approach,
         notes=EXCLUDED.notes, fn_text=EXCLUDED.fn_text, updated_at=NOW()`,
-      [id, code||'', description||'', section||'',
+      [req.currentTenantId, id, code||'', description||'', section||'',
        cur_balance!=null ? cur_balance : null,
        py_balance!=null  ? py_balance  : null,
        materiality||'', txn_volume||'', inherent_risk||'',
@@ -9830,7 +9929,7 @@ app.post('/api/fs-accounts', async (req, res) => {
 });
 app.delete('/api/fs-accounts/:id', async (req, res) => {
   if (!pool) return res.status(503).json({ error: 'No database' });
-  try { await pool.query('DELETE FROM fs_accounts WHERE id=$1', [req.params.id]); res.json({ ok:true }); }
+  try { await pool.query('DELETE FROM fs_accounts WHERE tenant_id=$1 AND id=$2', [req.currentTenantId, req.params.id]); res.json({ ok:true }); }
   catch(err) { return fail(res, err, 'api'); }
 });
 
