@@ -15662,22 +15662,20 @@ document.addEventListener('keydown', e => {
     return;
   }
 
+  // Left / Right walk the grid row by row (wrapping to the next / previous row); Up / Down walk it column by column
+  // (wrapping to the next / previous column). Cells dimmed by the review filters are skipped. Nothing happens past either end.
   let targetAi = attributeIndex, targetFi = sampleRowIndex;
-  if (e.key === 'ArrowLeft')  { if (attributeIndex <= 0) return; targetAi = attributeIndex - 1; }
-  else if (e.key === 'ArrowRight') { if (attributeIndex >= lastAi) return; targetAi = attributeIndex + 1; }
-  else if (e.key === 'ArrowUp')    { if (sampleRowIndex <= 0) return; targetFi = sampleRowIndex - 1; }
-  else if (e.key === 'ArrowDown') {
-    if (sampleRowIndex < lastFi) {
-      targetFi = sampleRowIndex + 1;
-    } else if (attributeIndex < lastAi) {
-      // Bottom row, but more columns remain — wrap to the top of the
-      // next column to the right, per explicit spec.
-      targetAi = attributeIndex + 1;
-      targetFi = 0;
-    } else {
-      // Bottom-right cell — nowhere left to go at all.
-      return;
-    }
+  {
+    let focus = null; try { focus = _rq.on ? _rqFocusKeys(ref, _rqCells(ref)) : null; } catch (err) {}
+    const ok = (ai, fi) => !focus || focus.has(_rqKey(ai, fi));
+    const horiz = e.key === 'ArrowLeft' || e.key === 'ArrowRight', dir = (e.key === 'ArrowRight' || e.key === 'ArrowDown') ? 1 : -1;
+    const list = [];
+    if (horiz) { for (let fi = 0; fi <= lastFi; fi++) for (let ai = 0; ai <= lastAi; ai++) list.push([ai, fi]); }
+    else { for (let ai = 0; ai <= lastAi; ai++) for (let fi = 0; fi <= lastFi; fi++) list.push([ai, fi]); }
+    let at = list.findIndex(c => c[0] === attributeIndex && c[1] === sampleRowIndex), next = null;
+    for (at += dir; at >= 0 && at < list.length; at += dir) if (ok(list[at][0], list[at][1])) { next = list[at]; break; }
+    if (!next) return;
+    targetAi = next[0]; targetFi = next[1];
   }
   _selectedGridCell = { ref, attributeIndex: targetAi, sampleRowIndex: targetFi };
   if (e.shiftKey) {
