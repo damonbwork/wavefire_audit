@@ -15574,11 +15574,45 @@ function _openPopoverForCell(ref, ai, fi) {
   }
 }
 
+/* ── Which screen has the keyboard: the workpaper (Testwork Grid) or the PDF reviewer ──
+   The workpaper has it by default. Clicking (or tabbing) into the PDF reviewer gives it to the PDF reviewer; clicking
+   anywhere else gives it back. A PDF reviewer opened as its own full-screen window has it from the start. While both
+   are on screen, the header of the screen that has the keyboard carries an orange underline. */
+let _kbSurface = 'grid';
+function _pdfOpen() { const o = document.getElementById('file-preview-overlay'); return !!(o && o.classList.contains('open')); }
+function _pdfHasKeyboard() { return _pdfOpen() && _kbSurface === 'pdf'; }
+function _setKbSurface(v) { _kbSurface = v; document.body.classList.toggle('surf-pdf', v === 'pdf'); }
+(function () {
+  const from = t => {
+    if (!t || !t.closest) return;
+    if (t.closest('.rv-tick-overlay, .rv-mk-overlay, #sc-hover-pop')) return; // their own windows: no change
+    _setKbSurface(t.closest('#file-preview-modal') ? 'pdf' : 'grid');
+  };
+  document.addEventListener('pointerdown', e => from(e.target), true);
+  document.addEventListener('focusin', e => from(e.target), true);
+  const arm = () => {
+    const o = document.getElementById('file-preview-overlay'); if (!o) return;
+    let was = o.classList.contains('open');
+    new MutationObserver(() => {
+      const now = o.classList.contains('open');
+      if (now && !was) _setKbSurface((typeof _ws !== 'undefined' && _ws.on) ? 'grid' : 'pdf'); // beside the workspace the grid keeps the keys until the PDF is clicked
+      if (!now && was) _setKbSurface('grid');
+      was = now;
+    }).observe(o, { attributes: true, attributeFilter: ['class'] });
+  };
+  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', arm); else arm();
+  const st = document.createElement('style');
+  st.textContent = 'body:has(#file-preview-overlay.open).surf-pdf #file-preview-header{box-shadow:inset 0 -4px 0 #f59e0b}'
+    + 'body:has(#file-preview-overlay.open):not(.surf-pdf) #rq-ws-head, body:has(#file-preview-overlay.open):not(.surf-pdf) #sect-analysis-grid > .sect-hdr{box-shadow:inset 0 -4px 0 #f59e0b}';
+  document.head.appendChild(st);
+})();
+
 /* ── Part 3 — keyboard navigation of the Testwork Grid ── */
 
 document.addEventListener('keydown', e => {
   const NAV_KEYS = ['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Enter'];
   if (!NAV_KEYS.includes(e.key)) return;
+  if (_pdfHasKeyboard()) return; // the PDF reviewer has the focus: it handles its own keys
   if (document.querySelector('.bulk-result-overlay')) return; // the bulk Pass/Fail window owns the keyboard while it is open
 
   // The FULL override modal is open — Enter means "OK," and arrow keys
@@ -39862,6 +39896,7 @@ function _showSyncToast(ref, filename) {
 document.addEventListener('keydown', function(ev) {
   const overlay = document.getElementById('file-preview-overlay');
   if (!overlay || !overlay.classList.contains('open')) return;
+  if (!_pdfHasKeyboard()) return;
   const navBar = document.getElementById('file-preview-file-nav');
   if (!navBar || navBar.style.display === 'none') return;
   if (ev.target && (ev.target.tagName === 'INPUT' || ev.target.tagName === 'TEXTAREA')) return;
@@ -39877,6 +39912,7 @@ document.addEventListener('keydown', function(ev) {
   if (!(ev.key in dirs) || ev.ctrlKey || ev.altKey || ev.metaKey || ev.shiftKey) return;
   const overlay = document.getElementById('file-preview-overlay');
   if (!overlay || !overlay.classList.contains('open')) return;
+  if (!_pdfHasKeyboard()) return;
   if (document.querySelector('.rv-tick-overlay, .rv-mk-overlay')) return;
   const ae = document.activeElement, dir = dirs[ev.key];
   if (ae && (ae.tagName === 'TEXTAREA' || ae.isContentEditable)) return;
