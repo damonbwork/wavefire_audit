@@ -5577,7 +5577,7 @@ Testwork Grid" to build a blank grid and record each result yourself.
       <!-- Header -->
       <div id="file-preview-header">
         <i class="ti ti-file-type-pdf" id="file-preview-icon" style="font-size:16px;color:rgba(255,255,255,0.7);flex-shrink:0"></i>
-        <span id="file-preview-title">CHG0053245_CHG0053245-bookmark_annotated_20260627_1746.pdf</span>
+        <span id="file-preview-title" tabindex="0">CHG0053245_CHG0053245-bookmark_annotated_20260627_1746.pdf</span>
         <button onclick="closeFilePreview()" style="background:rgba(255,255,255,0.12);border:none;cursor:pointer;color:#fff;font-size:16px;width:30px;height:30px;border-radius:50%;display:flex;align-items:center;justify-content:center;flex-shrink:0">&#x00D7;</button>
       </div>
       <!-- Sample file / attribute / page navigation: one row below the header -->
@@ -5587,7 +5587,7 @@ Testwork Grid" to build a blank grid and record each result yourself.
           <button id="fp-prev-file" onclick="previewNavFile(-1)" title="Previous file  ←" style="background:rgba(255,255,255,0.15);border:none;cursor:pointer;color:#fff;font-size:22px;width:48px;height:48px;border-radius:10px;display:flex;align-items:center;justify-content:center;transition:background 0.15s;flex-shrink:0" onmouseover="this.style.background='rgba(255,255,255,0.28)'" onmouseout="this.style.background='rgba(255,255,255,0.15)'">
             <svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><polyline points="15 18 9 12 15 6"/></svg>
           </button>
-          <span id="fp-file-counter" style="font-size:12px;color:rgba(255,255,255,0.85);white-space:nowrap;min-width:80px;text-align:center;font-weight:500"></span>
+          <span id="fp-file-counter" tabindex="0" style="font-size:12px;color:rgba(255,255,255,0.85);white-space:nowrap;min-width:80px;text-align:center;font-weight:500"></span>
           <button id="fp-next-file" onclick="previewNavFile(1)" title="Next file  →" style="background:rgba(255,255,255,0.15);border:none;cursor:pointer;color:#fff;font-size:22px;width:48px;height:48px;border-radius:10px;display:flex;align-items:center;justify-content:center;transition:background 0.15s;flex-shrink:0" onmouseover="this.style.background='rgba(255,255,255,0.28)'" onmouseout="this.style.background='rgba(255,255,255,0.15)'">
             <svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><polyline points="9 18 15 12 9 6"/></svg>
           </button>
@@ -39870,6 +39870,39 @@ document.addEventListener('keydown', function(ev) {
   if (ev.key === 'ArrowLeft')  { ev.preventDefault(); previewNavFile(-1); }
   if (ev.key === 'ArrowRight') { ev.preventDefault(); previewNavFile(1);  }
 });
+// In the PDF reviewer the arrow keys act on whatever has the focus: right/down = next, left/up = previous.
+//   page number / page buttons      -> page          annotated file (title, counter, file arrows) -> file
+//   tick mark list / its arrows, or a tick mark explanation selected on the page -> tick mark
+// Anything else keeps the old behaviour (left / right change the file).
+document.addEventListener('keydown', function(ev) {
+  const dirs = { ArrowRight: 1, ArrowDown: 1, ArrowLeft: -1, ArrowUp: -1 };
+  if (!(ev.key in dirs) || ev.ctrlKey || ev.altKey || ev.metaKey || ev.shiftKey) return;
+  const overlay = document.getElementById('file-preview-overlay');
+  if (!overlay || !overlay.classList.contains('open')) return;
+  if (document.querySelector('.rv-tick-overlay, .rv-mk-overlay')) return;
+  const ae = document.activeElement, dir = dirs[ev.key];
+  if (ae && (ae.tagName === 'TEXTAREA' || ae.isContentEditable)) return;
+  const inside = id => { const el = document.getElementById(id); return !!(el && ae && el.contains(ae)); };
+  let zone = null;
+  if (inside('file-preview-nav')) zone = 'page';
+  else if (inside('file-preview-tick-nav')) zone = 'tick';
+  else if (inside('file-preview-file-nav') || inside('file-preview-header') || ae === document.getElementById('file-preview-title')) zone = 'file';
+  else if (_rvSelKey && document.querySelector('[data-rvkey="' + _rvSelKey + '"]') && (!ae || ae === document.body || ae.closest('#file-preview-body, .rv-tick-marker'))) zone = 'mark';
+  if (!zone) return;
+  ev.preventDefault(); ev.stopPropagation();
+  if (zone === 'page') previewGoPage(dir);
+  else if (zone === 'file') previewNavFile(dir);
+  else if (zone === 'tick') navAnnotationAttribute(dir);
+  else { // a selected tick mark explanation: step from that mark, in the same order as the header's tick mark list
+    try {
+      const mk = document.querySelector('[data-rvkey="' + _rvSelKey + '"]'), entries = _rvTickEntries(), attrs = wpTestAttributes[_fpRef] || [];
+      const at = entries.findIndex(en => { const m = /^(\d+)\/(\d+):(\d+)$/.exec(String(en.m.id || '')); return m && mk && m[2] === mk.dataset.fi && m[3] === mk.dataset.n && attrs.slice(0, Number(m[1])).filter(x => x.title).length === Number(mk.dataset.gi); });
+      const n = at + dir;
+      if (at < 0) navAnnotationAttribute(dir);
+      else if (n >= 0 && n < entries.length) selectAnnotationOption(entries[n].i + ':' + entries[n].k);
+    } catch (e) { navAnnotationAttribute(dir); }
+  }
+}, true);
 
 // Preview an in-memory uploaded file
 // Track current preview context for file navigation
