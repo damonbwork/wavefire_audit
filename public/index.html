@@ -4156,7 +4156,7 @@ to the facility name.  If not found return an empty cell</textarea>
             <button class="btn-s" style="font-size:12px;background:#1e40af;color:#fff;border-color:#1e40af" onclick="_exportAnalysisGridXlsx(getWPRef(), true)">
               <i class="ti ti-paperclip"></i>Attach to Workpaper Files
             </button>
-            <span id="testwork-xlsx-stale" style="display:none;align-items:center;gap:4px;font-size:11px;color:#b45309" title="Something in this workpaper changed after the attached results file was generated."><i class="ti ti-alert-triangle"></i>The attached workpaper file is out of date — <a onclick="_annRegenNow(getWPRef())" style="cursor:pointer;text-decoration:underline">update it</a></span>
+            <span id="testwork-xlsx-stale" style="display:none;align-items:center;gap:4px;font-size:11px;color:#b45309" title="Something in this workpaper changed after the attached results file was generated."><i class="ti ti-alert-triangle"></i>The attached workpaper file is out of date — <a onclick="_annRegenNow(getWPRef())" style="cursor:pointer;text-decoration:underline">update it</a><span id="testwork-xlsx-stale-why" style="color:var(--text-tertiary)"></span></span>
             <button class="btn-s" id="testwork-clear-all-btn" onclick="clearTestworkGrid()" style="font-size:12px;padding:3px 10px" title="Clear the entire Testwork Grid for this workpaper — every tested result and pass/fail override. Exceptions, Findings, Recommendations, and attached/annotated files are not affected.">
               <svg xmlns="http://www.w3.org/2000/svg" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/><path d="M10 11v6"/><path d="M14 11v6"/><path d="M9 6V4a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2"/></svg>
               Clear Testwork Grid
@@ -14050,6 +14050,62 @@ function _setItemCells(ref, idx, cells) {
   _excQueueFieldSave(ref, ex.ref, { cells: clean, attributeIndex: ex.attributeIndex, sampleRowIndex: ex.sampleRowIndex, attrRef: ex.attrRef });
 }
 
+// ── Which Sample Data fields the Testwork Grid shows ──
+// One saved choice per workpaper (this browser), read by every render of the grid, so the workpaper page and the
+// Reviewer Workspace always agree. Until the user chooses, only the first Sample Data field is shown.
+const _twFieldsKey = ref => 'wf-tw-fields-' + ref;
+function _twFieldIds(ref) {
+  const cols = (_daSampleDataFor(ref).columns || []);
+  let saved = null; try { saved = JSON.parse(localStorage.getItem(_twFieldsKey(ref)) || 'null'); } catch (e) {}
+  return Array.isArray(saved) ? cols.filter(c => saved.includes(c.id)).map(c => c.id) : cols.slice(0, 1).map(c => c.id);
+}
+function _twSetFields(ref, ids) {
+  try { localStorage.setItem(_twFieldsKey(ref), JSON.stringify(ids)); } catch (e) {}
+  renderAnalysisResultsGrid(ref);
+  try { _wsSoon(); } catch (e) {}
+}
+function _twFieldToggle(ref, id, on) {
+  const cols = (_daSampleDataFor(ref).columns || []), cur = new Set(_twFieldIds(ref));
+  if (on) cur.add(id); else cur.delete(id);
+  _twSetFields(ref, cols.filter(c => cur.has(c.id)).map(c => c.id)); // keeps the Sample Data grid's own column order
+  _twFieldsMenu(null, ref, true);
+}
+function _twFieldsPreset(ref, all) {
+  const cols = (_daSampleDataFor(ref).columns || []);
+  _twSetFields(ref, (all ? cols : cols.slice(0, 1)).map(c => c.id));
+  _twFieldsMenu(null, ref, true);
+}
+function _twFieldsMenu(ev, ref, keepOpen) {
+  if (ev) { ev.stopPropagation(); ev.preventDefault(); }
+  const old = document.getElementById('tw-fields-pop');
+  let x = 0, y = 0;
+  if (old) { x = parseFloat(old.style.left); y = parseFloat(old.style.top); old.remove(); if (!keepOpen) return; }
+  if (ev) { const r = ev.currentTarget.getBoundingClientRect(); x = r.left; y = r.bottom + 4; }
+  const cols = (_daSampleDataFor(ref).columns || []), on = new Set(_twFieldIds(ref));
+  const pop = document.createElement('div'); pop.id = 'tw-fields-pop';
+  pop.style.cssText = `position:fixed;left:${Math.max(8, Math.min(x, window.innerWidth - 270))}px;top:${y}px;z-index:9000;min-width:230px;max-width:340px;max-height:60vh;overflow:auto;background:var(--bg-primary);border:0.5px solid var(--border);border-radius:8px;box-shadow:0 8px 24px rgba(0,0,0,0.18);padding:6px 0;font-size:12px;text-transform:none;letter-spacing:0;font-weight:400;color:var(--text-primary);text-align:left`;
+  pop.onclick = e => e.stopPropagation();
+  pop.innerHTML = `<div style="padding:4px 12px 6px;font-size:11px;font-weight:600;color:var(--text-tertiary)">Sample fields shown in this grid</div>`
+    + (cols.length ? cols.map(c => `<label style="display:flex;align-items:center;gap:8px;padding:4px 12px;cursor:pointer;white-space:nowrap"><input type="checkbox" ${on.has(c.id) ? 'checked' : ''} onchange="_twFieldToggle('${escAttr(ref)}','${escAttr(c.id)}',this.checked)"> ${escHtml(c.title || '(untitled column)')}</label>`).join('') : '<div style="padding:4px 12px;color:var(--text-tertiary)">No Sample Data fields yet.</div>')
+    + `<div style="border-top:0.5px solid var(--border-light);margin-top:4px;padding:6px 12px 2px;display:flex;gap:12px"><a style="cursor:pointer;color:var(--accent,#2563eb)" onclick="_twFieldsPreset('${escAttr(ref)}',false)">First field only</a><a style="cursor:pointer;color:var(--accent,#2563eb)" onclick="_twFieldsPreset('${escAttr(ref)}',true)">All fields</a></div>`;
+  document.body.appendChild(pop);
+}
+document.addEventListener('click', () => { document.getElementById('tw-fields-pop')?.remove(); });
+// Width, in pixels, that a Sample Data column needs to show its longest value and its title in full.
+let _twMeasureCtx = null;
+function _twTextW(text, font, spacing) {
+  if (!_twMeasureCtx) _twMeasureCtx = document.createElement('canvas').getContext('2d');
+  _twMeasureCtx.font = font;
+  return _twMeasureCtx.measureText(text).width + (spacing || 0) * text.length;
+}
+function _twFieldWidth(col, wpResults, fam) {
+  let w = 0;
+  wpResults.forEach(fr => { const v = (fr.sampleRowCells || {})[col.id]; if (v !== undefined && v !== null && v !== '') w = Math.max(w, _twTextW(String(v), '12px ' + fam)); });
+  const t = (col.title || '(untitled column)').toUpperCase();
+  w = Math.max(w, _twTextW(t, '600 10px ' + fam, 0.5));
+  return Math.min(900, Math.max(90, Math.ceil(w) + 28)); // 20px padding + the rule + a little slack
+}
+
 function renderAnalysisResultsGrid(ref) {
   try { _annKick(ref); } catch (e) {}
   const card = document.getElementById('sect-analysis-grid');
@@ -14081,7 +14137,10 @@ function renderAnalysisResultsGrid(ref) {
   card.style.display = '';
 
   const attributes = (wpTestAttributes[ref] || []).filter(a => a.title);
-  const sdColumns  = (_daSampleDataFor(ref)?.columns || []);
+  const _shownIds = new Set(_twFieldIds(ref));
+  const sdColumns  = (_daSampleDataFor(ref)?.columns || []).filter(c => _shownIds.has(c.id));
+  const _fam = getComputedStyle(container).fontFamily || 'sans-serif';
+  const fieldWs = sdColumns.map(c => _twFieldWidth(c, wpResults, _fam));
   const exceptions = wpExceptions[ref] || [];
   const _cellItemIdx = _buildCellItemIndex(ref);
   try { if (typeof getWPRef === 'function' && getWPRef() === ref) renderExceptionsToolbar(ref); } catch (e) { /* toolbar not on screen */ }
@@ -14099,16 +14158,16 @@ function renderAnalysisResultsGrid(ref) {
   // [ref] tag), then a wider Sample File(s) column at the far right. A
   // slightly heavier left border marks the boundary between Sample Data
   // columns and Attribute columns.
-  const SAMPLE_NUM_COL_W = 70, FIELD_COL_W = 120, ATTR_COL_W = 70, FILES_COL_W = 220;
-  const gridTemplate = `${SAMPLE_NUM_COL_W}px ${sdColumns.map(() => `${FIELD_COL_W}px`).join(' ')} ${attributes.map(() => `${ATTR_COL_W}px`).join(' ')} ${FILES_COL_W}px`.trim();
-  const totalWidth = SAMPLE_NUM_COL_W + sdColumns.length * FIELD_COL_W + attributes.length * ATTR_COL_W + FILES_COL_W;
+  const SAMPLE_NUM_COL_W = 112, FIELD_COL_W = 120, ATTR_COL_W = 70, FILES_COL_W = 220;
+  const gridTemplate = `${SAMPLE_NUM_COL_W}px ${fieldWs.map(w => `${w}px`).join(' ')} ${attributes.map(() => `${ATTR_COL_W}px`).join(' ')} ${FILES_COL_W}px`.trim();
+  const totalWidth = SAMPLE_NUM_COL_W + fieldWs.reduce((a, b) => a + b, 0) + attributes.length * ATTR_COL_W + FILES_COL_W;
 
   const headCellStyle = 'padding:7px 10px;font-size:10px;font-weight:600;text-transform:uppercase;letter-spacing:0.5px;color:var(--text-tertiary);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;border-right:0.5px solid var(--border-light)';
   const cellStyle     = 'padding:6px 10px;font-size:12px;color:var(--text-primary);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;border-right:0.5px solid var(--border-light);border-bottom:0.5px solid var(--border-light)';
   const firstAttrBorder = (sdColumns.length || 1) ? 'border-left:1.5px solid var(--border);' : '';
 
   const headRow = `<div style="display:grid;grid-template-columns:${gridTemplate};min-width:${totalWidth}px;background:var(--bg-secondary);border-bottom:1px solid var(--border-light);position:sticky;top:0;z-index:1">
-    <div style="${headCellStyle}text-align:center;cursor:pointer" onclick="_gridSelectLine(event,'${ref}','all',0)" title="Click to select every cell">Sample #</div>
+    <div style="${headCellStyle}text-align:center;cursor:pointer" onclick="_gridSelectLine(event,'${ref}','all',0)" title="Click to select every cell">Sample # <span onclick="_twFieldsMenu(event,'${ref}')" title="Choose which Sample Data fields this grid shows" style="cursor:pointer;margin-left:3px;padding:0 3px;border-radius:3px;font-size:11px;background:rgba(0,0,0,0.06)">▾</span></div>
     ${sdColumns.map(c => `<div style="${headCellStyle}" title="${escHtml(c.title || '')}">${escHtml(c.title || '(untitled column)')}</div>`).join('')}
     ${attributes.map((a, ai) => {
       const attrLabel = a.attrRef || a.num || String(ai + 1);
@@ -38608,6 +38667,17 @@ function _xlsxStaleRefresh(ref) {
   document.querySelectorAll('.xlsx-stale-badge').forEach(b => { b.style.display = (stale && st && b.dataset.fname === st.fileName) ? 'inline' : 'none'; });
   const t = document.getElementById('testwork-xlsx-stale');
   if (t) t.style.display = stale ? 'inline-flex' : 'none';
+  const why = document.getElementById('testwork-xlsx-stale-why');
+  if (why) why.textContent = stale ? _annWhyNot(ref) : '';
+}
+// Why an out-of-date file is still showing as out of date: it is being rebuilt, someone else's lock stops this user, or the last try failed.
+function _annWhyNot(ref) {
+  const E = _annEng[ref];
+  if (!_canEditLockedWp(ref)) { const a = (wpReviewLog[ref] || [])[0]; return ' (not updated automatically: this workpaper is locked for review' + (a && a.reviewer ? ' by ' + a.reviewer : '') + '; the reviewer or an admin can update it)'; }
+  const f = _annFailAt['x|' + ref];
+  if (f && Date.now() - f < 60000) return ' (the automatic update failed' + (_annFailMsg['x|' + ref] ? ': ' + _annFailMsg['x|' + ref] : '') + '; it will retry)';
+  if (E && E.busy) return ' (updating now…)';
+  return ' (checking…)';
 }
 // The workpaper can change in many places, so re-check every few seconds while a tracked file exists.
 setInterval(() => { try { if (document.hidden || typeof getWPRef !== 'function') return; const r = getWPRef(); if (r) { if (_xlsxExportState[r]) _xlsxStaleRefresh(r); _annKick(r); } } catch (e) {} }, 5000);
@@ -38623,6 +38693,7 @@ const _annFilesLoaded = {};    // ref -> true once the attached files are loaded
 const _annEng       = {};      // ref -> { busy, again, lastCheck, timer, sig }
 const _annOpenedAt  = {};      // ref -> when the workpaper was opened this session
 const _annBuildFp   = {};      // 'ref|source' -> fingerprint taken just before a rebuild started
+const _annFailMsg   = {};      // 'x|ref' -> why the last automatic rebuild of the results workbook failed
 const _annFailAt    = {};      // 'ref|source' or 'x|ref' -> when an automatic rebuild last failed
 let _annFpQueue = [], _annFpTimer = null;
 
@@ -39226,7 +39297,7 @@ async function _xlsxAutoRegen(ref) {
   entry._regen = true; refreshFileList(ref, 'workpaper');
   window._xlsxAuto = true; window._xlsxAutoName = st.fileName;
   try { await _exportAnalysisGridXlsx(ref, true); _annFailAt['x|' + ref] = 0; }
-  catch (e) { console.error('[AutoUpdate] could not rebuild the results workbook:', e.message); _annFailAt['x|' + ref] = Date.now(); }
+  catch (e) { console.error('[AutoUpdate] could not rebuild the results workbook:', e.message); _annFailAt['x|' + ref] = Date.now(); _annFailMsg['x|' + ref] = e.message; }
   finally {
     window._xlsxAuto = false; window._xlsxAutoName = null;
     (inMemoryFiles[ref].workpaper || []).forEach(f => { f._regen = false; });
