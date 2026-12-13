@@ -48449,8 +48449,21 @@ function makeColumnsResizable(tableId) {
 // genuinely, correctly opens the same, real, established login modal
 // this app has always used, per explicit request that this be the
 // landing page's only, real, live link.
+// Every step of signing in (landing Sign In, login Sign In, consent, forced password change, Select your
+// organization OK) is moved so its button sits at the same height as the button just pressed, so the pointer never has to move.
+function _alignCardToSignInY(btnId) {
+  try {
+    const btn = document.getElementById(btnId), card = btn && btn.closest('[id$="-overlay"] > div');
+    if (!card || window._signinY == null) return;
+    card.style.transform = '';
+    const r = btn.getBoundingClientRect(), c = card.getBoundingClientRect();
+    const dy = window._signinY - (r.top + r.height / 2);
+    card.style.transform = 'translateY(' + Math.round(Math.max(8 - c.top, Math.min(window.innerHeight - 8 - c.bottom, dy))) + 'px)';
+  } catch (e) {}
+}
 function _showRealLoginModalFromLanding() {
   const landing = document.getElementById('wf-landing-page');
+  try { const lb = document.getElementById('wf-landing-signin-btn'); if (lb && landing && landing.style.display !== 'none') { const r = lb.getBoundingClientRect(); window._signinY = r.top + r.height / 2; } } catch (e) {}
   if (landing) landing.style.display = 'none';
   // Real, explicit "hide the app" safeguard, per explicit request — a
   // real, defense-in-depth addition alongside the real, primary fix
@@ -48464,6 +48477,7 @@ function _showRealLoginModalFromLanding() {
   document.querySelectorAll('.page').forEach(p => p.classList.remove('active'));
   const overlay = document.getElementById('initial-login-overlay');
   if (overlay) overlay.style.display = 'flex';
+  _alignCardToSignInY('initial-login-ok-btn');
 }
 
 // Real, complete, actual direct-URL-access flow, per explicit
@@ -48667,24 +48681,10 @@ function _showRealConsentScreen(resumeFn) {
   _resumeAfterConsent = resumeFn;
   const overlay = document.getElementById('consent-screen-overlay');
   if (overlay) overlay.style.display = 'flex';
-  try { // the consent button sits at the same height as the Sign In button just pressed, so the pointer need not move
-    const btn = document.getElementById('consent-screen-ok-btn'), card = btn && btn.closest('#consent-screen-overlay > div');
-    if (card && window._loginBtnTop != null) {
-      card.style.transform = '';
-      const dy = window._loginBtnTop - btn.getBoundingClientRect().top, r = card.getBoundingClientRect();
-      card.style.transform = 'translateY(' + Math.round(Math.max(8 - r.top, Math.min(window.innerHeight - 8 - r.bottom, dy))) + 'px)';
-    }
-  } catch (e) {}
+  _alignCardToSignInY('consent-screen-ok-btn');
 }
 // The Select your organization window that follows is moved so its OK button sits where the consent button was.
-function _alignTenantModalToConsent() {
-  const btn = document.getElementById('tenant-selection-ok-btn');
-  const card = btn && btn.closest('#tenant-selection-overlay > div');
-  if (!card || window._consentBtnTop == null) return;
-  card.style.transform = '';
-  const dy = window._consentBtnTop - btn.getBoundingClientRect().top, r = card.getBoundingClientRect();
-  card.style.transform = 'translateY(' + Math.round(Math.max(8 - r.top, Math.min(window.innerHeight - 8 - r.bottom, dy))) + 'px)';
-}
+function _alignTenantModalToConsent() { _alignCardToSignInY('tenant-selection-ok-btn'); }
 function _acknowledgeConsentScreen() {
   const overlay = document.getElementById('consent-screen-overlay');
   try { const cb = document.getElementById('consent-screen-ok-btn'); if (cb && overlay && overlay.style.display !== 'none') window._consentBtnTop = cb.getBoundingClientRect().top; } catch (e) {}
@@ -48707,7 +48707,7 @@ async function _doRealLogin() {
   const passwordInput = document.getElementById('initial-login-password-input');
   const errEl = document.getElementById('initial-login-error');
   const okBtn = document.getElementById('initial-login-ok-btn');
-  try { if (okBtn) window._loginBtnTop = okBtn.getBoundingClientRect().top; } catch (e) {} // the consent window that follows lines its button up with this one
+  try { if (okBtn) { const r = okBtn.getBoundingClientRect(); window._signinY = r.top + r.height / 2; } } catch (e) {} // the windows that follow line their buttons up with this one
   const loginId = (useridInput?.value || '').trim();
   const password = passwordInput?.value || '';
 
@@ -48807,6 +48807,7 @@ function _toggleRealPasswordVisibility(inputId, btnEl) {
 function _promptRequiredPasswordChange() {
   const overlay = document.getElementById('required-password-change-overlay');
   if (overlay) overlay.style.display = 'flex';
+  _alignCardToSignInY('required-password-change-btn');
   const input = document.getElementById('required-password-change-input');
   if (input) { input.value = ''; input.type = 'password'; input.focus(); }
   const confirmInput = document.getElementById('required-password-change-confirm-input');
