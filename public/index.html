@@ -14317,7 +14317,7 @@ function renderAnalysisResultsGrid(ref) {
     // "just open it, no tick to jump to."
     const filesHtml = evidenceFiles.length
       ? evidenceFiles.map(f =>
-          `<a href="#" onclick="event.preventDefault();_openSampleFileAtMark('${escAttr(ref)}','${escAttr(f)}',1,true,null)" style="color:#1e40af;text-decoration:underline;margin-right:6px;white-space:nowrap" title="${escHtml(f)}">${escHtml(f)}</a>`
+          `<a href="#" onclick="event.preventDefault();event.stopPropagation();_gridSampleFileClick('${escAttr(ref)}','${escAttr(f)}')" style="color:#1e40af;text-decoration:underline;margin-right:6px;white-space:nowrap" title="${escHtml(f)}">${escHtml(f)}</a>`
         ).join('')
       : '';
 
@@ -46779,6 +46779,21 @@ function _openPdfInNewTab(ref, filename, page, isOriginal, attributeIndex, sampl
 // panel doesn't appear uninvited on every PDF someone happens to open.
 let _twGridPlacementCtx = null; // { ref, ai, fi } | null
 
+// A sample file link in the Testwork Grid's file column: in the reviewer workspace it downloads the file to the browser
+// (the PDF reviewer is opened from the workspace's own button); everywhere else it opens the viewer as before.
+async function _gridSampleFileClick(ref, filename) {
+  if (!(typeof _ws !== 'undefined' && _ws.on)) return _openSampleFileAtMark(ref, filename, 1, true, null);
+  const f = (inMemoryFiles[ref]?.sample || []).find(x => x.name === filename);
+  if (!f) { alert('That file could not be found among the attached sample files — it may have been removed or renamed.'); return; }
+  const a = document.createElement('a'); a.download = filename; a.style.display = 'none';
+  let url = null;
+  if (f._fileId) a.href = `/api/sample-files/${encodeURIComponent(ref)}/${encodeURIComponent(f._fileId)}/download`;
+  else if (typeof Blob !== 'undefined' && f instanceof Blob) { url = URL.createObjectURL(f); a.href = url; }
+  else if (typeof f.arrayBuffer === 'function') { url = URL.createObjectURL(new Blob([await f.arrayBuffer()], { type: f.type || 'application/octet-stream' })); a.href = url; }
+  else { return _openSampleFileAtMark(ref, filename, 1, true, null); }
+  document.body.appendChild(a); a.click(); a.remove();
+  if (url) setTimeout(() => URL.revokeObjectURL(url), 10000);
+}
 async function _openSampleFileAtMark(ref, filename, page, isOriginal, attributeIndex, sampleRowIndex, idxOverride) {
   const idx = idxOverride != null ? idxOverride : (inMemoryFiles[ref]?.sample || []).findIndex(f => f.name === filename);
   if (idx < 0) {
