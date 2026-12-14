@@ -17799,6 +17799,26 @@ function _salvageTruncatedJson(raw) {
   catch (e) { return null; }
 }
 
+// The Analyze AI calls travel through the server and the hosting layer. A 502/503/504 (or a dropped connection) from there is
+// usually momentary, so the same request is tried again, up to three times in all, before it counts as a failure.
+async function _fetchAiWithRetry(url, init) {
+  let last;
+  for (let attempt = 1; attempt <= 3; attempt++) {
+    try {
+      const r = await fetch(url, init);
+      if (![502, 503, 504, 529].includes(r.status) || attempt === 3) return r;
+      console.warn('[Analyze] AI request got HTTP ' + r.status + '; trying again (' + attempt + '/3).');
+      last = r;
+    } catch (e) {
+      if (e && e.name === 'AbortError') throw e; // the person's own cancel or the time limit: not retried
+      if (attempt === 3) throw e;
+      console.warn('[Analyze] AI request failed (' + e.message + '); trying again (' + attempt + '/3).');
+    }
+    await new Promise(res => setTimeout(res, attempt * 4000));
+  }
+  return last;
+}
+
 // ── Tick mark numbers (TM1, TM2, ...) ──────────────────────────────────────────────────────────────────────────────
 // Each tick mark carries a number (m.tm) handed out by the server per workpaper: never reused, unique across the whole
 // workpaper. It is shown ahead of the explanation but is not part of the explanation text, so it cannot be edited.
@@ -36998,7 +37018,7 @@ Format: {"results":[{"title":"<exact attribute title as provided>","marks":[{"re
 
       let response;
       try {
-        response = await fetch(apiUrl, {
+        response = await _fetchAiWithRetry(apiUrl, {
           method: 'POST',
           signal: controller.signal,
           headers,
@@ -37110,7 +37130,7 @@ Format: {"results":[{"title":"<exact attribute title as provided>","marks":[{"re
 
       let response;
       try {
-        response = await fetch(apiUrl, {
+        response = await _fetchAiWithRetry(apiUrl, {
           method: 'POST',
           signal: controller.signal,
           headers,
