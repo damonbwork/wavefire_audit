@@ -1853,6 +1853,8 @@ async function initDB() {
             PRIMARY KEY (tenant_id, workpaper_id)
           );
         `);
+        // Tick mark numbers (TM1, TM2, ...) come from a second, never-decreasing counter on the same row.
+        await pool.query(`ALTER TABLE workpaper_item_counter ADD COLUMN IF NOT EXISTS tm_last_value INTEGER NOT NULL DEFAULT 0`);
         console.log('DB: workpaper_item_counter ready');
       } catch (icErr) { console.warn('DB: workpaper_item_counter table skipped:', icErr.message); }
       // The attached Testwork results .xlsx is a snapshot. This remembers which file was generated last and a
@@ -6822,6 +6824,24 @@ app.get('/api/workpapers/:ref/access-check', async (req, res) => {
 // overridden_at — so a later Analyze re-run can never silently clobber a
 // person's own override, even though this endpoint runs unconditionally
 // on every Analyze completion.
+// Hands out the next `count` tick mark numbers (TM numbers) for a workpaper. One atomic upsert per call, so two people
+// can never be given the same number, and a number is never handed out again, even after its tick mark is deleted.
+app.post('/api/workpapers/:ref/tm-numbers', async (req, res) => {
+  if (!pool) return res.status(503).json({ error: 'No database' });
+  const count = Math.max(1, Math.min(5000, Math.floor(Number(req.body && req.body.count) || 1)));
+  try {
+    const wpId = await _resolveWorkpaperId(req.currentTenantId, req.params.ref);
+    if (!wpId) return res.status(404).json({ error: 'Workpaper not found' });
+    const r = await pool.query(
+      `INSERT INTO workpaper_item_counter (tenant_id, workpaper_id, last_value, tm_last_value) VALUES ($1,$2,0,$3)
+       ON CONFLICT (tenant_id, workpaper_id) DO UPDATE SET tm_last_value = workpaper_item_counter.tm_last_value + $3
+       RETURNING tm_last_value`,
+      [req.currentTenantId, wpId, count]);
+    const last = Number(r.rows[0].tm_last_value);
+    res.json({ ok: true, first: last - count + 1, last });
+  } catch (err) { return fail(res, err, 'POST /api/workpapers/:ref/tm-numbers:'); }
+});
+
 app.post('/api/workpapers/:ref/attribute-sample-results/bulk', async (req, res) => {
   if (!pool) return res.status(503).json({ error: 'No database' });
   const rows = Array.isArray(req.body?.results) ? req.body.results : [];

@@ -5650,7 +5650,7 @@ Testwork Grid" to build a blank grid and record each result yourself.
         </button>
         <!-- Right side -->
         <div style="width:0.5px;height:20px;background:rgba(255,255,255,0.15);flex-shrink:0"></div>
-        <button id="ann-addtick-btn" onclick="_rvToggleAddTick()" title="Click, then click the page where the Tick mark goes (Esc cancels)" style="font-size:11px;padding:3px 9px;border-radius:5px;border:0.5px solid rgba(255,255,255,0.25);cursor:pointer;background:rgba(255,255,255,0.1);color:#fff;font-weight:600;display:flex;align-items:center;gap:4px"><i class="ti ti-check"></i> Add Tick mark</button><span id="ann-addtick-ctx" style="display:none;font-size:11px;color:rgba(255,255,255,0.8);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:260px"></span>
+        <button id="ann-addtick-btn" onclick="_rvToggleAddTick()" title="Click, then click the page where the Tick mark goes (Esc cancels)" style="font-size:11px;padding:3px 9px;border-radius:5px;border:0.5px solid rgba(255,255,255,0.25);cursor:pointer;background:rgba(255,255,255,0.1);color:#fff;font-weight:600;display:flex;align-items:center;gap:4px"><i class="ti ti-check"></i> Add Tick mark</button><button id="ann-tmreport-btn" onclick="_tmReportMenu(this)" title="Download a report of the tick marks (number, page, pass/fail, explanation) as an Excel file" style="font-size:11px;padding:3px 9px;border-radius:5px;border:0.5px solid rgba(255,255,255,0.25);cursor:pointer;background:rgba(255,255,255,0.1);color:#fff;font-weight:600;display:flex;align-items:center;gap:4px"><i class="ti ti-file-spreadsheet"></i> TM report</button><span id="ann-addtick-ctx" style="display:none;font-size:11px;color:rgba(255,255,255,0.8);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:260px"></span>
       </div>
       <!-- Body -->
       <div id="file-preview-body" style="position:relative"><div id="file-preview-placeholder"><i class="ti ti-loader-2" style="font-size:32px;animation:spin 1s linear infinite"></i><span>Loading preview…</span></div></div>
@@ -8993,7 +8993,7 @@ function _attrMarkList(attrIdx) {
     const r = _cellMatch(_fpRef, gi, fi); // the same result the Testwork Grid cell shows
     if (!r) return;
     const er = ((eff[fi] && eff[fi].results) || []).find(x => x.title === r.title), ems = er ? _annMarksOf(er) : [];
-    _annMarksOf(r).forEach((m, n) => { if (m && m.sourceFile) out.push({ id: attrIdx + '/' + fi + ':' + n, result: (ems[n] && ems[n].result) || m.result || '', file: m.sourceFile, page: Number(m.page) || 1, ny: m.ny != null ? m.ny : 0.5, sample: fi, desc: fr.sampleDesc || '', rank: _attrFileRank(m.sourceFile) }); });
+    _annMarksOf(r).forEach((m, n) => { if (m && m.sourceFile) out.push({ id: attrIdx + '/' + fi + ':' + n, result: (ems[n] && ems[n].result) || m.result || '', file: m.sourceFile, page: _tmDrawnPage(m, _tmOpenKind(_fpRef)), ny: m.ny != null ? m.ny : 0.5, sample: fi, desc: fr.sampleDesc || '', rank: _attrFileRank(m.sourceFile) }); });
   });
   return out.sort((x, y) => x.rank - y.rank || x.file.localeCompare(y.file) || x.page - y.page || y.ny - x.ny || (x.id < y.id ? -1 : 1));
 }
@@ -9597,7 +9597,8 @@ async function _formFieldAnnotationsForFileFromResults_core(PDFLib, fileBytes, f
         font: font,
         textColor: textColor,
         backgroundColor: bg || rgb(1, 1, 1),
-        borderWidth: 0,
+        borderColor: rgb(0.62, 0.64, 0.67), // thin gray outline around every generated tick mark
+        borderWidth: 0.5,
       });
     } catch (addErr) {
       throw new Error(`[placeField] field.addToPage() failed for "${name}" (text: "${text.slice(0, 40)}"): ${addErr.message}`);
@@ -9638,26 +9639,11 @@ async function _formFieldAnnotationsForFileFromResults_core(PDFLib, fileBytes, f
   // Needed now that one attribute can place more than one field on the
   // same page when it carries more than one mark.
   var placedBoxesByPage = {};
-  function reserveNonOverlappingY(pgIdx, initialY, totalH) {
-    var GAP = 4;
-    var arr = placedBoxesByPage[pgIdx] || (placedBoxesByPage[pgIdx] = []);
-    var y = initialY;
-    var top = y + 2;
-    var bottom = y - totalH - 2;
-    var guard = 0, moved = true;
-    while (moved && guard++ < 500) {
-      moved = false;
-      for (var i = 0; i < arr.length; i++) {
-        var b = arr[i];
-        if (top > b.bottom - GAP && bottom < b.top + GAP) {
-          var shift = top - (b.bottom - GAP);
-          y -= shift; top -= shift; bottom -= shift;
-          moved = true;
-        }
-      }
-    }
-    arr.push({ top: top, bottom: bottom });
-    return y;
+  function reserveNonOverlappingY(pgIdx, initialY, totalH, pageH) {
+    // the page the mark ends up on is left in reserveNonOverlappingY.pg (a later page when this one is full)
+    var r = _wfPlaceY(placedBoxesByPage, pgIdx, initialY, totalH, pages.map(function (p) { return p.getSize().height; }));
+    reserveNonOverlappingY.pg = r.pg;
+    return r.y;
   }
 
   var anyPlaced = false;
@@ -9730,8 +9716,11 @@ async function _formFieldAnnotationsForFileFromResults_core(PDFLib, fileBytes, f
         } else if (mark.note) {
           lines.push(pdfText(String(mark.note).slice(0, 90)));
         }
+        if (mark.tm) { if (lines.length > 1) lines[1] = pdfText(_tmWith(mark, lines[1], ' - ')); else lines.push(pdfText(_tmLabel(mark))); }
         var fieldH = lines.length > 1 ? 28 : 14;
-        var finalY = reserveNonOverlappingY(pgIdx, pdfY, fieldH);
+        var finalY = reserveNonOverlappingY(pgIdx, pdfY, fieldH, ptH);
+        if (reserveNonOverlappingY.pg !== pgIdx) { pgIdx = reserveNonOverlappingY.pg; page = pages[pgIdx]; } // no room on its own page: it goes on the next page with room
+        _tmRecordDrawn(ref, mark, 'ff', pgIdx + 1);
 
         // Real, confirmed redesign, per direct request — the check/X
         // symbol is drawn geometrically, straight onto the page, the
@@ -9739,7 +9728,7 @@ async function _formFieldAnnotationsForFileFromResults_core(PDFLib, fileBytes, f
         // mechanism — this part isn't a form field at all, just a
         // visual indicator sitting beside the real field below.
         var symColor = isPass ? TICK_COLS.pass : TICK_COLS.fail;
-        var symX = (mark.nx != null) ? Math.max(2, Math.min(ptW - 40, mark.nx * ptW)) : 12, symY = finalY - 6;
+        var symX = (mark.nx != null) ? Math.max(2, Math.min(ptW - 300, mark.nx * ptW)) : 12, symY = finalY - 6; // symbol + 280pt field must end inside the page
         if (isPass) {
           page.drawLine({ start: { x: symX, y: symY }, end: { x: symX + 3, y: symY - 3 }, thickness: 1.6, color: symColor });
           page.drawLine({ start: { x: symX + 3, y: symY - 3 }, end: { x: symX + 8, y: symY + 5 }, thickness: 1.6, color: symColor });
@@ -9764,9 +9753,9 @@ async function _formFieldAnnotationsForFileFromResults_core(PDFLib, fileBytes, f
   // reserveNonOverlappingY and a plain text letter beside a real field,
   // matching how a pass/fail mark is drawn here.
   _lookupFindingsAndRecommendationsForFile(ref, fileName).forEach(item => {
-    const pgIdx = Math.max(0, (item.page || 1) - 1);
+    let pgIdx = Math.max(0, (item.page || 1) - 1);
     if (pgIdx >= pages.length) return;
-    const page = pages[pgIdx];
+    let page = pages[pgIdx];
     const ptH = page.getSize().height;
     const paraNum = Math.max(1, item.paragraph || 1);
     const paraFrac = Math.min(0.92, (paraNum + 1) / Math.max(attributes.length + 3, 10));
@@ -9774,7 +9763,8 @@ async function _formFieldAnnotationsForFileFromResults_core(PDFLib, fileBytes, f
     const lines = [pdfText('[' + item.ref + ']')];
     if (item.desc) lines.push(pdfText(String(item.desc).slice(0, 90)));
     const fieldH = lines.length > 1 ? 28 : 14;
-    const finalY = reserveNonOverlappingY(pgIdx, pdfY, fieldH);
+    const finalY = reserveNonOverlappingY(pgIdx, pdfY, fieldH, ptH);
+    if (reserveNonOverlappingY.pg !== pgIdx) { pgIdx = reserveNonOverlappingY.pg; page = pages[pgIdx]; } // no room on its own page: it goes on the next page with room
     const symColor = FINDREC_COLORS[item.type];
     page.drawText(FINDREC_LETTERS[item.type], { x: 12, y: finalY - 10, font: font, size: 11, color: symColor });
     const uid = fieldSeq++;
@@ -9851,7 +9841,7 @@ async function _burnAnnotationsForFileFromResults_core(PDFLib, fileBytes, fileNa
   const FINDREC_COLORS = { finding: rgb(0.85,0.55,0.02), recommendation: rgb(0.12,0.25,0.69) };
   const FINDREC_LETTERS = { finding: 'F', recommendation: 'R' };
   function drawTickMark(page, opts) {
-    const { x, y, pass, attrNum, detailText, detailFont, overridden, kind } = opts;
+    let { x, y, pass, attrNum, detailText, detailFont, overridden, kind } = opts;
     const effectiveKind = kind || (pass ? 'pass' : 'fail');
     const symColor = FINDREC_COLORS[effectiveKind] || (effectiveKind === 'pass' ? TICK_COLS.pass : TICK_COLS.fail);
     // Real, new — "OVR" is an application/testwork-grid concept only,
@@ -9898,6 +9888,7 @@ async function _burnAnnotationsForFileFromResults_core(PDFLib, fileBytes, fileNa
     const detailLineWidths = detailLines.map(l => (detailFont || fontReg).widthOfTextAtSize(l, 7));
     const maxDetailW = detailLineWidths.length ? Math.max.apply(null, detailLineWidths) : 0;
     const totalW = Math.max(symSize + 6 + numW + 8, maxDetailW);
+    x = Math.max(4, Math.min(x, page.getSize().width - totalW - 6)); // the whole box stays inside the page's right edge
 
     // One, single, shared background — the only layer behind
     // everything this mark needs, regardless of whether it's a plain
@@ -9914,6 +9905,7 @@ async function _burnAnnotationsForFileFromResults_core(PDFLib, fileBytes, fileNa
       x: x - 2, y: y - totalH - 2,
       width: totalW + 4, height: totalH + 4,
       color: rgb(1, 1, 1), opacity: 1,
+      borderColor: rgb(0.62, 0.64, 0.67), borderWidth: 0.5, // thin gray outline
     });
 
     // The symbol itself. Pass/fail stay geometric (a drawn check/X, per
@@ -9953,29 +9945,11 @@ async function _burnAnnotationsForFileFromResults_core(PDFLib, fileBytes, fileNa
   // y alone is enough to mean an overlap on the page — no need to also
   // compare x/width ranges.
   var placedBoxesByPage = {};
-  function reserveNonOverlappingY(pgIdx, initialY, totalH) {
-    var GAP = 4;
-    var arr = placedBoxesByPage[pgIdx] || (placedBoxesByPage[pgIdx] = []);
-    var y = initialY;
-    // Matches the real background rect's own bounds: top = y + 2, bottom
-    // = y - totalH - 2 (see the fixed formula in drawTickMark above).
-    var top = y + 2;
-    var bottom = y - totalH - 2;
-    var guard = 0;
-    var moved = true;
-    while (moved && guard++ < 500) {
-      moved = false;
-      for (var i = 0; i < arr.length; i++) {
-        var b = arr[i];
-        if (top > b.bottom - GAP && bottom < b.top + GAP) {
-          var shift = top - (b.bottom - GAP);
-          y -= shift; top -= shift; bottom -= shift;
-          moved = true;
-        }
-      }
-    }
-    arr.push({ top: top, bottom: bottom });
-    return y;
+  function reserveNonOverlappingY(pgIdx, initialY, totalH, pageH) {
+    // the page the mark ends up on is left in reserveNonOverlappingY.pg (a later page when this one is full)
+    var r = _wfPlaceY(placedBoxesByPage, pgIdx, initialY, totalH, pages.map(function (p) { return p.getSize().height; }));
+    reserveNonOverlappingY.pg = r.pg;
+    return r.y;
   }
 
   var exMap = _lookupExceptionRefMap(ref, wpResults, attributes);
@@ -10081,6 +10055,7 @@ async function _burnAnnotationsForFileFromResults_core(PDFLib, fileBytes, fileNa
         } else if (_noteText) {
           detailText = _noteText;
         }
+        if (mark.tm) detailText = _tmWith(mark, detailText, ' - '); // the tick mark number leads the explanation
 
         // Same geometry math drawTickMark itself uses internally — computed
         // here first only to know this mark's real footprint before
@@ -10091,7 +10066,9 @@ async function _burnAnnotationsForFileFromResults_core(PDFLib, fileBytes, fileNa
         var geomTotalH = geomDetailLines.length
           ? geomTopRowH + 6 + (geomDetailLines.length - 1) * geomLineH + 3
           : geomTopRowH - 4;
-        var finalY = reserveNonOverlappingY(pgIdx, pdfY, geomTotalH);
+        var finalY = reserveNonOverlappingY(pgIdx, pdfY, geomTotalH, ptH);
+        if (reserveNonOverlappingY.pg !== pgIdx) { pgIdx = reserveNonOverlappingY.pg; page = pages[pgIdx]; } // no room on its own page: it goes on the next page with room
+        _tmRecordDrawn(ref, mark, 'bi', pgIdx + 1);
 
         var tickX = (mark.nx != null) ? Math.max(2, Math.min(ptW - 20, mark.nx * ptW)) : 13;
         drawTickMark(page, { x: tickX, y: finalY, pass: isPass, attrNum: attrNum, detailText: detailText, detailFont: fontReg, overridden: !!mark.overridden });
@@ -10106,9 +10083,9 @@ async function _burnAnnotationsForFileFromResults_core(PDFLib, fileBytes, fileNa
   // reusing the exact same drawTickMark/reserveNonOverlappingY this
   // whole function already has in scope.
   _lookupFindingsAndRecommendationsForFile(ref, fileName).forEach(item => {
-    const pgIdx = Math.max(0, (item.page || 1) - 1);
+    let pgIdx = Math.max(0, (item.page || 1) - 1);
     if (pgIdx >= pages.length) return;
-    const page = pages[pgIdx];
+    let page = pages[pgIdx];
     const ptH = page.getSize().height;
     const paraNum = Math.max(1, item.paragraph || 1);
     const paraFrac = Math.min(0.92, (paraNum + 1) / Math.max(attributes.length + 3, 10));
@@ -10120,7 +10097,8 @@ async function _burnAnnotationsForFileFromResults_core(PDFLib, fileBytes, fileNa
     const geomTotalH = geomDetailLines.length
       ? geomTopRowH + 6 + (geomDetailLines.length - 1) * geomLineH + 3
       : geomTopRowH - 4;
-    const finalY = reserveNonOverlappingY(pgIdx, pdfY, geomTotalH);
+    const finalY = reserveNonOverlappingY(pgIdx, pdfY, geomTotalH, ptH);
+    if (reserveNonOverlappingY.pg !== pgIdx) { pgIdx = reserveNonOverlappingY.pg; page = pages[pgIdx]; } // no room on its own page: it goes on the next page with room
     drawTickMark(page, { x: 13, y: finalY, kind: item.type, attrNum: item.ref, detailText: detailText, detailFont: fontReg });
     anyPlaced = true;
   });
@@ -10190,7 +10168,7 @@ async function _burnAnnotationsForFileFromResultsGrouped_core(PDFLib, fileBytes,
   // the one structural difference from drawTickMark above, which draws
   // these same pieces directly and separately onto the real page.
   async function drawGroupedTickMark(destPage, opts) {
-    const { x, y, pass, attrNum, detailText, detailFont, overridden, kind } = opts;
+    let { x, y, pass, attrNum, detailText, detailFont, overridden, kind } = opts;
     const effectiveKind = kind || (pass ? 'pass' : 'fail');
     const symColor = FINDREC_COLORS[effectiveKind] || (effectiveKind === 'pass' ? TICK_COLS.pass : TICK_COLS.fail);
     // Real, new — "OVR" is an application/testwork-grid concept only,
@@ -10228,6 +10206,7 @@ async function _burnAnnotationsForFileFromResultsGrouped_core(PDFLib, fileBytes,
     const detailLineWidths = detailLines.map(l => (detailFont || fontReg).widthOfTextAtSize(l, 7));
     const maxDetailW = detailLineWidths.length ? Math.max.apply(null, detailLineWidths) : 0;
     const totalW = Math.max(symSize + 6 + numW + 8, maxDetailW);
+    x = Math.max(4, Math.min(x, destPage.getSize().width - totalW - 6)); // the whole box stays inside the page's right edge
 
     const tmpDoc = await PDFDocument.create();
     const tmpFontBold = await tmpDoc.embedFont(StandardFonts.HelveticaBold);
@@ -10241,7 +10220,7 @@ async function _burnAnnotationsForFileFromResultsGrouped_core(PDFLib, fileBytes,
     // re-based here to this tiny page's own origin.
     const lx = 2, ly = totalH + 2;
 
-    tmpPage.drawRectangle({ x: 0, y: 0, width: totalW + 4, height: totalH + 4, color: rgb(1,1,1), opacity: 1 });
+    tmpPage.drawRectangle({ x: 0.25, y: 0.25, width: totalW + 3.5, height: totalH + 3.5, color: rgb(1,1,1), opacity: 1, borderColor: rgb(0.62, 0.64, 0.67), borderWidth: 0.5 }); // thin gray outline
 
     const symX = lx + 2, symY = ly - topRowH / 2;
     if (FINDREC_LETTERS[effectiveKind]) {
@@ -10319,29 +10298,11 @@ async function _burnAnnotationsForFileFromResultsGrouped_core(PDFLib, fileBytes,
   // together (or at the same computed y) get pushed down clear of one
   // another instead of drawing on top of each other.
   const placedBoxesByPage = {};
-  function reserveNonOverlappingY(pgIdx, initialY, totalH) {
-    const GAP = 4;
-    const arr = placedBoxesByPage[pgIdx] || (placedBoxesByPage[pgIdx] = []);
-    let y = initialY;
-    // Matches the real background rect's own bounds: top = y + 2, bottom
-    // = y - totalH - 2 (see the fixed formula in drawGroupedTickMark above).
-    let top = y + 2;
-    let bottom = y - totalH - 2;
-    let guard = 0;
-    let moved = true;
-    while (moved && guard++ < 500) {
-      moved = false;
-      for (let i = 0; i < arr.length; i++) {
-        const b = arr[i];
-        if (top > b.bottom - GAP && bottom < b.top + GAP) {
-          const shift = top - (b.bottom - GAP);
-          y -= shift; top -= shift; bottom -= shift;
-          moved = true;
-        }
-      }
-    }
-    arr.push({ top: top, bottom: bottom });
-    return y;
+  function reserveNonOverlappingY(pgIdx, initialY, totalH, pageH) {
+    // the page the mark ends up on is left in reserveNonOverlappingY.pg (a later page when this one is full)
+    var r = _wfPlaceY(placedBoxesByPage, pgIdx, initialY, totalH, pages.map(function (p) { return p.getSize().height; }));
+    reserveNonOverlappingY.pg = r.pg;
+    return r.y;
   }
 
   const exMap = _lookupExceptionRefMap(ref, wpResults, attributes);
@@ -10376,9 +10337,9 @@ async function _burnAnnotationsForFileFromResultsGrouped_core(PDFLib, fileBytes,
           continue; // can't confidently attribute an unattributed mark to this one file when multiple originals exist
         }
 
-        const pgIdx = Math.max(0, (mark.page || 1) - 1);
+        let pgIdx = Math.max(0, (mark.page || 1) - 1);
         if (pgIdx >= pages.length) continue;
-        const page = pages[pgIdx];
+        let page = pages[pgIdx];
         const ptH = page.getSize().height;
         const ptW = page.getSize().width;
 
@@ -10405,6 +10366,7 @@ async function _burnAnnotationsForFileFromResultsGrouped_core(PDFLib, fileBytes,
         } else if (_noteText) {
           detailText = _noteText;
         }
+        if (mark.tm) detailText = _tmWith(mark, detailText, ' - '); // the tick mark number leads the explanation
 
         // Same geometry math drawGroupedTickMark itself uses internally —
         // computed here first only to know this mark's real footprint
@@ -10415,7 +10377,9 @@ async function _burnAnnotationsForFileFromResultsGrouped_core(PDFLib, fileBytes,
         const geomTotalH = geomDetailLines.length
           ? geomTopRowH + 6 + (geomDetailLines.length - 1) * geomLineH + 3
           : geomTopRowH - 4;
-        const finalY = reserveNonOverlappingY(pgIdx, pdfY, geomTotalH);
+        const finalY = reserveNonOverlappingY(pgIdx, pdfY, geomTotalH, ptH);
+        if (reserveNonOverlappingY.pg !== pgIdx) { pgIdx = reserveNonOverlappingY.pg; page = pages[pgIdx]; } // no room on its own page: it goes on the next page with room
+        _tmRecordDrawn(ref, mark, 'bi2', pgIdx + 1);
 
         const tickX = (mark.nx != null) ? Math.max(2, Math.min(ptW - 20, mark.nx * ptW)) : 13;
         await drawGroupedTickMark(page, { x: tickX, y: finalY, pass: isPass, attrNum: attrNum, detailText: detailText, detailFont: fontReg, overridden: !!mark.overridden });
@@ -10429,9 +10393,9 @@ async function _burnAnnotationsForFileFromResultsGrouped_core(PDFLib, fileBytes,
   // identical addition, just via this mechanism's own async
   // drawGroupedTickMark (each becomes its own discrete Stamp annotation).
   for (const item of _lookupFindingsAndRecommendationsForFile(ref, fileName)) {
-    const pgIdx = Math.max(0, (item.page || 1) - 1);
+    let pgIdx = Math.max(0, (item.page || 1) - 1);
     if (pgIdx >= pages.length) continue;
-    const page = pages[pgIdx];
+    let page = pages[pgIdx];
     const ptH = page.getSize().height;
     const paraNum = Math.max(1, item.paragraph || 1);
     const paraFrac = Math.min(0.92, (paraNum + 1) / Math.max(attributes.length + 3, 10));
@@ -10443,7 +10407,8 @@ async function _burnAnnotationsForFileFromResultsGrouped_core(PDFLib, fileBytes,
     const geomTotalH = geomDetailLines.length
       ? geomTopRowH + 6 + (geomDetailLines.length - 1) * geomLineH + 3
       : geomTopRowH - 4;
-    const finalY = reserveNonOverlappingY(pgIdx, pdfY, geomTotalH);
+    const finalY = reserveNonOverlappingY(pgIdx, pdfY, geomTotalH, ptH);
+    if (reserveNonOverlappingY.pg !== pgIdx) { pgIdx = reserveNonOverlappingY.pg; page = pages[pgIdx]; } // no room on its own page: it goes on the next page with room
     await drawGroupedTickMark(page, { x: 13, y: finalY, kind: item.type, attrNum: item.ref, detailText: detailText, detailFont: fontReg });
     anyPlaced = true;
   }
@@ -10926,7 +10891,7 @@ async function _makeAcrobatAnnotatedCopyForEntries(ref, originalEntries, wpResul
               return; // can't confidently attribute an unattributed mark to this one file when multiple originals exist
             }
 
-            const pgIdx = Math.max(0, (mark.page || 1) - 1);
+            let pgIdx = Math.max(0, (mark.page || 1) - 1);
             if (pgIdx >= realPageHeights.length) return;
             const realPageHeight = realPageHeights[pgIdx];
             const realPageWidth = realPageWidths[pgIdx] || 612;
@@ -10940,9 +10905,11 @@ async function _makeAcrobatAnnotatedCopyForEntries(ref, originalEntries, wpResul
             // the paragraph-based estimate when present.
             const pdfY = (mark.ny != null) ? realPageHeight * mark.ny : realPageHeight * (1 - paraFrac);
             const iconSize = 20;
-            const stackIdx = stackCountByPage[pgIdx] || 0;
-            stackCountByPage[pgIdx] = stackIdx + 1;
-            const stackedY = pdfY - stackIdx * (iconSize + 4);
+            // nearest free slot on its page; when the page has no room left, on the next page that has room
+            const snPl = _wfPlaceY(stackCountByPage, pgIdx, pdfY - 2, iconSize, realPageHeights);
+            const stackedY = snPl.y + 2; // y is the icon's top edge
+            pgIdx = snPl.pg;
+            _tmRecordDrawn(ref, mark, 'sn', pgIdx + 1);
             const rectY1 = Math.max(0, stackedY - iconSize);
             const rectY2 = Math.max(iconSize, stackedY);
             const rectX1 = (mark.nx != null) ? Math.max(2, Math.min(realPageWidth - iconSize - 2, mark.nx * realPageWidth)) : 10;
@@ -10951,7 +10918,7 @@ async function _makeAcrobatAnnotatedCopyForEntries(ref, originalEntries, wpResul
             // only, per explicit request; it's never burned into the
             // PDF's own sticky-note contents.
             const exTag = exRef ? ' [' + exRef + ']' : '';
-            const contents = '[' + attrNum + ']' + exTag + (mark.note ? '\n' + String(mark.note).slice(0, 300) : '');
+            const contents = '[' + attrNum + ']' + exTag + ((mark.note || mark.tm) ? '\n' + _tmWith(mark, mark.note ? String(mark.note).slice(0, 300) : '', ' - ') : '');
 
             try {
               factory.createTextAnnotation({
@@ -17526,7 +17493,10 @@ async function _rvReloadViewer(ref, openName, src, page, nx, ny, ai) {
     const E = _annEng[ref] || (_annEng[ref] = { busy: false, again: false, lastCheck: 0, timer: null, sig: '' });
     for (let w = 0; E.busy && w < 120; w++) await new Promise(r => setTimeout(r, 250));
     E.busy = true;
-    try { await _annRegenSource(ref, src); } finally { E.busy = false; E.sig = ''; try { refreshFileList(ref, 'sample'); } catch (e) {} }
+    // The file open in the viewer is rebuilt first and shown; the sample file's other variants are rebuilt afterwards in the background.
+    const openIsAuto = _annAutoDerivs(ref).some(f => f._annotatedFrom === src && f.name === openName);
+    try { await _annRegenSource(ref, src, openIsAuto ? { only: openName } : null); } finally { E.busy = false; E.sig = ''; try { refreshFileList(ref, 'sample'); } catch (e) {} }
+    if (openIsAuto) _rvRegenRestLater(ref, src, openName);
     const arr = inMemoryFiles[ref]?.sample || [];
     const kind = (String(openName).match(/_annotated_(bi2|bi|ff|sn|mn)/i) || [])[1];
     let idx = arr.findIndex(f => f.name === openName);
@@ -17543,6 +17513,92 @@ async function _rvReloadViewer(ref, openName, src, page, nx, ny, ai) {
     }
     setTimeout(() => { const b2 = document.getElementById('file-preview-body'); if (b2) b2.scrollTop = keep; }, 900); // the page layout is ready by then
   } catch (e) { console.warn('[Reviewer] could not refresh the viewer:', e.message); }
+}
+
+// ── Tick mark report (Excel) ──
+function _tmReportRows(ref, onlySrc) {
+  const attrs = (wpTestAttributes[ref] || []).filter(a => a.title), rows = [];
+  let eff = []; try { eff = _effectiveWpResultsAll(ref) || []; } catch (e) {}
+  const pref = _tmOpenKind(ref);
+  (_wpAnalysisResults[ref] || []).forEach((fr, fi) => (fr.results || []).forEach(r => {
+    const gi = attrs.findIndex(a => a.title === r.title); if (gi < 0) return;
+    const er = ((eff[fi] && eff[fi].results) || []).find(x => x.title === r.title) || r;
+    _annMarksOf(er).forEach(m => {
+      if (!m || !m.tm || !m.sourceFile) return;
+      if (onlySrc && m.sourceFile !== onlySrc) return;
+      const k = pref || ['bi', 'bi2', 'ff', 'sn'].find(x => m.dp && m.dp[x]) || '';
+      rows.push([m.tm, 'TM' + m.tm, m.sourceFile, _tmDrawnPage(m, k), fi + 1, fr.sampleDesc || '', attrs[gi].attrRef || attrs[gi].num || String(gi + 1), r.title || '',
+        m.result === 'pass' ? 'Pass' : m.result === 'fail' ? 'Fail' : '', m.note || '', m.overridden ? 'Reviewer (override)' : m.nx != null ? 'Reviewer' : 'System']);
+    });
+  }));
+  return rows.sort((a, b) => a[0] - b[0]);
+}
+async function _tmDownloadReport(ref, onlySrc) {
+  try { await _tmAssign(ref); } catch (e) {}
+  const rows = _tmReportRows(ref, onlySrc);
+  if (!rows.length) { if (typeof showToast === 'function') showToast('No tick marks to report.'); else alert('No tick marks to report.'); return; }
+  const aoa = [['TM #', 'Tick mark', 'Sample file', 'Page', 'Sample #', 'Sample description', 'Attribute', 'Attribute title', 'Pass/Fail', 'Explanation', 'Set by']].concat(rows.map(r => r.slice(0)));
+  const ws = XLSX.utils.aoa_to_sheet(aoa);
+  ws['!cols'] = [{ wch: 6 }, { wch: 9 }, { wch: 34 }, { wch: 6 }, { wch: 9 }, { wch: 28 }, { wch: 10 }, { wch: 32 }, { wch: 9 }, { wch: 70 }, { wch: 18 }];
+  const wb = XLSX.utils.book_new(); XLSX.utils.book_append_sheet(wb, ws, 'Tick marks');
+  const d = new Date(), pad = n => String(n).padStart(2, '0');
+  XLSX.writeFile(wb, `${ref || 'Workpaper'}_TickMarks${onlySrc ? '_file' : ''}_${d.getFullYear()}${pad(d.getMonth() + 1)}${pad(d.getDate())}_${pad(d.getHours())}${pad(d.getMinutes())}.xlsx`);
+}
+function _tmReportMenu(btn) {
+  const old = document.getElementById('tm-report-menu'); if (old) { old.remove(); return; }
+  const ref = _fpRef; if (!ref) return;
+  const src = _attrCurSrc(), r = btn.getBoundingClientRect();
+  const m = document.createElement('div'); m.id = 'tm-report-menu';
+  m.style.cssText = `position:fixed;left:${r.left}px;top:${r.bottom + 4}px;z-index:100000;background:#fff;border:1px solid rgba(0,0,0,0.18);border-radius:8px;box-shadow:0 6px 18px rgba(0,0,0,0.2);padding:4px;min-width:200px;font:12px system-ui,sans-serif`;
+  const item = (label, fn) => { const b = document.createElement('div'); b.textContent = label; b.style.cssText = 'padding:7px 10px;border-radius:5px;cursor:pointer;color:#0f172a'; b.onmouseenter = () => { b.style.background = '#f1f5f9'; }; b.onmouseleave = () => { b.style.background = ''; }; b.onclick = () => { m.remove(); fn(); }; m.appendChild(b); };
+  item('Whole workpaper', () => _tmDownloadReport(ref, ''));
+  if (src) item('This file only', () => _tmDownloadReport(ref, src));
+  document.body.appendChild(m);
+  setTimeout(() => document.addEventListener('mousedown', function h(e) { if (!m.contains(e.target)) { m.remove(); } document.removeEventListener('mousedown', h, true); }, true), 0);
+}
+
+// Rebuilds a sample file's other annotated variants after the one the person is looking at has been shown.
+function _rvRegenRestLater(ref, src, openName) {
+  setTimeout(async () => {
+    const E = _annEng[ref] || (_annEng[ref] = { busy: false, again: false, lastCheck: 0, timer: null, sig: '' });
+    for (let w = 0; E.busy && w < 240; w++) await new Promise(r => setTimeout(r, 250));
+    if (E.busy) return;
+    E.busy = true;
+    try { await _annRegenSource(ref, src, { skip: openName }); } catch (e) { console.warn('[Reviewer] background rebuild failed:', e.message); }
+    finally { E.busy = false; E.sig = ''; try { refreshFileList(ref, 'sample'); } catch (e) {} try { _annKick(ref); } catch (e) {} }
+  }, 50);
+}
+
+// While a moved tick mark is being written into the PDF: a wait cursor, a small notice, and no second drag.
+function _rvMoveBusy(on) {
+  window._rvMoveBusyF = !!on;
+  let st = document.getElementById('rv-busy-css');
+  if (on) {
+    if (!st) { st = document.createElement('style'); st.id = 'rv-busy-css'; st.textContent = '#file-preview-body, #file-preview-body *{cursor:progress !important}'; document.head.appendChild(st); }
+    const body = document.getElementById('file-preview-body');
+    if (body && body.parentElement && !document.getElementById('rv-busy-note')) {
+      const n = document.createElement('div'); n.id = 'rv-busy-note';
+      n.style.cssText = 'position:absolute;top:8px;left:50%;transform:translateX(-50%);z-index:90;background:#1e293b;color:#fff;font:600 11px system-ui,sans-serif;padding:5px 12px;border-radius:12px;pointer-events:none;box-shadow:0 2px 8px rgba(0,0,0,.25)';
+      n.textContent = 'Updating PDF…';
+      const host = body.parentElement; if (getComputedStyle(host).position === 'static') host.style.position = 'relative';
+      host.appendChild(n);
+    }
+  } else {
+    if (st) st.remove();
+    const n = document.getElementById('rv-busy-note'); if (n) n.remove();
+    document.querySelectorAll('.rv-pending').forEach(e => e.remove());
+  }
+}
+// At once on drop: cover the old spot and show the tick mark at its new spot, until the PDF has been rewritten.
+function _rvShowPending(t, oldBox, newBox) {
+  const ov = document.getElementById('pdf-ann-overlay'); if (!ov) return;
+  const cover = document.createElement('div'); cover.className = 'rv-pending';
+  cover.style.cssText = `position:absolute;z-index:70;pointer-events:none;background:#fff;left:${oldBox.left}px;top:${oldBox.top}px;width:${oldBox.w}px;height:${oldBox.h}px`;
+  const col = t.result === 'fail' ? '#dc2626' : t.result === 'pass' ? '#16a34a' : '#475569';
+  const nb = document.createElement('div'); nb.className = 'rv-pending';
+  nb.style.cssText = `position:absolute;z-index:71;pointer-events:none;box-sizing:border-box;background:#fff;border:0.5px solid #9ca3af;overflow:hidden;padding:1px 3px;font:9px/1.15 Helvetica,Arial,sans-serif;color:#595959;left:${newBox.left}px;top:${newBox.top}px;width:${oldBox.w}px;height:${oldBox.h}px`;
+  nb.innerHTML = '<span style="color:' + col + ';font-weight:700;font-size:11px">' + (t.result === 'fail' ? '✗' : t.result === 'pass' ? '✓' : '•') + '</span><span style="font-weight:700;color:#262626"> [' + escHtml(String(t.ref || '')) + ']</span><div style="font-size:7px;color:#595959">' + escHtml(t.note || '') + '</div>';
+  ov.appendChild(cover); ov.appendChild(nb);
 }
 
 // The modal for a new tick mark / general comment, or for editing a general comment (opts.comment).
@@ -17602,6 +17658,7 @@ function _rvOpenTickModal(opts) {
           <div style="display:flex;gap:6px;max-width:420px">${RES.map(([k, l, c, bg]) => `<button class="rvt-res" data-r="${k}" style="flex:1;padding:6px 0;border-radius:4px;cursor:pointer;font-weight:700;border:1px solid ${full && result === k ? c : 'rgba(0,0,0,0.15)'};background:${full && result === k ? bg : '#fff'};color:${c}">${l}</button>`).join('')}</div>
           ${full && !result ? '<div style="font-size:11px;color:var(--text-tertiary);margin-top:4px">None selected: the Tick mark is added to the cell without changing its pass/fail result. Click a button again to clear it.</div>' : ''}</div>
         ${full && exNotes().length ? `<label style="display:flex;flex-direction:column;gap:3px"><span style="font-size:10px;text-transform:uppercase;letter-spacing:.3px;color:var(--text-tertiary)">Select existing explanation</span><select class="rvt-exnote" style="width:100%;font-size:12px;padding:5px;border:1px solid rgba(0,0,0,0.2);border-radius:4px"><option value="">— Select existing explanation —</option>${exNotes().map((n, i) => `<option value="${i}">${escHtml(n.slice(0, 90))}${n.length > 90 ? '…' : ''}</option>`).join('')}</select></label>` : ''}
+        ${tk && tk.tm ? `<div style="font-size:12px;color:var(--text-secondary)"><span style="display:inline-block;padding:2px 8px;border-radius:10px;background:#e2e8f0;color:#1e293b;font-weight:700">TM${tk.tm}</span> <span style="font-size:11px;color:var(--text-tertiary)">The tick mark number is assigned by WaveFire and cannot be changed.</span></div>` : ''}
         <label style="display:flex;flex-direction:column;gap:3px"><span style="font-size:10px;text-transform:uppercase;letter-spacing:.3px;color:var(--text-tertiary)">${full ? 'Tick mark explanation' : 'Comment'}</span>
           <textarea class="rvt-text" rows="4" placeholder="${full ? 'Tick mark explanation' : 'Comment text'}" style="font-size:12px;padding:6px 8px;border:1px solid rgba(0,0,0,0.2);border-radius:6px;font-family:inherit;resize:vertical">${escHtml(text)}</textarea></label>
         ${changing ? `<label style="display:flex;flex-direction:column;gap:3px"><span style="font-size:10px;text-transform:uppercase;letter-spacing:.3px;color:var(--text-tertiary)">Rationale (optional): why is the existing pass/fail designation being overwritten?</span><textarea class="rvt-rat" rows="2" style="font-size:12px;padding:6px 8px;border:1px solid rgba(0,0,0,0.2);border-radius:6px;font-family:inherit;resize:vertical">${escHtml(rationale)}</textarea></label>` : ''}
@@ -17720,6 +17777,7 @@ function _rvRenderCommentMarkers(tries) {
 // their tick marks in. So the marks are drawn here over the page from WaveFire's own data (where each was placed, its
 // result and explanation), and clicking one opens it for editing. Burned-in and Stamp copies already show their marks
 // and are left exactly as they are.
+const _tmViewerAsked = {};
 function _rvTickLayerMarks(ref, src) {
   const attrs = (wpTestAttributes[ref] || []).filter(a => a.title), out = [];
   let eff = []; try { eff = _effectiveWpResultsAll(ref) || []; } catch (e) {}
@@ -17730,12 +17788,13 @@ function _rvTickLayerMarks(ref, src) {
     if (gi < 0) return;
     const er = ((eff[fi] && eff[fi].results) || []).find(x => x.title === r.title) || r;
     const raw = r.marks || [];
+    if (raw.some(x => x && !x.tm) && !_tmViewerAsked[ref]) { _tmViewerAsked[ref] = true; _tmAssign(ref).then(n => { _tmViewerAsked[ref] = false; if (n) { try { _rvRenderTickLayer(); } catch (e) {} } }); }
     _annMarksOf(er).forEach((m, n) => {
       if (!m || m.sourceFile !== src) return;
       const placed = m.nx != null;
       const rawIdx = placed ? raw.findIndex(x => x && x.nx === m.nx && x.ny === m.ny && x.page === m.page && x.sourceFile === m.sourceFile) : -1;
       const para = Math.max(1, m.paragraph || (gi + 1));
-      out.push({ fi, gi, title: r.title, ref: attrs[gi].attrRef || attrs[gi].num || String(gi + 1), page: Number(m.page) || 1,
+      out.push({ fi, gi, title: r.title, tm: m.tm || 0, ref: attrs[gi].attrRef || attrs[gi].num || String(gi + 1), page: _tmDrawnPage(m, _tmOpenKind(ref)),
         nx: placed ? m.nx : 0.02, ny: placed ? m.ny : 1 - Math.min(0.92, (para + 1) / Math.max(attrs.length + 3, 10)),
         result: m.result || '', note: m.note || '', aiNote: _ovShownNote('', r.marks, r), n, folded: er !== r, placed, rawIdx, items: ((cellItems.get(gi + ':' + fi) || []).map(e => e.ref).filter(Boolean)) });
     });
@@ -17743,6 +17802,106 @@ function _rvTickLayerMarks(ref, src) {
   return out;
 }
 // Hover card for a Tick mark in the PDF reviewer (a plain title tooltip cannot be bold).
+// ── Tick mark numbers (TM1, TM2, ...) ──────────────────────────────────────────────────────────────────────────────
+// Each tick mark carries a number (m.tm) handed out by the server per workpaper: never reused, unique across the whole
+// workpaper. It is shown ahead of the explanation but is not part of the explanation text, so it cannot be edited.
+function _tmLabel(m) { return m && m.tm ? 'TM' + m.tm : ''; }
+function _tmWith(m, note, sep) { const l = _tmLabel(m); return l ? (note ? l + (sep || ' – ') + note : l) : (note || ''); }
+function _tmStrip(s) { return String(s == null ? '' : s).replace(/^\s*TM\d+(?:\s+[-–]\s*|\s*$)/i, ''); } // reads back what a PDF holds without the number
+// Page a tick mark is really drawn on in the annotated copy of the given kind (it moves to a later page when its own is full).
+function _tmDrawnPage(m, kind) { const d = m && m.dp; return d && kind && d[kind] ? Number(d[kind]) : (Number(m && m.page) || 1); }
+function _tmOpenKind(ref) { const e = ((inMemoryFiles[ref || _fpRef] || {}).sample || [])[_fpIdx]; const k = e && String(e.name || '').match(/_annotated_(bi2|bi|ff|sn)/i); return k ? k[1].toLowerCase() : ''; }
+let _tmLock = null;
+async function _tmAssign(ref) {
+  while (_tmLock) { try { await _tmLock; } catch (e) {} }
+  let done; _tmLock = new Promise(r => { done = r; });
+  try {
+    const attrs = (wpTestAttributes[ref] || []).filter(a => a.title), res = _wpAnalysisResults[ref] || [], need = [];
+    res.forEach((fr, fi) => (fr.results || []).forEach(r => {
+      const gi = attrs.findIndex(a => a.title === r.title); if (gi < 0) return;
+      (r.marks || []).forEach((m, idx) => {
+        if (!m || m.tm) return;
+        const placed = m.nx != null, para = Math.max(1, m.paragraph || (gi + 1));
+        need.push({ m, fi, gi, idx, page: Number(m.page) || 1, ey: placed ? 1 - m.ny : Math.min(0.92, (para + 1) / Math.max(attrs.length + 3, 10)) });
+      });
+    }));
+    if (!need.length) return 0;
+    need.sort((a, b) => a.fi - b.fi || a.page - b.page || a.ey - b.ey || a.gi - b.gi || a.idx - b.idx);
+    const r = await fetch('/api/workpapers/' + encodeURIComponent(ref) + '/tm-numbers', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ count: need.length }) });
+    if (!r.ok) { console.warn('[TickMarks] could not get tick mark numbers:', r.status); return 0; }
+    const j = await r.json(); if (!j || !j.first) return 0;
+    need.forEach((x, i) => { x.m.tm = j.first + i; });
+    const cells = new Map(); need.forEach(x => cells.set(x.gi + ':' + x.fi, x));
+    const results = [];
+    cells.forEach(x => { const e = (res[x.fi].results || []).find(q => q.marks && q.marks.includes(x.m)); if (e) results.push({ attributeIndex: x.gi, sampleRowIndex: x.fi, marksOnly: true, marks: e.marks }); });
+    if (results.length) await fetch('/api/workpapers/' + encodeURIComponent(ref) + '/attribute-sample-results/bulk', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ results }) });
+    return need.length;
+  } catch (e) { console.warn('[TickMarks] numbering failed:', e.message); return 0; }
+  finally { _tmLock = null; done(); }
+}
+// The pages the generators really drew each tick mark on, kept until they have been saved on the marks.
+const _tmDrawn = {}; let _tmDrawnTimer = null;
+function _tmRecordDrawn(ref, mark, kind, pageNo) {
+  if (!mark || !mark.tm || !ref) return;
+  (_tmDrawn[ref] = _tmDrawn[ref] || {})[mark.tm + '|' + kind] = pageNo;
+  clearTimeout(_tmDrawnTimer); _tmDrawnTimer = setTimeout(_tmFlushDrawn, 1500);
+}
+async function _tmFlushDrawn() {
+  const refs = Object.keys(_tmDrawn);
+  for (const ref of refs) {
+    const rec = _tmDrawn[ref]; delete _tmDrawn[ref];
+    const attrs = (wpTestAttributes[ref] || []).filter(a => a.title), res = _wpAnalysisResults[ref] || [], out = [];
+    res.forEach((fr, fi) => (fr.results || []).forEach(r => {
+      const gi = attrs.findIndex(a => a.title === r.title); if (gi < 0) return;
+      let changed = false;
+      (r.marks || []).forEach(m => {
+        if (!m || !m.tm) return;
+        ['bi', 'bi2', 'ff', 'sn'].forEach(k => {
+          const v = rec[m.tm + '|' + k]; if (v == null) return;
+          const cur = m.dp && m.dp[k] ? m.dp[k] : null;
+          if (v !== (Number(m.page) || 1)) { if (cur !== v) { m.dp = m.dp || {}; m.dp[k] = v; changed = true; } }
+          else if (cur != null) { delete m.dp[k]; if (!Object.keys(m.dp).length) delete m.dp; changed = true; }
+        });
+      });
+      if (changed) out.push({ attributeIndex: gi, sampleRowIndex: fi, marksOnly: true, marks: r.marks });
+    }));
+    if (out.length) { try { await fetch('/api/workpapers/' + encodeURIComponent(ref) + '/attribute-sample-results/bulk', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ results: out }) }); } catch (e) {} }
+  }
+}
+
+// Finds the nearest free vertical slot for a tick mark box on a page: [y-totalH-2, y+2] must not touch a box already placed
+// (GAP apart) and must stay inside the page. Tries the wanted spot, then alternately below and above it.
+function _wfFreeY(arr, initialY, totalH, pageH) {
+  var GAP = 4, M = 4;
+  var hi = pageH ? pageH - M - 2 : Infinity, lo = pageH ? totalH + 2 + M : -Infinity;
+  var clamp = function (y) { return Math.max(lo, Math.min(hi, y)); };
+  var free = function (y) {
+    var top = y + 2, bottom = y - totalH - 2;
+    for (var i = 0; i < arr.length; i++) { var b = arr[i]; if (top > b.bottom - GAP && bottom < b.top + GAP) return false; }
+    return true;
+  };
+  var y0 = clamp(initialY);
+  if (free(y0)) return y0;
+  var span = pageH || 2000;
+  for (var st = 2; st <= span; st += 2) {
+    var d = clamp(y0 - st); if (free(d)) return d;
+    var u = clamp(y0 + st); if (free(u)) return u;
+  }
+  return null; // no room left on this page
+}
+// Places a tick mark box: the nearest free slot on its own page; when that page has no room left, on the next page that has
+// room (starting near its top). Only when no later page has room either does it stay, overlapping, on its own page.
+function _wfPlaceY(byPage, pgIdx, initialY, totalH, heights) {
+  for (var pg = pgIdx; pg < heights.length; pg++) {
+    var arr = byPage[pg] || (byPage[pg] = []);
+    var y = _wfFreeY(arr, pg === pgIdx ? initialY : heights[pg] * 0.93, totalH, heights[pg]);
+    if (y != null) { arr.push({ top: y + 2, bottom: y - totalH - 2 }); return { pg: pg, y: y }; }
+  }
+  window._wfCrowded = (window._wfCrowded || 0) + 1; try { console.warn('[Annotate] no page has room left for a tick mark; it was left overlapping.'); } catch (e) {}
+  var a0 = byPage[pgIdx] || (byPage[pgIdx] = []), h0 = heights[pgIdx] || 792, y0 = Math.max(totalH + 6, Math.min(h0 - 6, initialY));
+  a0.push({ top: y0 + 2, bottom: y0 - totalH - 2 });
+  return { pg: pgIdx, y: y0 };
+}
 function _rvTipEl() {
   let t = document.getElementById('rv-tick-tip');
   if (!t) { t = document.createElement('div'); t.id = 'rv-tick-tip'; t.style.cssText = 'position:fixed;z-index:2147483000;display:none;max-width:380px;background:#1e293b;color:#fff;font-size:12px;line-height:1.4;padding:8px 11px;border-radius:6px;box-shadow:0 6px 20px rgba(0,0,0,.3);pointer-events:none;word-break:break-word'; document.body.appendChild(t); }
@@ -17786,7 +17945,7 @@ function _rvRenderTickLayer(tries) {
       el.dataset.rvkey = key; el.dataset.fi = t.fi; el.dataset.gi = t.gi; el.dataset.n = t.n; el.dataset.page = t.page; el.dataset.nx = t.nx; el.dataset.ny = t.ny;
       { // hover: pass/fail, sample and its description, attribute (all bold), a blank line, then the explanation
         const fr = (_wpAnalysisResults[_fpRef] || [])[t.fi], sd = fr && fr.sampleDesc ? String(fr.sampleDesc) : '';
-        el.dataset.tipHtml = `<div style="font-weight:700">${escHtml(_rvResultLabel(t.result) || 'Tick mark')}</div><div style="font-weight:700">${escHtml('Attribute ' + (t.ref || '') + ' ' + (t.title || '') + tag)}</div><div style="font-weight:700">${escHtml('Sample ' + (t.fi + 1) + (sd ? ' — ' + sd : ''))}</div>${(t.note || '').trim() ? `<div style="margin-top:8px;white-space:pre-wrap">${escHtml(t.note)}</div>` : ''}${t.placed ? '' : '<div style="margin-top:6px;opacity:.7;font-size:11px">(position is approximate)</div>'}`;
+        el.dataset.tipHtml = `<div style="font-weight:700">${escHtml(_rvResultLabel(t.result) || 'Tick mark')}</div><div style="font-weight:700">${escHtml('Attribute ' + (t.ref || '') + ' ' + (t.title || '') + tag)}</div><div style="font-weight:700">${escHtml('Sample ' + (t.fi + 1) + (sd ? ' — ' + sd : ''))}</div>${((t.note || '').trim() || t.tm) ? `<div style="margin-top:8px;white-space:pre-wrap">${escHtml(_tmWith({ tm: t.tm }, (t.note || '').trim()))}</div>` : ''}${t.placed ? '' : '<div style="margin-top:6px;opacity:.7;font-size:11px">(position is approximate)</div>'}`;
         el.setAttribute('aria-label', 'Tick mark');
         el.addEventListener('mouseenter', ev => _rvTipShow(ev, el.dataset.tipHtml));
         el.addEventListener('mousemove', _rvTipMove);
@@ -17796,7 +17955,7 @@ function _rvRenderTickLayer(tries) {
       // (symbol and explanation); the others cover the tick.
       let bx = boxes && boxes[i], x0, y1, w, h;
       if (!bx && (kind === 'bi' || kind === 'bi2')) { // not found in the PDF: the box where the generator would have put it
-        const n = (t.note || '').length, lines = Math.max(1, Math.ceil(n / 55));
+        const n = (t.note || '').length + (t.tm ? String(t.tm).length + 5 : 0), lines = Math.max(1, Math.ceil(n / 55));
         const bw = Math.max(36, Math.min(200, n * 3.4)) + 4, bh = (n ? 25 + (lines - 1) * 8.05 : 12) + 4;
         bx = { x0: t.nx * W - 2, y1: t.ny * H + 2, x1: t.nx * W - 2 + bw, y0: t.ny * H + 2 - bh, est: true };
       }
@@ -17824,8 +17983,8 @@ function _rvRenderTickLayer(tries) {
         el.innerHTML = `<svg viewBox="0 0 20 20" width="100%" height="100%" style="display:block;pointer-events:none;overflow:visible" fill="none" stroke="${col}" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round">${g}</svg>`;
       }
       const edit = () => {
-        if (isPlaced) _rvOpenTickModal({ ref: _fpRef, src, openName: entry.name, tick: { ai: t.gi, fi: t.fi, markIdx: t.rawIdx, page: t.page, nx: t.nx, ny: t.ny } });
-        else _rvOpenTickModal({ ref: _fpRef, src, openName: entry.name, tick: { aiMark: true, aiIdx: t.n, folded: t.folded, ai: t.gi, fi: t.fi, markIdx: -1, page: t.page, nx: t.nx, ny: t.ny, result: t.result, note: t.note, aiNote: t.aiNote } });
+        if (isPlaced) _rvOpenTickModal({ ref: _fpRef, src, openName: entry.name, tick: { tm: t.tm, ai: t.gi, fi: t.fi, markIdx: t.rawIdx, page: t.page, nx: t.nx, ny: t.ny } });
+        else _rvOpenTickModal({ ref: _fpRef, src, openName: entry.name, tick: { tm: t.tm, aiMark: true, aiIdx: t.n, folded: t.folded, ai: t.gi, fi: t.fi, markIdx: -1, page: t.page, nx: t.nx, ny: t.ny, result: t.result, note: t.note, aiNote: t.aiNote } });
       };
       const del = async () => {
         if (!confirm(isPlaced ? 'Delete this tick mark? Its explanation is removed from every annotated copy. The cell keeps its pass/fail result.' : 'Delete this AI tick mark? Its explanation is removed from every annotated copy of this file. The cell keeps its pass/fail result. Run Analyze again to bring the AI tick marks back.')) return;
@@ -17912,6 +18071,7 @@ document.addEventListener('mousedown', e => { // a click on the blank page clear
 // Press on a tick mark: select it, and if the pointer then travels, carry it to wherever it is let go.
 function _rvTickPointerDown(e, el, t, key, entry, src) {
   e.stopPropagation();
+  if (window._rvMoveBusyF) { e.preventDefault(); return; }
   if (e.button !== 0) return;
   e.preventDefault();
   _rvSelectKey(key);
@@ -17941,31 +18101,37 @@ function _rvTickPointerDown(e, el, t, key, entry, src) {
     const hit = canvases.find(c => { const r = c.getBoundingClientRect(); return ev.clientX >= r.left && ev.clientX <= r.right && ev.clientY >= r.top && ev.clientY <= r.bottom; });
     if (!hit) return; // let go off the pages: it stays where it was
     const cr = hit.getBoundingClientRect(), cl = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
-    await _rvMoveTick(t, entry, src, canvases.indexOf(hit) + 1, cl((ev.clientX - gx - cr.left) / cr.width, 0.01, 0.97), cl(1 - (ev.clientY - gy - cr.top) / cr.height, 0.02, 0.98));
+    const oldBox = { left: r0.left - orr.left, top: r0.top - orr.top, w: r0.width, h: r0.height };
+    const newBox = { left: r0.left - orr.left + ev.clientX - sx, top: r0.top - orr.top + ev.clientY - sy };
+    await _rvMoveTick(t, entry, src, canvases.indexOf(hit) + 1, cl((ev.clientX - gx - cr.left) / cr.width, 0.01, 0.97), cl(1 - (ev.clientY - gy - cr.top) / cr.height, 0.02, 0.98), () => { _rvMoveBusy(true); _rvShowPending(t, oldBox, newBox); });
   };
   document.addEventListener('mousemove', mv, true); document.addEventListener('mouseup', up, true);
 }
 // Puts a tick mark at a new page and position. A tick mark placed by hand just changes its position; an AI tick mark takes the
 // spot as its own (it is then drawn there instead of at the estimated place), keeping its result and explanation.
-async function _rvMoveTick(t, entry, src, page, nx, ny) {
+async function _rvMoveTick(t, entry, src, page, nx, ny, onGo) {
   const ref = _fpRef;
   if (!ref || !_guardWpEdit(ref)) return;
   const attr = (wpTestAttributes[ref] || []).filter(a => a.title)[t.gi];
   const e = attr && (((_wpAnalysisResults[ref] || [])[t.fi] || {}).results || []).find(r => r.title === attr.title);
   if (!e) return;
   e.marks = e.marks || [];
+  const go = () => { if (onGo) { const f = onGo; onGo = null; f(); } };
+  try {
   if (t.placed && t.rawIdx >= 0) {
     const mk = e.marks[t.rawIdx]; if (!mk) return;
-    mk.page = page; mk.nx = nx; mk.ny = ny;
+    go();
+    mk.page = page; mk.nx = nx; mk.ny = ny; delete mk.dp;
     if (t.rawIdx === e.marks.length - 1) e.page = page;
   } else if (t.folded) { // the cell was overridden, so its AI tick marks are shown as one: they become one tick mark placed by hand
     if (!confirm('This cell was overridden, so its AI tick marks are shown as one. Moving it replaces them with one tick mark placed by hand at the new spot. Continue?')) return;
+    go();
     if (!(await _deleteAiTickMark(ref, t.gi, t.fi, t.n, true))) return;
     if (!(await _placeManualTickMark(ref, t.gi, t.fi, t.result, t.note, { sourceFile: src, page, nx, ny }, ''))) return;
   } else {
     const mk = e.marks[t.n];
-    if (mk && mk.nx == null) { mk.page = page; mk.nx = nx; mk.ny = ny; if (mk === e.marks[e.marks.length - 1]) e.page = page; }
-    else if (!e.marks.length) e.marks = [{ result: e.result || t.result || '', note: e.note || t.note || '', sourceFile: src, page, nx, ny, section: e.section || '', paragraph: e.paragraph || 0 }];
+    if (mk && mk.nx == null) { go(); mk.page = page; mk.nx = nx; mk.ny = ny; delete mk.dp; if (mk === e.marks[e.marks.length - 1]) e.page = page; }
+    else if (!e.marks.length) { go(); e.marks = [{ result: e.result || t.result || '', note: e.note || t.note || '', sourceFile: src, page, nx, ny, section: e.section || '', paragraph: e.paragraph || 0 }]; }
     else return;
   }
   await _persistCellMarks(ref, t.gi, t.fi);
@@ -17973,6 +18139,7 @@ async function _rvMoveTick(t, entry, src, page, nx, ny) {
   _rvSelectKey(null);
   await _rvReloadViewer(ref, entry.name, src, page, nx, ny, t.gi);
   _rvRenderCommentMarkers();
+  } finally { if (window._rvMoveBusyF) _rvMoveBusy(false); }
 }
 // Where each tick mark really sits in a burned-in (bi) or Stamp (bi2) copy, read back from the PDF itself: the position the
 // burn finally used (it nudges overlapping marks down) is found from the explanation text on the page (bi) or from the Stamp
@@ -18001,6 +18168,7 @@ async function _rvBurnedBoxes(kind, marks) {
     marks.forEach((t, i) => {
       if (t.page !== pn) return;
       let key = keyOf(t.note).slice(0, 16);
+      if (key.length < 4 && t.tm) key = 'tm' + t.tm; // no explanation: the number is the text
       if (key.length < 4) { if (kind === 'ff' || kind === 'sn') key = keyOf(t.ref); else return; } // no usable explanation text: go by the attribute ref
       if (!key) return;
       const ex = t.nx * W, ey = t.ny * H;
@@ -30921,7 +31089,7 @@ async function _reconcileCollect(ref) {
           const mark = (marks || []).find(m => String(m.attrNum) === String(attrLabel));
           if (!mark) { cell.state = 'diff'; cell.flags.push('missing'); cell.missing = true; }
           else {
-            cell.note = (mark.rest || '').trim();
+            cell.note = _tmStrip(mark.rest || '').trim();
             cell.result = mark.result; // undefined for ff/bi2 (not readable)
             cell.ref = mark.exRef || '';
             if (cell.note !== grid.note) { cell.state = 'diff'; cell.flags.push(cell.note === '' ? 'removed' : 'text'); }
@@ -31386,7 +31554,7 @@ async function _syncOverrideToAnnotatedFiles(ref, attributeIndex, sampleRowIndex
     sourceFile: firstMark.sourceFile || match.sourceFile || originalNames[0],
     page: firstMark.page || match.page || 1,
     paragraph: firstMark.paragraph || match.paragraph || (attributeIndex + 1),
-    overridden: true,
+    overridden: true, tm: firstMark.tm, dp: firstMark.dp,
   };
 
   // A shallow "effective results" clone — only this one (attributeIndex,
@@ -31663,6 +31831,7 @@ async function _placeManualTickMark(ref, ai, fi, result, note, evidence, rationa
   entry.paragraph  = mark.paragraph;
 
   if (result) await _postOverride(ref, ai, fi, result, note, rationale, { prev: _prevState });
+  try { await _tmAssign(ref); } catch (e) {}
   await _persistCellMarks(ref, ai, fi);
 
   try {
@@ -31690,6 +31859,7 @@ async function _placeManualTickMark(ref, ai, fi, result, note, evidence, rationa
 // ends up with nothing left to annotate at all, it's removed entirely
 // rather than left behind as a stale, now-blank "_annotated" copy.
 async function _reburnCandidatesForFile(ref, candidates, opts) {
+  try { await _tmAssign(ref); } catch (e) {}
   opts = opts || {};
   const bucketArr = inMemoryFiles[ref]?.sample || [];
   // Reviewer overrides are part of what these files show, so they are rebuilt with them applied.
@@ -37219,6 +37389,13 @@ Format: {"results":[{"title":"<exact attribute title as provided>","marks":[{"re
 
   if (_timeoutHandle) clearTimeout(_timeoutHandle);
   // Persist results for this workpaper so viewer can use them after navigation
+  try { // a re-run keeps each tick mark's number (same sample, attribute and position in the cell's list)
+    const _old = _wpAnalysisResults[ref] || [];
+    analysisResults.forEach((fr, fi) => (fr.results || []).forEach(r => {
+      const o = ((_old[fi] && _old[fi].results) || []).find(q => q.title === r.title);
+      if (o && o.marks) (r.marks || []).forEach((m, i) => { if (m && !m.tm && o.marks[i] && o.marks[i].tm && o.marks[i].nx == null) m.tm = o.marks[i].tm; });
+    }));
+  } catch (e) {}
   _wpAnalysisResults[ref] = analysisResults.slice();
   // Also store on the workpaper object itself for deeper persistence
   const _wpObj = WORKPAPERS.find(w => w.ref === ref);
@@ -37436,6 +37613,7 @@ Format: {"results":[{"title":"<exact attribute title as provided>","marks":[{"re
   // unconditionally — none of the four mechanisms' own internal logic
   // needed to change for this, only whether each one gets invoked at
   // all for a given run.
+  try { await _tmAssign(ref); } catch (e) {} // every tick mark has its number before any annotated copy is drawn
   if (_annotationTypeSelection.bi) {
     _autoBurnAnnotatedFilesAfterAnalyze(ref).catch(err => console.error('[AutoAnnotate] Unexpected failure:', err));
   }
@@ -39091,7 +39269,7 @@ function _effectiveWpResultsAll(ref) {
         if (rest.length) {
           const aiSum0 = rest.map(m => `${m.result}${m.note ? ' - ' + m.note : ''}`).join('; '), f0 = rest[0] || {};
           out.unshift({ result: row.override_result, note: _ovShownNote(row.override_note, rest, r),
-            sourceFile: f0.sourceFile || r.sourceFile || '', page: f0.page || r.page || 1, paragraph: f0.paragraph || r.paragraph || (ai + 1), overridden: true });
+            sourceFile: f0.sourceFile || r.sourceFile || '', page: f0.page || r.page || 1, paragraph: f0.paragraph || r.paragraph || (ai + 1), overridden: true, tm: f0.tm, dp: f0.dp });
         }
         return { ...r, marks: out };
       }
@@ -39099,7 +39277,7 @@ function _effectiveWpResultsAll(ref) {
       const aiSummary = orig ? orig.map(m => `${m.result}${m.note ? ' - ' + m.note : ''}`).join('; ') : `${r.result || 'error'}${r.note ? ' - ' + r.note : ''}`;
       const first = (orig && orig[0]) || {};
       const syn = { result: row.override_result, note: _ovShownNote(row.override_note, orig, r),
-        sourceFile: first.sourceFile || r.sourceFile || '', page: first.page || r.page || 1, paragraph: first.paragraph || r.paragraph || (ai + 1), overridden: true };
+        sourceFile: first.sourceFile || r.sourceFile || '', page: first.page || r.page || 1, paragraph: first.paragraph || r.paragraph || (ai + 1), overridden: true, tm: first.tm, dp: first.dp };
       return { ...r, marks: [syn] };
     });
     return touched ? { ...fr, results } : fr;
@@ -39133,7 +39311,7 @@ function _annFpForSource(ref, src, effOpt) {
   const eff = effOpt || _effectiveWpResultsAll(ref);
   const attrs = (wpTestAttributes[ref] || []).filter(a => a.title);
   const idx = _annSourceSamples(eff, src);
-  const part = idx.map(fi => { const fr = eff[fi]; return [fi, fr.sampleDesc || '', (fr.results || []).map(r => [r.title, _annMarksOf(r).map(m => [m.result || '', m.note || '', m.sourceFile || '', m.page || 0, m.paragraph || 0, m.nx == null ? '' : m.nx, m.ny == null ? '' : m.ny])])]; });
+  const part = idx.map(fi => { const fr = eff[fi]; return [fi, fr.sampleDesc || '', (fr.results || []).map(r => [r.title, _annMarksOf(r).map(m => [m.result || '', m.note || '', m.sourceFile || '', m.page || 0, m.paragraph || 0, m.nx == null ? '' : m.nx, m.ny == null ? '' : m.ny, m.tm || ''])])]; });
   const items = _annItemsFor(ref, src, idx).map(e => _expItemRow(ref, e));
   const gcs = _gcForSource(ref, src).map(c => [c.id, c.page, c.nx, c.ny, c.text]); // only added when present, so files without comments keep their fingerprint
   const mks = _mkForSource(ref, src).map(m => [m.id, m.page, m.kind, m.x0, m.y0, m.x1, m.y1, m.note || '']); // likewise for highlights and boxes
@@ -39436,7 +39614,7 @@ async function _openNewAnnotationsPrompt(ref) {
         if (!match) { msg.textContent = 'That attribute has no result for this sample.'; add.disabled = keep.disabled = sSel.disabled = aSel.disabled = false; return; }
         const curRes = _ovRes(saved, saved?.ai_result || match.result) || 'pass';
         const curNote = (saved?.override_note || saved?.ai_note || match.note || '').trim();
-        const text = ((a.parsed ? a.parsed.rest : a.text) || '').trim() || `(annotation without text, page ${a.page})`;
+        const text = _tmStrip((a.parsed ? a.parsed.rest : a.text) || '').trim() || `(annotation without text, page ${a.page})`;
         await _postOverride(ref, ai, fi, curRes, curNote ? curNote + ' ' + text : text);
         renderAnalysisResultsGrid(ref);
         st.pending--; st.added++; msg.textContent = 'Added to the grid.';
@@ -39604,8 +39782,9 @@ async function _annRun(ref) {
   finally { E.busy = false; E.sig = ''; refreshFileList(ref, 'sample'); refreshFileList(ref, 'workpaper'); _xlsxStaleRefresh(ref); }
 }
 // Rebuilds EVERY auto-generated variant of one sample file together (all-or-none), from the untouched original.
-async function _annRegenSource(ref, src) {
-  const all = _annAutoDerivs(ref).filter(f => f._annotatedFrom === src);
+async function _annRegenSource(ref, src, opts) {
+  // opts.only: rebuild just that file (the one open in the viewer); opts.skip: rebuild all the others
+  const all = _annAutoDerivs(ref).filter(f => f._annotatedFrom === src && !(opts && opts.only && f.name !== opts.only) && !(opts && opts.skip && f.name === opts.skip));
   if (!all.length) return;
   // A file someone edited outside WaveFire is NOT overwritten: it waits for "Reconcile PDF to Wavefire", where the
   // person decides whether the PDF's edit or WaveFire's version wins. The rest of that sample file's variants are rebuilt.
@@ -46344,6 +46523,8 @@ function _openAttrResultsModal(ref, attributeIndex, attrRefLabel, attrTitle, onl
       linksEl.querySelectorAll('.attr-modal-file-link').forEach(a => {
         a.onclick = ev => {
           ev.preventDefault();
+          // In the reviewer workspace a sample file link downloads the file; it does not open or move the PDF reviewer.
+          if (typeof _ws !== 'undefined' && _ws.on) { ev.stopPropagation(); _gridSampleFileClick(ref, a.dataset.filename); return; }
           // Respects the same discard-warning gate Cancel uses — won't
           // navigate away and silently lose a pending override change.
           if (!closeModal()) return;
