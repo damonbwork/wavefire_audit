@@ -17802,6 +17802,22 @@ function _rvTickLayerMarks(ref, src) {
   return out;
 }
 // Hover card for a Tick mark in the PDF reviewer (a plain title tooltip cannot be bold).
+// A response cut off mid-way (output limit) still holds complete results before the cut. Walks the text, remembers the last point
+// where a whole object/array had just closed, cuts there and closes whatever is still open. Returns null if nothing usable.
+function _salvageTruncatedJson(raw) {
+  let inStr = false, esc = false; const stack = []; let best = null;
+  for (let i = 0; i < raw.length; i++) {
+    const c = raw[i];
+    if (inStr) { if (esc) esc = false; else if (c === '\\') esc = true; else if (c === '"') inStr = false; continue; }
+    if (c === '"') { inStr = true; continue; }
+    if (c === '{' || c === '[') stack.push(c === '{' ? '}' : ']');
+    else if (c === '}' || c === ']') { stack.pop(); if (stack.length) best = { end: i + 1, closers: stack.slice().reverse().join('') }; }
+  }
+  if (!best) return null;
+  try { const out = JSON.parse(raw.slice(0, best.end) + best.closers); console.warn('[Analyze] the AI response was cut off; kept everything up to the last complete entry (' + best.end + ' of ' + raw.length + ' characters).'); return out; }
+  catch (e) { return null; }
+}
+
 // ── Tick mark numbers (TM1, TM2, ...) ──────────────────────────────────────────────────────────────────────────────
 // Each tick mark carries a number (m.tm) handed out by the server per workpaper: never reused, unique across the whole
 // workpaper. It is shown ahead of the explanation but is not part of the explanation text, so it cannot be edited.
@@ -36977,7 +36993,7 @@ Format: {"results":[{"title":"<exact attribute title as provided>","marks":[{"re
       const reqTimeout = setTimeout(() => controller.abort(), 90000); // 90s — multiple documents in one request now, allow more time than the old single-file 60s
       const _realRequestBodyForThisCall = {
         model: 'claude-sonnet-4-6',
-        max_tokens: 4000,
+        max_tokens: 8000,
         system: systemPrompt,
         messages: [{
           role: 'user',
@@ -37095,10 +37111,10 @@ Format: {"results":[{"title":"<exact attribute title as provided>","marks":[{"re
       // set this can genuinely take longer than the old 90s allowed,
       // surfacing as a plain "The operation was aborted" error with no
       // other indication it was just a timeout, not a real failure.
-      const reqTimeout = setTimeout(() => controller.abort(), 180000);
+      const reqTimeout = setTimeout(() => controller.abort(), 240000);
       const _realRequestBodyForThisCallFast = {
         model: 'claude-sonnet-4-6',
-        max_tokens: 4000,
+        max_tokens: 8000,
         system: systemPrompt,
         messages: [{ role: 'user', content: [
           ...docBlocks,
@@ -37184,6 +37200,8 @@ Format: {"results":[{"title":"<exact attribute title as provided>","marks":[{"re
       try {
         parsed = JSON.parse(raw);
       } catch(parseErr) {
+       parsed = _salvageTruncatedJson(raw);
+       if (!parsed) {
         // Try to salvage partial JSON by closing any open structures
         let repaired = raw;
         // Close open string if needed
@@ -37215,6 +37233,7 @@ Format: {"results":[{"title":"<exact attribute title as provided>","marks":[{"re
             throw new Error(`JSON parse failed: ${parseErr.message}. Response started with: "${preview}"`);
           }
         }
+       }
       }
 
       // Real, new, per the pass-fail-override-and-sync plan — normalizes
