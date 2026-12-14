@@ -3414,25 +3414,6 @@
               </button>
             </div>
           </div>
-          <!-- Independent-mode results preview (checkbox unchecked) — shows
-               after a run; empty/hidden otherwise. -->
-          <div id="extdata-results-wrap" style="display:none;border-top:0.5px solid var(--border-light);overflow-x:auto">
-            <div style="padding:10px 16px 4px;font-size:11px;font-weight:600;color:var(--text-tertiary);text-transform:uppercase;letter-spacing:0.4px">Extraction results</div>
-            <table id="extdata-results-table" style="width:100%;border-collapse:collapse;font-size:12px">
-              <thead><tr id="extdata-results-hdr" style="background:var(--bg-secondary)"></tr></thead>
-              <tbody id="extdata-results-body"></tbody>
-            </table>
-            <div style="padding:12px 16px;display:flex;align-items:center;gap:10px">
-              <button class="btn-s" onclick="downloadExtractedDataXLSX()" style="font-size:12px;padding:7px 14px" title="Download all extracted results, regardless of mode, as an Excel file">
-                <svg xmlns="http://www.w3.org/2000/svg" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
-                Download extracted data (Excel)
-              </button>
-              <button class="btn-s" onclick="clearExtractedDataResults()" style="font-size:12px;padding:7px 14px" title="Remove all extraction results shown below — does not affect the field definitions above or the Sample Data grid">
-                <svg xmlns="http://www.w3.org/2000/svg" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/><path d="M10 11v6"/><path d="M14 11v6"/><path d="M9 6V4a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2"/></svg>
-                Clear extraction results
-              </button>
-            </div>
-          </div>
           </div>
         </div>
 
@@ -43128,7 +43109,11 @@ async function deleteMemFile(ref, bucket, idx) {
       const resp = await fetch(`/api/sample-files/${encodeURIComponent(ref)}/${encodeURIComponent(entry.fileId)}/archive`, {
         method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ archived: true }),
       });
-      if (!resp.ok) throw new Error(`Server responded ${resp.status}`);
+      // 404 = the server has no record with this id any more (it was already removed, or the auto-update engine replaced the
+      // annotated copy under a new id while this list still held the old one). Nothing live is left on the server to archive,
+      // so the file is simply taken out of the list instead of blocking the delete.
+      if (resp.status === 404) console.warn('[deleteMemFile] "' + name + '" was already gone from the server (404); removing it from the list.');
+      else if (!resp.ok) throw new Error(`Server responded ${resp.status}`);
     } catch (e) {
       console.error('[deleteMemFile] Could not archive backend file record:', e.message);
       alert(`"${name}" could not be deleted from the server (${e.message}). It has NOT been removed — try again, or check the browser console for details.`);
@@ -45791,55 +45776,23 @@ async function saveExtractedDataRecordsToDB(ref) {
 // field title, one row per found record, plus which file it came from.
 function renderExtractedDataResults(ref) {
   const records = wpExtractedDataRecords[ref] || [];
-  const wrap = document.getElementById('extdata-results-wrap');
-  const hdrRow = document.getElementById('extdata-results-hdr');
-  const body = document.getElementById('extdata-results-body');
-  if (!wrap || !hdrRow || !body) return;
-
-  // ALWAYS clear both header and body content first, unconditionally —
-  // previously the empty-records path only hid the wrapper via
-  // style.display and returned immediately, never actually clearing
-  // hdrRow.innerHTML/body.innerHTML. The old table's full content (every
-  // column, every row) was left completely intact underneath, invisible
-  // only for as long as nothing else ever caused the wrapper to become
-  // visible again — which is exactly how stale results could reappear
-  // fully populated despite the grid having genuinely been cleared. Now
-  // there is no path through this function that can leave old content
-  // sitting in the DOM.
-  hdrRow.innerHTML = '';
-  body.innerHTML = '';
-  const modalHdrEl  = document.getElementById('extract-modal-results-hdr');
-  const modalBodyEl = document.getElementById('extract-modal-results-body');
-  if (modalHdrEl)  modalHdrEl.innerHTML  = '';
-  if (modalBodyEl) modalBodyEl.innerHTML = '';
-
-  if (!records.length) { wrap.style.display = 'none'; _closeExtractResultsModal(); return; }
-  wrap.style.display = 'block';
+  const modalHdr  = document.getElementById('extract-modal-results-hdr');
+  const modalBody = document.getElementById('extract-modal-results-body');
+  if (!modalHdr || !modalBody) return;
+  // Results live only in the Extraction Results window (opened by Extract Sample Data when a run finishes, or by Mock Extraction
+  // Results afterwards). Always clear it first so no stale rows can be left behind.
+  modalHdr.innerHTML = '';
+  modalBody.innerHTML = '';
+  if (!records.length) { _closeExtractResultsModal(); return; }
 
   const fields = wpExtractedData[ref] || [];
   const titles = fields.map(f => f.title).filter(Boolean);
-
-  const hdrHtml = '<th style="padding:6px 12px;text-align:left;font-size:10px;font-weight:600;color:var(--text-tertiary);border-bottom:0.5px solid var(--border-light)">Source file</th>' +
-    titles.map(t => `<th style="padding:6px 12px;text-align:left;font-size:10px;font-weight:600;color:var(--text-tertiary);border-bottom:0.5px solid var(--border-light)">${escAttr(t)}</th>`).join('');
-
-  const bodyHtml = records.map(r => {
+  const th = t => `<th style="padding:6px 12px;text-align:left;font-size:10px;font-weight:600;color:var(--text-tertiary);border-bottom:0.5px solid var(--border-light)">${t}</th>`;
+  modalHdr.innerHTML = th('Source file') + titles.map(t => th(escAttr(t))).join('');
+  modalBody.innerHTML = records.map(r => {
     const cells = titles.map(t => `<td style="padding:6px 12px;border-bottom:0.5px solid var(--border-light);color:var(--text-secondary)">${escAttr(r.cells && r.cells[t] !== undefined ? r.cells[t] : '')}</td>`).join('');
     return `<tr><td style="padding:6px 12px;border-bottom:0.5px solid var(--border-light);color:var(--text-tertiary);font-style:italic">${escAttr(r.sourceFile||'')}</td>${cells}</tr>`;
   }).join('');
-
-  hdrRow.innerHTML = hdrHtml;
-  body.innerHTML = bodyHtml;
-
-  // Mirror the exact same markup into the floating Extraction Results
-  // modal (see _openExtractResultsModal below) so both stay in sync while
-  // the inline table below the buttons is still present — per explicit
-  // plan, the inline copy is slated for removal once the modal is
-  // confirmed working, at which point this function will target the
-  // modal's elements only.
-  const modalHdr  = document.getElementById('extract-modal-results-hdr');
-  const modalBody = document.getElementById('extract-modal-results-body');
-  if (modalHdr)  modalHdr.innerHTML  = hdrHtml;
-  if (modalBody) modalBody.innerHTML = bodyHtml;
 }
 
 // Removes all extraction RESULTS (the records shown in the table below the
@@ -45865,10 +45818,10 @@ async function clearExtractedDataResults(ref) {
   var extractedColCount = gridData ? gridData.columns.filter(function(c){ return c.systemAdded; }).length : 0;
 
   var message = extractedColCount > 0
-    ? 'Clear all extraction results shown below? The Sample Data grid above currently has ' + extractedColCount +
+    ? 'Clear all extraction results? The Sample Data grid above currently has ' + extractedColCount +
       ' Extracted column' + (extractedColCount!==1?'s':'') + ' built from this same data — clearing the results will also remove ' +
       (extractedColCount!==1?'those columns':'that column') + ' (and their data) from the grid above. This does not affect the field definitions above.'
-    : 'Clear all extraction results shown below? This does not affect the field definitions above or the Sample Data grid.';
+    : 'Clear all extraction results? This does not affect the field definitions above or the Sample Data grid.';
 
   var confirmed = await _sdShowGenericConfirm('Clear extraction results', message, 'Clear');
   if (!confirmed) return;
