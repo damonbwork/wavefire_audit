@@ -14421,7 +14421,7 @@ const _rqMeKey = () => _currentDisplayUser?.login_id || _currentDisplayUser?.use
 const _rqNoF = () => ({ res: [], note: [], ovr: [], item: [], rev: [], revBy: [], revByMode: 'any', itemRef: [], person: '' });
 const _rq = { ref: null, on: false, rvOff: [], rvSel: null, rvOpen: false, efrOpen: false, ddOpen: '', f: _rqNoF(), order: 'row', follow: true, mode: 'cells', dock: true, pop: null, curNote: null, curItem: null, drill: null, views: [], viewSel: '', panes: { cell: true, comments: true, items: true, roll: true, expl: true }, rollAll: false, timer: null, saveT: null };
 const _RQ_GROUPS = [
-  ['res', 'Result', [['pass', 'Pass'], ['fail', 'Fail'], ['blank', 'Not tested'], ['overridden', 'System result overridden']]],
+  ['res', 'Result', [['pass', 'Pass'], ['fail', 'Fail'], ['blank', 'Not tested']]],
   ['note', 'Review notes', [['any', 'Any'], ['none', 'None'], ['open', 'Not cleared'], ['cleared', 'Cleared'], ['awaiting', 'Awaiting approval'], ['approved', 'Approved']]],
   ['ovr', 'Overrides', [['user', 'User override'], ['system', 'System override']]],
   ['item', 'E/F/R', [['any', 'Any'], ['none', 'None'], ['exception', 'Exception'], ['finding', 'Finding'], ['recommendation', 'Recommendation']]],
@@ -14550,23 +14550,23 @@ function _rqRecap(ref, reviewOnly) {
   const cells = _rqCells(ref), tot = cells.length, pct = n => tot ? Math.round(n * 100 / tot) : 0;
   const pass = cells.filter(c => c.inf.result === 'pass').length, fail = cells.filter(c => c.inf.result === 'fail').length, none = tot - pass - fail;
   const items = (wpExceptions[ref] || []).filter(e => e && e.ref), nt = t => items.filter(e => (e.type || 'exception') === t).length;
-  const notes = Object.values(cellReviewNotes[ref] || {}).flat().filter(n => (n.text || '').trim());
+  const notes = Object.values(cellReviewNotes[ref] || {}).flat().filter(n => n && !n.parentId && !n.kind && (n.text || '').trim()); // first-tier review notes only: subnotes are never counted
   const cleared = notes.filter(n => n.status === 'cleared'), approved = cleared.filter(n => _rnApprovalInfo(n).state === 'approved').length;
   const withRes = cells.filter(c => c.inf.result), rev = withRes.filter(c => c.inf.reviewed).length, rp = withRes.length ? Math.round(rev * 100 / withRes.length) : 0;
   const box = (title, html) => `<span title="${title}" style="font-size:11px;color:var(--text-secondary);padding:2px 10px;border:0.5px solid var(--border);border-radius:8px;background:var(--bg-primary);line-height:1.5">${html}</span>`;
   const b = (t, c) => `<b style="color:${c}">${t}</b>`, pl = (n, w) => `${n} ${w}${n !== 1 ? 's' : ''}`;
-  return (reviewOnly ? '' : box('Testwork recap', `<b>Testwork:</b> ${b(pass + ' pass', '#16a34a')} (${pct(pass)}%) · ${b(fail + ' fail', '#dc2626')} (${pct(fail)}%) · ${b(none + ' no result', '#6b7280')} (${pct(none)}%) of ${pl(tot, 'cell')} · ${pl(nt('exception'), 'exception')} · ${pl(nt('finding'), 'finding')} · ${pl(nt('recommendation'), 'recommendation')}`)) + box('Review recap (cells counted are those with a result)', `<b>Review Comments:</b> ${pl(notes.length, 'review comment')}, ${cleared.length} cleared, ${approved} of the cleared approved · <b>Cells Reviewed:</b> ${rev} of ${withRes.length} (${rp}%)`);
+  return (reviewOnly ? '' : box('Testwork recap', `<b>Testwork:</b> ${b(pass + ' pass', '#16a34a')} (${pct(pass)}%) · ${b(fail + ' fail', '#dc2626')} (${pct(fail)}%) · ${b(none + ' no result', '#6b7280')} (${pct(none)}%) of ${pl(tot, 'cell')} · ${pl(nt('exception'), 'exception')} · ${pl(nt('finding'), 'finding')} · ${pl(nt('recommendation'), 'recommendation')}`)) + box('Review recap (cells counted are those with a result)', `<b>Review Notes:</b> ${pl(notes.length, 'review note')}, ${cleared.length} cleared, ${approved} of the cleared approved · <b>Cells Reviewed:</b> ${rev} of ${withRes.length} (${rp}%)`);
 }
 // The two halves of the review recap, shown in different places in the workspace.
 // The cells still in play: every cell that is not greyed out (all of them while no filter is set).
 function _rqScopeCells(ref, cells) { const f = _rqFocusKeys(ref, cells); return f ? cells.filter(c => f.has(_rqKey(c.ai, c.fi))) : cells; }
 function _rqReviewParts(ref) {
   const cells = _rqCells(ref), withRes = _rqScopeCells(ref, cells), rev = withRes.filter(c => c.inf.reviewed).length, rp = withRes.length ? Math.round(rev * 100 / withRes.length) : 0;
-  const notes = Object.values(cellReviewNotes[ref] || {}).flat().filter(n => (n.text || '').trim());
+  const notes = Object.values(cellReviewNotes[ref] || {}).flat().filter(n => n && !n.parentId && !n.kind && (n.text || '').trim()); // first-tier review notes only: subnotes are never counted
   const cleared = notes.filter(n => n.status === 'cleared'), approved = cleared.filter(n => _rnApprovalInfo(n).state === 'approved').length;
   const pl = (n, w) => `${n} ${w}${n !== 1 ? 's' : ''}`;
   return {
-    notes: `<b>Review Comments:</b> ${pl(notes.length, 'review comment')}, ${cleared.length} cleared, ${approved} of the cleared approved`,
+    notes: `<b>Review Notes:</b> ${pl(notes.length, 'review note')}, ${cleared.length} cleared, ${approved} of the cleared approved`,
     cells: `<b>Cells Reviewed:</b> ${rev} of ${withRes.length} (${rp}%)`
   };
 }
@@ -14580,11 +14580,11 @@ function _rqRenderBar(ref) {
   const curCell = cur ? cells.find(c => c.ai === cur.ai && c.fi === cur.fi) : null;
   const chip = (g, v, label, on) => `<button type="button" onclick="_rqToggle('${g}','${v}')" style="font-size:10.5px;padding:1px 8px;border-radius:10px;cursor:pointer;border:0.5px solid ${on ? '#2563eb' : 'var(--border-strong,#cbd5e1)'};background:${on ? '#dbeafe' : 'transparent'};color:${on ? '#1e3a8a' : 'var(--text-secondary)'};font-family:inherit">${label}</button>`;
   const stCur = _RQ_VIEWS.find(b => JSON.stringify(b[2].note) === JSON.stringify(_rq.f.note)), stSel = /^s:/.test(_rq.viewSel) ? _rq.viewSel : (stCur ? stCur[0] : '');
-  const views = `<select onchange="_rqView(this.value)" title="Review notes by status" style="font-size:10.5px;padding:1px 4px;border:0.5px solid var(--border);border-radius:6px;background:var(--bg-secondary);max-width:170px"><option value="">Review notes by status</option>${_RQ_VIEWS.map(v => `<option value="${v[0]}"${stSel === v[0] ? ' selected' : ''}>${v[1]}</option>`).join('')}${_rq.views.length ? `<optgroup label="Saved">${_rq.views.map((v, k) => `<option value="s:${k}"${stSel === 's:' + k ? ' selected' : ''}>${escHtml(v.name)}</option>`).join('')}</optgroup>` : ''}</select>${/^s:/.test(_rq.viewSel) ? `<button type="button" class="btn-s" style="font-size:10.5px;padding:1px 8px" onclick="_rqDeleteView()" title="Delete the selected saved view">Delete view</button>` : ''}`;
-  const groups = _RQ_GROUPS.filter(x => x[0] !== 'item' && x[0] !== 'note' && x[0] !== 'rev').map(([g, label, opts]) => g === 'res' || g === 'ovr' || g === 'rev' ? `<span style="display:inline-flex;align-items:center;gap:6px;margin-right:10px">${g === 'ovr' ? views : ''}${g === 'rev' ? '' : _rqDd(g, label, opts)}${g === 'rev' ? _rqRevByDd(ref) : ''}</span>` : `<span style="display:inline-flex;flex-wrap:wrap;align-items:center;gap:4px;margin-right:10px"><span style="font-size:10px;color:var(--text-tertiary);text-transform:uppercase;letter-spacing:0.4px">${label}</span>${opts.map(([v, l]) => chip(g, v, l, _rq.f[g].includes(v))).join('')}</span>`).join('');
+  const views = `<select onchange="_rqView(this.value)" title="Review notes by status" style="font-size:10.5px;padding:2px 6px;border:0.5px solid var(--border-strong,#cbd5e1);border-radius:8px;background:transparent;color:var(--text-secondary);font-family:inherit;cursor:pointer;max-width:170px"><option value="">Review notes by status</option>${_RQ_VIEWS.map(v => `<option value="${v[0]}"${stSel === v[0] ? ' selected' : ''}>${v[1]}</option>`).join('')}${_rq.views.length ? `<optgroup label="Saved">${_rq.views.map((v, k) => `<option value="s:${k}"${stSel === 's:' + k ? ' selected' : ''}>${escHtml(v.name)}</option>`).join('')}</optgroup>` : ''}</select>${/^s:/.test(_rq.viewSel) ? `<button type="button" class="btn-s" style="font-size:10.5px;padding:1px 8px" onclick="_rqDeleteView()" title="Delete the selected saved view">Delete view</button>` : ''}`;
+  const groups = _RQ_GROUPS.filter(x => x[0] !== 'item' && x[0] !== 'note' && x[0] !== 'rev').map(([g, label, opts]) => g === 'res' || g === 'ovr' || g === 'rev' ? `<span style="display:inline-flex;align-items:center;gap:6px;margin-right:10px">${g === 'rev' ? '' : _rqDd(g, label, opts)}${g === 'rev' ? _rqRevByDd(ref) : ''}</span>` : `<span style="display:inline-flex;flex-wrap:wrap;align-items:center;gap:4px;margin-right:10px"><span style="font-size:10px;color:var(--text-tertiary);text-transform:uppercase;letter-spacing:0.4px">${label}</span>${opts.map(([v, l]) => chip(g, v, l, _rq.f[g].includes(v))).join('')}</span>`).join('');
   const people = [...new Set(Object.values(cellReviewNotes[ref] || {}).flat().flatMap(n => [n.author, n.clearedByName]).filter(Boolean))].sort();
   const refs = (wpExceptions[ref] || []).map(e => e.ref).filter(Boolean);
-  const sel = (key, ph, opts) => `<select onchange="_rqSet('${key}',this.value)" style="font-size:10.5px;padding:1px 4px;border:0.5px solid var(--border);border-radius:6px;background:var(--bg-secondary);max-width:150px"><option value="">${ph}</option>${opts.map(o => `<option value="${escAttr(o)}"${_rq.f[key] === o ? ' selected' : ''}>${escHtml(o)}</option>`).join('')}</select>`;
+  const sel = (key, ph, opts) => `<select onchange="_rqSet('${key}',this.value)" style="font-size:10.5px;padding:2px 6px;border:0.5px solid var(--border-strong,#cbd5e1);border-radius:8px;background:transparent;color:var(--text-secondary);font-family:inherit;cursor:pointer;max-width:150px"><option value="">${ph}</option>${opts.map(o => `<option value="${escAttr(o)}"${_rq.f[key] === o ? ' selected' : ''}>${escHtml(o)}</option>`).join('')}</select>`;
   const btn = 'font-size:11px;padding:2px 9px';
   const rv = curCell && curCell.inf.reviewed;
   const modeBtn = (m, l) => `<button type="button" onclick="_rqMode('${m}')" style="font-size:11px;padding:2px 11px;border:none;border-right:0.5px solid var(--border);cursor:pointer;font-family:inherit;background:${_rq.mode === m ? '#1e40af' : 'transparent'};color:${_rq.mode === m ? '#fff' : 'var(--text-secondary)'}">${l}</button>`;
@@ -14603,7 +14603,7 @@ function _rqRenderBar(ref) {
       <span style="display:inline-flex;flex-wrap:wrap;align-items:center;gap:6px 0;padding:3px 4px 3px 10px;margin-right:10px;border:0.5px solid var(--border-strong,#cbd5e1);border-radius:6px">
         <span style="font-size:11px;font-weight:700;color:var(--text-primary);margin-right:10px;white-space:nowrap">Filters:</span>
         ${groups}
-        <span style="display:inline-flex;align-items:center;gap:4px;margin-right:6px">${_rqEfrControl()}${_rqEfrSelector(ref)}${sel('person', 'Review notes by anyone', people)}</span>
+        <span style="display:inline-flex;align-items:center;gap:4px;margin-right:6px">${_rqEfrControl()}${_rqEfrSelector(ref)}${views}${sel('person', 'Review notes by anyone', people)}</span>
       </span>
       ${_rqReviewerMenu(ref)}
       ${_rqHasFilter() ? `<button type="button" class="btn-s" style="font-size:10.5px;font-weight:600;padding:2px 10px;margin-left:8px;background:transparent;color:#1e3a8a;border-color:#1e3a8a" onclick="_rqClear()">Clear filters</button>` : ''}
@@ -14926,7 +14926,7 @@ async function _rqLoad(ref) {
     if (r2.ok) {
       const st = await r2.json();
       if (st && typeof st === 'object') {
-        _rq.f = Object.assign(_rqNoF(), st.f || {}); _rq.f.itemRef = Array.isArray(_rq.f.itemRef) ? _rq.f.itemRef : (_rq.f.itemRef ? [_rq.f.itemRef] : []); _rq.f.rev = []; _rq.f.revBy = []; _rq.f.revByMode = 'any'; // the Reviewed / Not yet reviewed button is gone, so no hidden filter is carried over
+        _rq.f = Object.assign(_rqNoF(), st.f || {}); _rq.f.itemRef = Array.isArray(_rq.f.itemRef) ? _rq.f.itemRef : (_rq.f.itemRef ? [_rq.f.itemRef] : []); _rq.f.res = (_rq.f.res || []).filter(v => v !== 'overridden'); _rq.f.item = []; _rq.f.itemRef = []; // E/F/R filters always start off when the workspace opens; _rq.f.rev = []; _rq.f.revBy = []; _rq.f.revByMode = 'any'; // the Reviewed / Not yet reviewed button is gone, so no hidden filter is carried over
         _rq.order = 'row'; _rq.follow = true; _rq.rvOff = Array.isArray(st.rvOff) ? st.rvOff.filter(x => typeof x === 'string').slice(0, 200) : []; _rq.rvSel = Array.isArray(st.rvSel) ? st.rvSel.filter(x => typeof x === 'string').slice(0, 200) : null; _rq.dock = st.dock !== false;
         _rq.mode = 'cells'; _rq.curItem = st.curItem || null;
         _rq.views = Array.isArray(st.views) ? st.views.filter(v => v && v.name && v.f).slice(0, 30) : [];
@@ -15128,7 +15128,7 @@ function _wsEnsure() {
     <div id="rq-ws-sep" title="Drag to resize" style="height:7px;cursor:row-resize;background:var(--border-light);flex-shrink:0"></div>
     <div id="rq-ws-split" style="flex:1;min-height:0;display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);grid-template-rows:minmax(0,1fr)">
       <div id="rq-ws-cell" style="min-height:0;overflow:auto;border-right:0.5px solid var(--border);background:var(--bg-primary);min-width:0"></div>
-      <div id="rq-ws-notes" style="overflow-x:hidden;overflow-y:auto;background:var(--bg-primary);min-width:0;min-height:0;padding:10px 12px"></div>
+      <div id="rq-ws-notes" style="overflow-x:hidden;overflow-y:auto;background:var(--bg-primary);min-width:0;min-height:0;padding:10px 12px 28px"></div>
     </div>`;
   document.body.appendChild(el);
   const sep = el.querySelector('#rq-ws-sep'), grid = el.querySelector('#rq-ws-grid');
@@ -15240,17 +15240,20 @@ function _wsRender(force) {
   // Notes (right): redrawn with every refresh unless someone is typing in them.
   const doc = notesEl.ownerDocument, ae = doc.activeElement;
   if (!(ae && notesEl.contains(ae) && /^(TEXTAREA|INPUT|SELECT)$/.test(ae.tagName))) {
+    const keepTop = changed ? 0 : notesEl.scrollTop; // the pane is redrawn on every refresh: stay where the reader scrolled to unless the cell changed
     if (cell) {
       const rinf = _rqInfo(ref, cell.ai, cell.fi), mine = rinf.mine, others = rinf.reviewers.filter(r => r.by !== _rqMeKey());
       let head = `<div style="display:flex;align-items:center;gap:8px;margin:0 0 4px"><div style="font-size:12.5px;font-weight:600">Review Notes</div>
 </div>
-        ${rinf.reviewers.length ? `<div style="font-size:10.5px;color:var(--text-tertiary);margin:0 0 6px">${rinf.reviewers.slice().sort((x, y) => String(x.at).localeCompare(String(y.at))).map(r => escHtml((r.by === _rqMeKey() ? 'You' : (r.byName || r.by || '')) + ' · ' + _rqFmt(r.at))).join('<br>')}</div>` : ''}`, bar = '';
+`, bar = '';
       notesEl.innerHTML = head + `<div id="rq-ws-notes-recap" style="font-size:11px;color:var(--text-secondary);margin:0 0 8px">${_rqReviewParts(ref).notes}</div>` + bar + '<div id="rq-ws-notes-body"></div>';
       _renderCellNotesSection(ref, cell.ai, cell.fi, notesEl.querySelector('#rq-ws-notes-body'), (() => { const o = { onChange: _rqNotesChanged, highlightFirst: true, highlightId: _rq.curNote || null }; o.onSelect = id => { o.highlightId = id; _rq.curNote = id; }; return o; })());
     } else if (_gridMulti.keys.size > 1) {
       notesEl.innerHTML = `<div style="font-size:12px;color:var(--text-secondary)">${_gridMulti.keys.size} cells are selected. Review notes show for a single cell; the mass update is on the left.</div>`;
     } else notesEl.innerHTML = '<div style="font-size:12px;color:var(--text-tertiary)">Review notes for the selected cell show here.</div>';
+    notesEl.scrollTop = keepTop;
   }
+  if (changed || force) { try { _rqRenderBar(ref); } catch (e) {} } // the Mark reviewed button follows the selected cell
 }
 // ── The reviewer follows the selected cell ──
 function _wsPdf() {
@@ -18344,7 +18347,7 @@ function _renderCellNotesSection(ref, ai, fi, containerEl, opts) {
   const notes = allNotes.filter(n => filter === 'all' || (filter === 'cleared' ? n.status === 'cleared' : n.status !== 'cleared'));
   const rerender = () => { _renderCellNotesSection(ref, ai, fi, containerEl, opts); if (opts && opts.onChange) opts.onChange(); };
 
-  const addBtnHtml = `<button class="btn-s" data-cell-rn-add style="font-size:12px;font-weight:600;padding:6px 16px;margin:0 0 10px">Add Review Note</button>`;
+  const addBtnHtml = `<button class="btn-s" data-cell-rn-add style="font-size:12px;font-weight:600;padding:6px 16px;margin:0 0 10px">Add Note</button>`;
   const hlId = (opts && opts.highlightFirst) ? ((opts.highlightId && notes.some(n => n.id === opts.highlightId)) ? opts.highlightId : (notes[0] && notes[0].id)) : null;
   const notesHtml = notes.map(note => {
     const canClear = _rnCanClearNote(note);
