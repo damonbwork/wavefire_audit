@@ -447,6 +447,11 @@
   #file-preview-body { margin-bottom: 16px; }
   #file-preview-subbar { display: flex; align-items: center; flex-wrap: wrap; background: var(--bg-secondary); border-bottom: 0.5px solid var(--border-light); flex-shrink: 0; }
   #file-preview-subbar #file-preview-nav { border-bottom: none; background: transparent; }
+  /* The four controls (file, page, attribute, zoom) share the row evenly: the first at the left edge, the last at the right,
+     the others spread between. When the window is too narrow, the right-most control drops to the next line first (zoom, then attribute, then page). */
+  #file-preview-subbar { justify-content: space-between; }
+  #file-preview-subbar-right { display: contents !important; }
+  #file-preview-subbar #file-preview-zoom-bar { padding: 6px 16px !important; }
   #preview-page-input::-webkit-outer-spin-button, #preview-page-input::-webkit-inner-spin-button { -webkit-appearance: none; margin: 0; }
   #preview-page-input { -moz-appearance: textfield; appearance: textfield; }
   /* the sample and attribute controls were written for the dark header; restyle them for this light row */
@@ -477,7 +482,7 @@
   #file-preview-body {
     flex: 1; overflow-y: auto; overflow-x: auto;
     background: #525659;
-    display: flex; flex-direction: column; align-items: center;
+    display: flex; flex-direction: column; align-items: center; align-items: safe center; /* safe: wider-than-viewer content starts at the left edge and scrolls right */
     padding: 16px 0;
     gap: 12px;
     cursor: grab;
@@ -5609,7 +5614,7 @@ Testwork Grid" to build a blank grid and record each result yourself.
         <button class="icon-btn" onclick="previewGoPage(1)" title="Next page"><svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><polyline points="9 18 15 12 9 6"/></svg></button>
       </div>
         <!-- Tick mark navigation arrows -->
-        <div style="display:flex;align-items:center;margin-left:auto">
+        <div id="file-preview-subbar-right" style="display:flex;align-items:center;margin-left:auto">
         <div id="file-preview-tick-nav" style="display:none;align-items:center;gap:10px;padding:6px 16px">
           <div style="display:flex;flex-direction:column;gap:2px">
             <div style="display:flex;align-items:center;gap:6px">
@@ -14548,8 +14553,10 @@ function _rqRecap(ref, reviewOnly) {
   return (reviewOnly ? '' : box('Testwork recap', `<b>Testwork:</b> ${b(pass + ' pass', '#16a34a')} (${pct(pass)}%) · ${b(fail + ' fail', '#dc2626')} (${pct(fail)}%) · ${b(none + ' no result', '#6b7280')} (${pct(none)}%) of ${pl(tot, 'cell')} · ${pl(nt('exception'), 'exception')} · ${pl(nt('finding'), 'finding')} · ${pl(nt('recommendation'), 'recommendation')}`)) + box('Review recap (cells counted are those with a result)', `<b>Review Comments:</b> ${pl(notes.length, 'review comment')}, ${cleared.length} cleared, ${approved} of the cleared approved · <b>Cells Reviewed:</b> ${rev} of ${withRes.length} (${rp}%)`);
 }
 // The two halves of the review recap, shown in different places in the workspace.
+// The cells still in play: every cell that is not greyed out (all of them while no filter is set).
+function _rqScopeCells(ref, cells) { const f = _rqFocusKeys(ref, cells); return f ? cells.filter(c => f.has(_rqKey(c.ai, c.fi))) : cells; }
 function _rqReviewParts(ref) {
-  const cells = _rqCells(ref), withRes = cells.filter(c => c.inf.result), rev = withRes.filter(c => c.inf.reviewed).length, rp = withRes.length ? Math.round(rev * 100 / withRes.length) : 0;
+  const cells = _rqCells(ref), withRes = _rqScopeCells(ref, cells), rev = withRes.filter(c => c.inf.reviewed).length, rp = withRes.length ? Math.round(rev * 100 / withRes.length) : 0;
   const notes = Object.values(cellReviewNotes[ref] || {}).flat().filter(n => (n.text || '').trim());
   const cleared = notes.filter(n => n.status === 'cleared'), approved = cleared.filter(n => _rnApprovalInfo(n).state === 'approved').length;
   const pl = (n, w) => `${n} ${w}${n !== 1 ? 's' : ''}`;
@@ -14564,7 +14571,7 @@ function _rqRenderBar(ref) {
   // Before the workspace is started the grid carries one button and nothing else: no filters, no dimmed cells.
   if (!_rq.on) { el.innerHTML = `<div style="display:flex;flex-wrap:wrap;align-items:center;gap:6px 10px;padding:8px 12px;border-bottom:0.5px solid var(--border-light);background:var(--bg-secondary)"><button type="button" class="btn-s" style="font-size:11px;padding:3px 12px;background:#1e40af;color:#fff;border-color:#1e40af;font-weight:600" onclick="_rqStart()" title="Open the full-window review workspace">Start Reviewer Workspace</button>${_rqRecap(ref)}</div>`; return; }
   const entries = _rqEntries(ref), i = _rqIndex(ref, entries), cur = _rqCur(ref);
-  const cells = _rqCells(ref), withRes = cells.filter(c => c.inf.result), done = withRes.filter(c => c.inf.reviewed).length;
+  const cells = _rqCells(ref), withRes = _rqScopeCells(ref, cells), done = withRes.filter(c => c.inf.reviewed).length;
   const curCell = cur ? cells.find(c => c.ai === cur.ai && c.fi === cur.fi) : null;
   const chip = (g, v, label, on) => `<button type="button" onclick="_rqToggle('${g}','${v}')" style="font-size:10.5px;padding:1px 8px;border-radius:10px;cursor:pointer;border:0.5px solid ${on ? '#2563eb' : 'var(--border-strong,#cbd5e1)'};background:${on ? '#dbeafe' : 'transparent'};color:${on ? '#1e3a8a' : 'var(--text-secondary)'};font-family:inherit">${label}</button>`;
   const groups = _RQ_GROUPS.map(([g, label, opts]) => g === 'res' || g === 'note' || g === 'rev' ? `<span style="display:inline-flex;align-items:center;gap:6px;margin-right:10px">${_rqDd(g, label, opts)}${g === 'rev' ? _rqRevByDd(ref) : ''}</span>` : `<span style="display:inline-flex;flex-wrap:wrap;align-items:center;gap:4px;margin-right:10px"><span style="font-size:10px;color:var(--text-tertiary);text-transform:uppercase;letter-spacing:0.4px">${label}</span>${opts.map(([v, l]) => chip(g, v, l, _rq.f[g].includes(v))).join('')}</span>`).join('');
@@ -14586,13 +14593,13 @@ function _rqRenderBar(ref) {
       <span style="margin-left:auto;display:inline-flex;align-items:center;gap:6px;font-size:11px;color:var(--text-secondary)">${_rqReviewerMenu(ref)}Reviewed ${done} of ${withRes.length}<span style="width:70px;height:5px;background:var(--border);border-radius:3px;overflow:hidden;display:inline-block"><span style="display:block;height:100%;width:${withRes.length ? Math.round(done / withRes.length * 100) : 0}%;background:#16a34a"></span></span></span>
     </div>
     <div style="display:flex;flex-wrap:wrap;align-items:center;gap:6px 0;margin-top:7px">
-      <span title="Cells that have a result and have been marked reviewed" style="font-size:11px;color:var(--text-secondary);padding:2px 10px;margin-right:12px;border:0.5px solid #2563eb;border-radius:6px;white-space:nowrap">${_rqReviewParts(ref).cells}</span>
+      <span title="Cells that are not greyed out and have been marked reviewed" style="font-size:11px;color:var(--text-secondary);padding:2px 10px;margin-right:12px;border:0.5px solid #2563eb;border-radius:6px;white-space:nowrap">${_rqReviewParts(ref).cells}</span>
       <span style="font-size:11px;font-weight:600;color:var(--text-secondary);margin-right:10px;white-space:nowrap">Review Filters:</span>
       ${groups}
       <span style="display:inline-flex;align-items:center;gap:4px;margin-right:10px">${views}</span>
       <span style="display:inline-flex;align-items:center;gap:4px;margin-right:10px">${_rqEfrControl()}${sel('person', 'Review notes by anyone', people)}</span>
-      <span style="display:inline-flex;align-items:center;gap:4px;margin-right:10px"><span style="font-size:10px;color:var(--text-tertiary);text-transform:uppercase;letter-spacing:0.4px">Order</span>${chip('order', 'row', 'By sample', _rq.order === 'row')}${chip('order', 'col', 'By attribute', _rq.order === 'col')}</span>
-      ${_rqHasFilter() ? `<button type="button" class="btn-s" style="font-size:10.5px;font-weight:600;padding:2px 10px;margin-left:8px;background:#1e3a8a;color:#fff;border-color:#1e3a8a" onclick="_rqClear()">Clear filters</button>` : ''}
+      ${_rqHasFilter() ? `<button type="button" class="btn-s" style="font-size:10.5px;font-weight:600;padding:2px 10px;margin-left:8px;background:transparent;color:#1e3a8a;border-color:#1e3a8a" onclick="_rqClear()">Clear filters</button>` : ''}
+      ${_rq.mode !== 'items' && curCell ? `<button type="button" class="btn-s" onclick="_rqMarkCur(false)" title="Mark this cell reviewed, or undo it (Space bar does the same)" style="margin-left:auto;font-size:10.5px;font-weight:600;padding:2px 10px;cursor:pointer;border:1px solid #1e3a8a;${curCell.inf.mine ? 'color:#1e3a8a;background:#eff6ff' : 'color:#fff;background:#1e3a8a'}">${curCell.inf.mine ? '✓ Reviewed by you (click to undo)' : 'Mark reviewed'}</button>` : ''}
     </div>
   </div>`;
   const nr = document.getElementById('rq-ws-notes-recap'); if (nr) nr.innerHTML = _rqReviewParts(ref).notes;
@@ -14615,7 +14622,6 @@ function _rqView(val) {
   else v = _rq.views[Number(val.slice(2))];
   if (!v) return;
   _rq.f = Object.assign(_rqNoF(), JSON.parse(JSON.stringify(v.f || {})));
-  if (v.order) _rq.order = v.order;
   if (v.mode) _rq.mode = v.mode;
   _rqRefresh(); _rqSaveSoon();
 }
@@ -14899,7 +14905,7 @@ async function _rqLoad(ref) {
       const st = await r2.json();
       if (st && typeof st === 'object') {
         _rq.f = Object.assign(_rqNoF(), st.f || {});
-        _rq.order = st.order === 'col' ? 'col' : 'row'; _rq.follow = true; _rq.rvOff = Array.isArray(st.rvOff) ? st.rvOff.filter(x => typeof x === 'string').slice(0, 200) : []; _rq.dock = st.dock !== false;
+        _rq.order = 'row'; _rq.follow = true; _rq.rvOff = Array.isArray(st.rvOff) ? st.rvOff.filter(x => typeof x === 'string').slice(0, 200) : []; _rq.dock = st.dock !== false;
         _rq.mode = 'cells'; _rq.curItem = st.curItem || null;
         _rq.views = Array.isArray(st.views) ? st.views.filter(v => v && v.name && v.f).slice(0, 30) : [];
         if (st.cell && Number.isInteger(st.cell.ai) && Number.isInteger(st.cell.fi) && !_selectedGridCell) _selectedGridCell = { ref, attributeIndex: st.cell.ai, sampleRowIndex: st.cell.fi };
@@ -15215,8 +15221,8 @@ function _wsRender(force) {
     if (cell) {
       const rinf = _rqInfo(ref, cell.ai, cell.fi), mine = rinf.mine, others = rinf.reviewers.filter(r => r.by !== _rqMeKey());
       let head = `<div style="display:flex;align-items:center;gap:8px;margin:0 0 4px"><div style="font-size:12.5px;font-weight:600">Review Notes</div>
-        <button type="button" class="btn-s" onclick="_rqMarkCur(false)" title="Space bar does the same" style="margin-left:auto;font-size:13.5px;font-weight:600;padding:8px 20px;border-radius:6px;cursor:pointer;${mine ? 'border:1.5px solid #1e3a8a;color:#1e3a8a;background:#eff6ff' : 'border:1.5px solid #1e3a8a;color:#fff;background:#1e3a8a'}">${mine ? '✓ Reviewed by you (click to undo)' : 'Mark reviewed'} <span style="opacity:.65;font-size:11px;font-weight:400">Space</span></button></div>
-        ${rinf.reviewers.length ? `<div style="font-size:10.5px;color:var(--text-tertiary);margin:-4px 0 8px;text-align:right">${rinf.reviewers.slice().sort((x, y) => String(x.at).localeCompare(String(y.at))).map(r => escHtml((r.by === _rqMeKey() ? 'You' : (r.byName || r.by || '')) + ' · ' + _rqFmt(r.at))).join('<br>')}</div>` : ''}`, bar = '';
+</div>
+        ${rinf.reviewers.length ? `<div style="font-size:10.5px;color:var(--text-tertiary);margin:0 0 6px">${rinf.reviewers.slice().sort((x, y) => String(x.at).localeCompare(String(y.at))).map(r => escHtml((r.by === _rqMeKey() ? 'You' : (r.byName || r.by || '')) + ' · ' + _rqFmt(r.at))).join('<br>')}</div>` : ''}`, bar = '';
       notesEl.innerHTML = head + `<div id="rq-ws-notes-recap" style="font-size:11px;color:var(--text-secondary);margin:0 0 8px">${_rqReviewParts(ref).notes}</div>` + bar + '<div id="rq-ws-notes-body"></div>';
       _renderCellNotesSection(ref, cell.ai, cell.fi, notesEl.querySelector('#rq-ws-notes-body'), (() => { const o = { onChange: _rqNotesChanged, highlightFirst: true, highlightId: _rq.curNote || null }; o.onSelect = id => { o.highlightId = id; _rq.curNote = id; }; return o; })());
     } else if (_gridMulti.keys.size > 1) {
@@ -40423,7 +40429,8 @@ async function renderPDFPreview(file) {
   // Create a canvas container that sits in normal flow
   const canvasContainer = document.createElement('div');
   canvasContainer.id = 'pdf-canvas-container';
-  canvasContainer.style.cssText = 'position:relative;display:flex;flex-direction:column;align-items:center;gap:12px;width:100%;padding:16px 0;box-sizing:border-box;min-height:200px';
+  // Pages are centred with auto margins (not align-items:center): once a zoomed page is wider than the viewer it starts at the left edge and scrolls to the right, instead of spilling off both sides where the left half can't be reached.
+  canvasContainer.style.cssText = 'position:relative;display:flex;flex-direction:column;align-items:flex-start;gap:12px;width:100%;min-width:min-content;padding:16px 0;box-sizing:border-box;min-height:200px';
   body.appendChild(canvasContainer);
 
   // Create the annotation overlay if it doesn't exist
@@ -40474,7 +40481,7 @@ async function renderPDFPreview(file) {
 
       const wrapper = document.createElement('div');
       wrapper.setAttribute('data-page', p);
-      wrapper.style.cssText = 'display:flex;flex-direction:column;align-items:center;gap:4px';
+      wrapper.style.cssText = 'display:flex;flex-direction:column;align-items:center;gap:4px;margin:0 auto';
 
       const label = document.createElement('div');
       label.style.cssText = 'font-size:10px;color:#aaa';
@@ -40498,6 +40505,7 @@ async function renderPDFPreview(file) {
         if (overlay) {
           const h = Math.max(canvasContainer.scrollHeight, canvasContainer.offsetHeight, body.scrollHeight);
           overlay.style.height = (h || 2000) + 'px';
+          overlay.style.width = Math.max(body.scrollWidth, body.clientWidth) + 'px'; // covers the whole zoomed page, not just the visible part
           overlay.style.pointerEvents = 'all';
         }
         setupAnnOverlay();
@@ -40516,6 +40524,12 @@ async function renderPDFPreview(file) {
         // specific file.
         _jumpToSelectedAttributeTick();
         try { _rvRenderTickLayer(); _rvRenderCommentMarkers(); _rvRenderMarkupLayer(); } catch (e) {}
+        // A zoom: put the annotations, the Testwork Summary and the scroll position back.
+        // Otherwise, a summary still pinned to the right edge of a wider page is kept in the visible area.
+        try {
+          if (window._fpZoomPending) { const sn = window._fpZoomPending; window._fpZoomPending = null; _fpZoomRestore(sn); }
+          else { const lg = overlay && overlay.querySelector(':scope > .ann-legend'); if (lg && lg.style.right && body.scrollWidth > body.clientWidth) _fpKeepLegendInView(lg, body.clientWidth - lg.offsetWidth - 12, 12); }
+        } catch (e) { console.warn('[PDF] zoom restore:', e.message); }
       });
     });
 
@@ -40574,6 +40588,44 @@ function previewGoPage(delta) {
 // re-renders every page at the new scale, since PDF.js draws each
 // page's own canvas at a fixed pixel size for a given zoom level
 // rather than scaling an existing canvas after the fact.
+// Zooming redraws every page, so anything placed on the overlay has to be put back where it belongs:
+// annotations stay on the same spot of their page, the Testwork Summary stays inside the visible area,
+// and the viewer keeps looking at the same part of the document.
+function _fpZoomSnapshot() {
+  const body = document.getElementById('file-preview-body'), ov = document.getElementById('pdf-ann-overlay');
+  if (!body || !ov) return null;
+  const br = body.getBoundingClientRect(), pages = [...body.querySelectorAll('canvas.preview-page-canvas')].map(c => c.getBoundingClientRect());
+  const where = r => { let best = -1, bd = Infinity; pages.forEach((cr, i) => { const d = r.top < cr.top ? cr.top - r.top : r.top > cr.bottom ? r.top - cr.bottom : 0; if (d < bd) { bd = d; best = i; } }); return best; };
+  const items = [];
+  ov.querySelectorAll(':scope > .ann-item:not(.ann-legend)').forEach(el => {
+    const r = el.getBoundingClientRect(); if (!r.width && !r.height) return;
+    const pi = where(r); if (pi < 0) return; const cr = pages[pi];
+    items.push({ el, pi, fx: (r.left - cr.left) / cr.width, fy: (r.top - cr.top) / cr.height });
+  });
+  const lg = ov.querySelector(':scope > .ann-legend'), lr = lg && lg.getBoundingClientRect();
+  return { items, legend: lg ? { el: lg, x: lr.left - br.left, y: lr.top - br.top } : null,
+    cx: (body.scrollLeft + body.clientWidth / 2) / (body.scrollWidth || 1), cy: (body.scrollTop + body.clientHeight / 2) / (body.scrollHeight || 1) };
+}
+function _fpZoomRestore(sn) {
+  const body = document.getElementById('file-preview-body'), ov = document.getElementById('pdf-ann-overlay');
+  if (!sn || !body || !ov) return;
+  body.scrollLeft = Math.max(0, sn.cx * body.scrollWidth - body.clientWidth / 2);
+  body.scrollTop = Math.max(0, sn.cy * body.scrollHeight - body.clientHeight / 2);
+  const orr = ov.getBoundingClientRect(), pages = [...body.querySelectorAll('canvas.preview-page-canvas')].map(c => c.getBoundingClientRect());
+  sn.items.forEach(it => {
+    const cr = pages[it.pi]; if (!cr || !it.el.isConnected) return;
+    it.el.style.left = (cr.left - orr.left + it.fx * cr.width) + 'px'; it.el.style.top = (cr.top - orr.top + it.fy * cr.height) + 'px';
+    it.el.style.right = ''; it.el.style.bottom = '';
+  });
+  if (sn.legend && sn.legend.el.isConnected) _fpKeepLegendInView(sn.legend.el, sn.legend.x, sn.legend.y);
+}
+// Put the Testwork Summary at a spot of the viewer window (x, y from its top-left), kept inside the visible area.
+function _fpKeepLegendInView(lg, x, y) {
+  const body = document.getElementById('file-preview-body'); if (!body) return;
+  const w = lg.offsetWidth || 300, h = lg.offsetHeight || 120;
+  const nx = Math.max(0, Math.min(body.clientWidth - Math.min(w, body.clientWidth), x)), ny = Math.max(0, Math.min(body.clientHeight - Math.min(h, body.clientHeight), y));
+  lg.style.left = (body.scrollLeft + nx) + 'px'; lg.style.top = (body.scrollTop + ny) + 'px'; lg.style.right = '';
+}
 function previewZoomStep(direction) {
   const MIN_ZOOM = 0.25, MAX_ZOOM = 3.0, STEP = 0.25;
   let next = _previewZoomLevel + (direction * STEP);
@@ -40582,7 +40634,7 @@ function previewZoomStep(direction) {
   _previewZoomLevel = next;
   const displayEl = document.getElementById('preview-zoom-display');
   if (displayEl) displayEl.textContent = Math.round(next * 100) + '%';
-  if (window._previewFile && previewPDFDoc) renderPDFPreview(window._previewFile);
+  if (window._previewFile && previewPDFDoc) { window._fpZoomPending = _fpZoomSnapshot(); renderPDFPreview(window._previewFile); }
 }
 
 function renderNonPDFPreview(file, name) {
@@ -46725,13 +46777,7 @@ async function _openSampleFileAtMark(ref, filename, page, isOriginal, attributeI
 // (next to the button) says which one. Blank for ordinary file browsing.
 function _renderTwGridPlacementPanel() {
   const el = document.getElementById('ann-addtick-ctx');
-  if (!el) return;
-  const ctx = _twGridPlacementCtx;
-  const attr = ctx && (wpTestAttributes[ctx.ref] || []).filter(a => a.title)[ctx.ai];
-  if (!attr) { el.style.display = 'none'; el.textContent = ''; return; }
-  const row = (_wpAnalysisResults[ctx.ref] || [])[ctx.fi];
-  const label = 'Adding to: ' + (attr.attrRef || attr.num || String(ctx.ai + 1)) + ' · ' + ((row && row.sampleDesc) || 'Sample ' + (ctx.fi + 1));
-  el.textContent = label; el.title = label; el.style.display = '';
+  if (el) { el.style.display = 'none'; el.textContent = ''; el.title = ''; } // the cell is chosen for you; no label needed
 }
 
 // Tracks which attribute row (by index) is currently selected, per
