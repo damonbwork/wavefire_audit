@@ -4152,7 +4152,7 @@ to the facility name.  If not found return an empty cell</textarea>
           <div class="sect-hdr">
             <div class="sect-hdr-title" style="flex:1;min-width:0" data-sub-toggle="1" role="button" tabindex="0" aria-expanded="true" onclick="toggleWpdSub(this)" onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();toggleWpdSub(this);}"><svg class="wpd-tri" width="9" height="9" viewBox="0 0 12 12" aria-hidden="true" style="flex-shrink:0;transition:transform .12s"><path d="M1.5 3.5h9L6 9.5z" fill="currentColor"/></svg><svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="7" height="7"/><rect x="14" y="3" width="7" height="7"/><rect x="14" y="14" width="7" height="7"/><rect x="3" y="14" width="7" height="7"/></svg>Testwork Grid<i class="ti ti-help-circle wf-help-icon" data-help-topic="testworkGrid" onclick="event.stopPropagation();_toggleHelpPopup(this)" title="Click to explain this section" style="cursor:pointer;color:var(--text-tertiary);font-size:15px;margin-left:6px;vertical-align:-2px"></i></div>
             <button id="testwork-review-notes-btn" onclick="openReviewNotesGrid()" title="List every review note on this Testwork Grid" class="btn-s" style="font-size:10px;padding:2px 8px;white-space:nowrap;flex-shrink:0">
-              <i class="ti ti-message-circle" style="font-size:11px"></i> Review notes
+              <i class="ti ti-message-circle" style="font-size:11px"></i> Review notes summary
             </button>
           </div>
           <div class="sect-body" style="padding:0;overflow-x:auto">
@@ -14168,7 +14168,7 @@ function renderAnalysisResultsGrid(ref) {
   const gridTemplate = `${SAMPLE_NUM_COL_W}px ${fieldWs.map(w => `${w}px`).join(' ')} ${attributes.map(() => `${ATTR_COL_W}px`).join(' ')} ${FILES_COL_W}px`.trim();
   const totalWidth = SAMPLE_NUM_COL_W + fieldWs.reduce((a, b) => a + b, 0) + attributes.length * ATTR_COL_W + FILES_COL_W;
 
-  const headCellStyle = 'padding:7px 10px;font-size:10px;font-weight:600;text-transform:uppercase;letter-spacing:0.5px;color:var(--text-tertiary);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;border-right:0.5px solid var(--border-light)';
+  const headCellStyle = 'padding:7px 10px;font-size:10px;font-weight:600;text-transform:uppercase;letter-spacing:0.5px;color:var(--text-primary);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;border-right:0.5px solid var(--border-light)';
   const cellStyle     = 'padding:6px 10px;font-size:12px;color:var(--text-primary);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;border-right:0.5px solid var(--border-light);border-bottom:0.5px solid var(--border-light)';
   const firstAttrBorder = (sdColumns.length || 1) ? 'border-left:1.5px solid var(--border);' : '';
 
@@ -14546,7 +14546,7 @@ const _rqUnit = () => _rq.mode === 'items' ? 'items' : _rq.mode === 'comments' ?
 
 /* ── The bar above the grid ── */
 // One-line recaps shown beside the Start / Close Reviewer Workspace button: testwork results and review progress.
-function _rqRecap(ref, reviewOnly) {
+function _rqRecap(ref, reviewOnly, noCells) {
   const cells = _rqCells(ref), tot = cells.length, pct = n => tot ? Math.round(n * 100 / tot) : 0;
   const pass = cells.filter(c => c.inf.result === 'pass').length, fail = cells.filter(c => c.inf.result === 'fail').length, none = tot - pass - fail;
   const items = (wpExceptions[ref] || []).filter(e => e && e.ref), nt = t => items.filter(e => (e.type || 'exception') === t).length;
@@ -14555,7 +14555,7 @@ function _rqRecap(ref, reviewOnly) {
   const withRes = cells.filter(c => c.inf.result), rev = withRes.filter(c => c.inf.reviewed).length, rp = withRes.length ? Math.round(rev * 100 / withRes.length) : 0;
   const box = (title, html) => `<span title="${title}" style="font-size:11px;color:var(--text-secondary);padding:2px 10px;border:0.5px solid var(--border);border-radius:8px;background:var(--bg-primary);line-height:1.5">${html}</span>`;
   const b = (t, c) => `<b style="color:${c}">${t}</b>`, pl = (n, w) => `${n} ${w}${n !== 1 ? 's' : ''}`;
-  return (reviewOnly ? '' : box('Testwork recap', `<b>Testwork:</b> ${b(pass + ' pass', '#16a34a')} (${pct(pass)}%) · ${b(fail + ' fail', '#dc2626')} (${pct(fail)}%) · ${b(none + ' no result', '#6b7280')} (${pct(none)}%) of ${pl(tot, 'cell')} · ${pl(nt('exception'), 'exception')} · ${pl(nt('finding'), 'finding')} · ${pl(nt('recommendation'), 'recommendation')}`)) + box('Review recap (cells counted are those with a result)', `<b>Review Notes:</b> ${pl(notes.length, 'review note')}, ${cleared.length} cleared, ${approved} of the cleared approved · <b>Cells Reviewed:</b> ${rev} of ${withRes.length} (${rp}%)`);
+  return (reviewOnly ? '' : box('Testwork recap', `<b>Testwork:</b> ${b(pass + ' pass', '#16a34a')} (${pct(pass)}%) · ${b(fail + ' fail', '#dc2626')} (${pct(fail)}%) · ${b(none + ' no result', '#6b7280')} (${pct(none)}%) of ${pl(tot, 'cell')} · ${pl(nt('exception'), 'exception')} · ${pl(nt('finding'), 'finding')} · ${pl(nt('recommendation'), 'recommendation')}`)) + box('Review recap (cells counted are those with a result)', `<b>Review Notes:</b> ${pl(notes.length, 'review note')}, ${cleared.length} cleared, ${approved} of the cleared approved${noCells ? '' : ` · <b>Cells Reviewed:</b> ${rev} of ${withRes.length} (${rp}%)`}`);
 }
 // The two halves of the review recap, shown in different places in the workspace.
 // The cells still in play: every cell that is not greyed out (all of them while no filter is set).
@@ -14574,7 +14574,7 @@ function _rqRenderBar(ref) {
   const el = document.getElementById('rq-bar'); if (!el) return;
   if (!ref || !(_wpAnalysisResults[ref] || []).length) { el.innerHTML = ''; return; }
   // Before the workspace is started the grid carries one button and nothing else: no filters, no dimmed cells.
-  if (!_rq.on) { el.innerHTML = `<div style="display:flex;flex-wrap:wrap;align-items:center;gap:6px 10px;padding:8px 12px;border-bottom:0.5px solid var(--border-light);background:var(--bg-secondary)"><button type="button" class="btn-s" style="font-size:11px;padding:3px 12px;background:#1e40af;color:#fff;border-color:#1e40af;font-weight:600" onclick="_rqStart()" title="Open the full-window review workspace">Start Reviewer Workspace</button>${_rqRecap(ref)}</div>`; return; }
+  if (!_rq.on) { el.innerHTML = `<div style="display:flex;flex-wrap:wrap;align-items:center;gap:6px 10px;padding:8px 12px;border-bottom:0.5px solid var(--border-light);background:var(--bg-secondary)"><button type="button" class="btn-s" style="font-size:11px;padding:3px 12px;background:#1e40af;color:#fff;border-color:#1e40af;font-weight:600" onclick="_rqStart()" title="Open the full-window review workspace">Start Reviewer Workspace</button>${_rqRecap(ref, false, true)}</div>`; return; }
   const entries = _rqEntries(ref), i = _rqIndex(ref, entries), cur = _rqCur(ref);
   const cells = _rqCells(ref), withRes = _rqScopeCells(ref, cells), done = withRes.filter(c => c.inf.reviewed).length;
   const curCell = cur ? cells.find(c => c.ai === cur.ai && c.fi === cur.fi) : null;
@@ -14604,9 +14604,10 @@ function _rqRenderBar(ref) {
         <span style="font-size:11px;font-weight:700;color:var(--text-primary);margin-right:10px;white-space:nowrap">Filters:</span>
         ${groups}
         <span style="display:inline-flex;align-items:center;gap:4px;margin-right:6px">${_rqEfrControl()}${_rqEfrSelector(ref)}${views}${sel('person', 'Review notes by anyone', people)}</span>
+        ${_rqHasFilter() ? `<button type="button" class="btn-s" style="font-size:10.5px;font-weight:600;padding:2px 10px;margin-left:auto;background:transparent;color:#1e3a8a;border-color:#1e3a8a" onclick="_rqClear()">Clear filters</button>` : ''}
       </span>
       ${_rqReviewerMenu(ref)}
-      ${_rqHasFilter() ? `<button type="button" class="btn-s" style="font-size:10.5px;font-weight:600;padding:2px 10px;margin-left:8px;background:transparent;color:#1e3a8a;border-color:#1e3a8a" onclick="_rqClear()">Clear filters</button>` : ''}
+      <button type="button" onclick="openReviewNotesGrid()" title="List every review note on this Testwork Grid" style="font-size:10.5px;padding:2px 10px;border-radius:8px;cursor:pointer;font-family:inherit;border:0.5px solid var(--border-strong,#cbd5e1);background:transparent;color:var(--text-secondary);margin-right:10px">Review notes summary</button>
       ${_rq.mode !== 'items' && curCell ? `<button type="button" class="btn-s" onclick="_rqMarkCur(false)" title="Mark this cell reviewed, or undo it (Space bar does the same)" style="margin-left:auto;font-size:10.5px;font-weight:600;padding:2px 10px;cursor:pointer;border:1px solid #1e3a8a;${curCell.inf.mine ? 'color:#1e3a8a;background:#eff6ff' : 'color:#fff;background:#1e3a8a'}">${curCell.inf.mine ? '✓ Reviewed by you (click to undo)' : 'Mark reviewed'}</button>` : ''}
     </div>
   </div>`;
@@ -14766,10 +14767,29 @@ function _rqOpenPdf(quiet) {
     try { _updateAttributeNavUI(); } catch (e) {}
     const body = document.getElementById('file-preview-body');
     if (body) { const h = body.scrollHeight / Math.max(1, previewTotalPages || 1); body.scrollTo({ top: Math.max(0, (page - 1) * h), behavior: 'smooth' }); }
+    _rqRevealTick(cur.ai, cur.fi, 0, 350);
     return;
   }
   _rq.lastAuto = pick ? { ref, idx: pick.i } : { ref, idx: bucket.findIndex(f => f.name === src) };
   _openSampleFileAtMark(ref, src, page, true, cur.ai, cur.fi, pick ? pick.i : undefined);
+  _rqRevealTick(cur.ai, cur.fi, 0, 600);
+}
+// The reviewer follows the grid: once the page is shown, scroll the PDF up / down / left / right until the cell's tick mark
+// (its whole box) is inside the visible area. Waits for the tick mark layer, which is drawn after the pages.
+function _rqRevealTick(ai, fi, tries, delay) {
+  setTimeout(() => {
+    const c = _rqDockCell(_rq.ref); if (!c || c.ai !== ai || c.fi !== fi) return; // the review has moved on
+    const body = document.getElementById('file-preview-body'); if (!body || !_rqViewerOpen()) return;
+    const els = [...document.querySelectorAll('.rv-tick-marker')].filter(e => Number(e.dataset.fi) === fi && Number(e.dataset.gi) === ai);
+    if (!els.length) { if (tries < 16) _rqRevealTick(ai, fi, tries + 1, 250); return; }
+    const el = els[els.length - 1], br = body.getBoundingClientRect(), er = el.getBoundingClientRect(), m = 16;
+    const fit = (a0, a1, b0, b1) => { // how far to move so [a0,a1] sits inside [b0,b1]; centred when it is out of view, top/left edge when it is bigger than the view
+      if (a0 >= b0 + m && a1 <= b1 - m) return 0;
+      return (a1 - a0) > (b1 - b0 - 2 * m) ? a0 - b0 - m : (a0 + a1) / 2 - (b0 + b1) / 2;
+    };
+    const dx = fit(er.left, er.right, br.left, br.right), dy = fit(er.top, er.bottom, br.top, br.bottom);
+    if (dx || dy) body.scrollBy({ left: dx, top: dy, behavior: 'smooth' });
+  }, delay);
 }
 
 /* ── Mark reviewed ── */
@@ -15128,8 +15148,9 @@ function _wsEnsure() {
     <div id="rq-ws-sep" title="Drag to resize" style="height:7px;cursor:row-resize;background:var(--border-light);flex-shrink:0"></div>
     <div id="rq-ws-split" style="flex:1;min-height:0;display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);grid-template-rows:minmax(0,1fr)">
       <div id="rq-ws-cell" style="min-height:0;overflow:auto;border-right:0.5px solid var(--border);background:var(--bg-primary);min-width:0"></div>
-      <div id="rq-ws-notes" style="overflow-x:hidden;overflow-y:auto;background:var(--bg-primary);min-width:0;min-height:0;padding:10px 12px 28px"></div>
+      <div id="rq-ws-notes" style="display:flex;flex-direction:column;overflow:hidden;background:var(--bg-primary);min-width:0;min-height:0;padding:10px 4px 0 12px"></div>
     </div>`;
+  if (!document.getElementById('rq-ws-sb-css')) { const st = document.createElement('style'); st.id = 'rq-ws-sb-css'; st.textContent = '#rq-ws-notes-body::-webkit-scrollbar{width:14px}#rq-ws-notes-body::-webkit-scrollbar-track{background:#eef2f7;border-left:1px solid #d5dce6}#rq-ws-notes-body::-webkit-scrollbar-thumb{background:#94a3b8;border-radius:7px;border:3px solid #eef2f7}#rq-ws-notes-body::-webkit-scrollbar-thumb:hover{background:#64748b}'; document.head.appendChild(st); }
   document.body.appendChild(el);
   const sep = el.querySelector('#rq-ws-sep'), grid = el.querySelector('#rq-ws-grid');
   let drag = null;
@@ -15240,18 +15261,18 @@ function _wsRender(force) {
   // Notes (right): redrawn with every refresh unless someone is typing in them.
   const doc = notesEl.ownerDocument, ae = doc.activeElement;
   if (!(ae && notesEl.contains(ae) && /^(TEXTAREA|INPUT|SELECT)$/.test(ae.tagName))) {
-    const keepTop = changed ? 0 : notesEl.scrollTop; // the pane is redrawn on every refresh: stay where the reader scrolled to unless the cell changed
+    const oldBody = notesEl.querySelector('#rq-ws-notes-body'), keepTop = changed || !oldBody ? 0 : oldBody.scrollTop; // the pane is redrawn on every refresh: stay where the reader scrolled to unless the cell changed
     if (cell) {
       const rinf = _rqInfo(ref, cell.ai, cell.fi), mine = rinf.mine, others = rinf.reviewers.filter(r => r.by !== _rqMeKey());
       let head = `<div style="display:flex;align-items:center;gap:8px;margin:0 0 4px"><div style="font-size:12.5px;font-weight:600">Review Notes</div>
 </div>
 `, bar = '';
-      notesEl.innerHTML = head + `<div id="rq-ws-notes-recap" style="font-size:11px;color:var(--text-secondary);margin:0 0 8px">${_rqReviewParts(ref).notes}</div>` + bar + '<div id="rq-ws-notes-body"></div>';
+      notesEl.innerHTML = head + `<div id="rq-ws-notes-recap" style="font-size:11px;color:var(--text-secondary);margin:0 0 8px">${_rqReviewParts(ref).notes}</div>` + bar + '<div id="rq-ws-notes-body" style="flex:1 1 auto;min-height:0;overflow-x:hidden;overflow-y:auto;padding:0 6px 28px 0"></div>';
       _renderCellNotesSection(ref, cell.ai, cell.fi, notesEl.querySelector('#rq-ws-notes-body'), (() => { const o = { onChange: _rqNotesChanged, highlightFirst: true, highlightId: _rq.curNote || null }; o.onSelect = id => { o.highlightId = id; _rq.curNote = id; }; return o; })());
     } else if (_gridMulti.keys.size > 1) {
       notesEl.innerHTML = `<div style="font-size:12px;color:var(--text-secondary)">${_gridMulti.keys.size} cells are selected. Review notes show for a single cell; the mass update is on the left.</div>`;
     } else notesEl.innerHTML = '<div style="font-size:12px;color:var(--text-tertiary)">Review notes for the selected cell show here.</div>';
-    notesEl.scrollTop = keepTop;
+    const nb = notesEl.querySelector('#rq-ws-notes-body'); if (nb) nb.scrollTop = keepTop;
   }
   if (changed || force) { try { _rqRenderBar(ref); } catch (e) {} } // the Mark reviewed button follows the selected cell
 }
@@ -17720,7 +17741,24 @@ function _rvTickLayerMarks(ref, src) {
   }));
   return out;
 }
+// Hover card for a Tick mark in the PDF reviewer (a plain title tooltip cannot be bold).
+function _rvTipEl() {
+  let t = document.getElementById('rv-tick-tip');
+  if (!t) { t = document.createElement('div'); t.id = 'rv-tick-tip'; t.style.cssText = 'position:fixed;z-index:2147483000;display:none;max-width:380px;background:#1e293b;color:#fff;font-size:12px;line-height:1.4;padding:8px 11px;border-radius:6px;box-shadow:0 6px 20px rgba(0,0,0,.3);pointer-events:none;word-break:break-word'; document.body.appendChild(t); }
+  return t;
+}
+function _rvTipMove(ev) {
+  const t = document.getElementById('rv-tick-tip'); if (!t || t.style.display === 'none') return;
+  const w = t.offsetWidth, h = t.offsetHeight;
+  let x = ev.clientX + 14, y = ev.clientY + 16;
+  if (x + w > window.innerWidth - 8) x = Math.max(8, ev.clientX - w - 14);
+  if (y + h > window.innerHeight - 8) y = Math.max(8, ev.clientY - h - 14);
+  t.style.left = x + 'px'; t.style.top = y + 'px';
+}
+function _rvTipShow(ev, html) { const t = _rvTipEl(); t.innerHTML = html || ''; t.style.display = 'block'; _rvTipMove(ev); }
+function _rvTipHide() { const t = document.getElementById('rv-tick-tip'); if (t) t.style.display = 'none'; }
 function _rvRenderTickLayer(tries) {
+  _rvTipHide();
   const body = document.getElementById('file-preview-body'), ov = document.getElementById('pdf-ann-overlay');
   if (!body || !ov || _fpBucket !== 'sample') return;
   const entry = (inMemoryFiles[_fpRef]?.sample || [])[_fpIdx];
@@ -17744,8 +17782,15 @@ function _rvRenderTickLayer(tries) {
       const el = document.createElement('div');
       el.className = 'rv-tick-marker';
       const isPlaced = t.placed && t.rawIdx >= 0, key = t.fi + ':' + t.gi + ':' + (isPlaced ? 'p' + t.rawIdx : 'a' + t.n);
-      el.dataset.rvkey = key; el.dataset.fi = t.fi; el.dataset.gi = t.gi; el.dataset.n = t.n;
-      el.title = `${_rvResultLabel(t.result) || 'Tick mark'} — Attribute ${t.ref} ${t.title}${tag}\n${t.note}\n\nClick to select, double-click or press Enter to edit, drag to move${t.placed ? '' : '\n(position is approximate)'}`;
+      el.dataset.rvkey = key; el.dataset.fi = t.fi; el.dataset.gi = t.gi; el.dataset.n = t.n; el.dataset.page = t.page; el.dataset.nx = t.nx; el.dataset.ny = t.ny;
+      { // hover: pass/fail, sample and its description, attribute (all bold), a blank line, then the explanation
+        const fr = (_wpAnalysisResults[_fpRef] || [])[t.fi], sd = fr && fr.sampleDesc ? String(fr.sampleDesc) : '';
+        el.dataset.tipHtml = `<div style="font-weight:700">${escHtml(_rvResultLabel(t.result) || 'Tick mark')}</div><div style="font-weight:700">${escHtml('Attribute ' + (t.ref || '') + ' ' + (t.title || '') + tag)}</div><div style="font-weight:700">${escHtml('Sample ' + (t.fi + 1) + (sd ? ' — ' + sd : ''))}</div>${(t.note || '').trim() ? `<div style="margin-top:8px;white-space:pre-wrap">${escHtml(t.note)}</div>` : ''}${t.placed ? '' : '<div style="margin-top:6px;opacity:.7;font-size:11px">(position is approximate)</div>'}`;
+        el.setAttribute('aria-label', 'Tick mark');
+        el.addEventListener('mouseenter', ev => _rvTipShow(ev, el.dataset.tipHtml));
+        el.addEventListener('mousemove', _rvTipMove);
+        el.addEventListener('mouseleave', _rvTipHide);
+      }
       // An invisible click target over the tick the PDF already shows. The burned-in copies cover the whole box
       // (symbol and explanation); the others cover the tick.
       let bx = boxes && boxes[i], x0, y1, w, h;
@@ -17814,6 +17859,19 @@ function _rvSelectKey(key) {
   try { _wsFromViewer(_rvSelKey); } catch (e) {}
   const ae = document.activeElement; // so the keyboard acts on the selection, not on a toolbar control that kept the focus
   if (_rvSelKey && ae && ae !== document.body && /^(BUTTON|SELECT|A)$/.test(ae.tagName) && ae.blur) ae.blur();
+}
+// Arrow keys with a tick mark selected in the PDF reviewer: next / previous tick mark in reading order on the page
+// (top to bottom, then left to right), carrying on to the next / previous page that has one.
+function _rvStepTick(dir) {
+  const cur = document.querySelector('.rv-tick-marker[data-rvkey="' + _rvSelKey + '"]'); if (!cur) return false;
+  const list = [...document.querySelectorAll('.rv-tick-marker')].map(el => ({ el, p: Number(el.dataset.page) || 0, y: -(Number(el.dataset.ny) || 0), x: Number(el.dataset.nx) || 0 }))
+    .sort((a, b) => a.p - b.p || a.y - b.y || a.x - b.x);
+  const i = list.findIndex(o => o.el === cur), n = list[i + dir];
+  if (i < 0) return false;
+  if (!n) return true; // at the first / last tick mark: stay put
+  _rvSelectKey(n.el.dataset.rvkey);
+  try { n.el.scrollIntoView({ block: 'nearest', inline: 'nearest' }); } catch (e) {}
+  return true;
 }
 // The header's tick mark list and arrows select the tick mark they are on.
 function _rvSyncSelectionToNav() {
@@ -18345,7 +18403,7 @@ function _renderCellNotesSection(ref, ai, fi, containerEl, opts) {
   const fkey = ref + '|' + _cellKey(ai, fi);
   const filter = _cellNotesFilter[fkey] || 'all';
   const notes = allNotes.filter(n => filter === 'all' || (filter === 'cleared' ? n.status === 'cleared' : n.status !== 'cleared'));
-  const rerender = () => { _renderCellNotesSection(ref, ai, fi, containerEl, opts); if (opts && opts.onChange) opts.onChange(); };
+  const rerender = () => { const st0 = containerEl.scrollTop; _renderCellNotesSection(ref, ai, fi, containerEl, opts); containerEl.scrollTop = st0; if (opts && opts.onChange) opts.onChange(); };
 
   const addBtnHtml = `<button class="btn-s" data-cell-rn-add style="font-size:12px;font-weight:600;padding:6px 16px;margin:0 0 10px">Add Note</button>`;
   const hlId = (opts && opts.highlightFirst) ? ((opts.highlightId && notes.some(n => n.id === opts.highlightId)) ? opts.highlightId : (notes[0] && notes[0].id)) : null;
@@ -40130,7 +40188,8 @@ document.addEventListener('keydown', function(ev) {
   if (zone === 'page') previewGoPage(dir);
   else if (zone === 'file') previewNavFile(dir);
   else if (zone === 'tick') navAnnotationAttribute(dir);
-  else { // a selected tick mark explanation: step from that mark, in the same order as the header's tick mark list
+  else if (_rvStepTick(dir)) { /* moved to the next / previous tick mark on the page, or on the next / previous page */ }
+  else { // a selected mark that is not a tick mark: step from it, in the same order as the header's tick mark list
     try {
       const mk = document.querySelector('[data-rvkey="' + _rvSelKey + '"]'), entries = _rvTickEntries(), attrs = wpTestAttributes[_fpRef] || [];
       const at = entries.findIndex(en => { const m = /^(\d+)\/(\d+):(\d+)$/.exec(String(en.m.id || '')); return m && mk && m[2] === mk.dataset.fi && m[3] === mk.dataset.n && attrs.slice(0, Number(m[1])).filter(x => x.title).length === Number(mk.dataset.gi); });
