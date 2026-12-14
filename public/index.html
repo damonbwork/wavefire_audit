@@ -15082,9 +15082,9 @@ function _wsEnsure() {
     <div id="rq-ws-barhost" style="flex-shrink:0"></div>
     <div id="rq-ws-grid" style="flex:0 0 auto;max-height:46%;min-height:110px;overflow:auto;background:var(--bg-primary)"></div>
     <div id="rq-ws-sep" title="Drag to resize" style="height:7px;cursor:row-resize;background:var(--border-light);flex-shrink:0"></div>
-    <div id="rq-ws-split" style="flex:1;min-height:0;display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr)">
-      <div id="rq-ws-cell" style="overflow:auto;border-right:0.5px solid var(--border);background:var(--bg-primary);min-width:0"></div>
-      <div id="rq-ws-notes" style="overflow:auto;background:var(--bg-primary);min-width:0;padding:10px 12px"></div>
+    <div id="rq-ws-split" style="flex:1;min-height:0;display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);grid-template-rows:minmax(0,1fr)">
+      <div id="rq-ws-cell" style="min-height:0;overflow:auto;border-right:0.5px solid var(--border);background:var(--bg-primary);min-width:0"></div>
+      <div id="rq-ws-notes" style="overflow-x:hidden;overflow-y:auto;background:var(--bg-primary);min-width:0;min-height:0;padding:10px 12px"></div>
     </div>`;
   document.body.appendChild(el);
   const sep = el.querySelector('#rq-ws-sep'), grid = el.querySelector('#rq-ws-grid');
@@ -15198,15 +15198,11 @@ function _wsRender(force) {
   if (!(ae && notesEl.contains(ae) && /^(TEXTAREA|INPUT|SELECT)$/.test(ae.tagName))) {
     if (cell) {
       const rinf = _rqInfo(ref, cell.ai, cell.fi), mine = rinf.mine, others = rinf.reviewers.filter(r => r.by !== _rqMeKey());
-      let head = `<div style="display:flex;align-items:center;gap:8px;margin:0 0 8px"><div style="font-size:12.5px;font-weight:600">Review notes · ${escHtml(_rqLabel(ref, cell.ai, cell.fi))}</div>
+      let head = `<div style="display:flex;align-items:center;gap:8px;margin:0 0 8px"><div style="font-size:12.5px;font-weight:600">Review Notes · ${escHtml(_rqLabel(ref, cell.ai, cell.fi))}</div>
         <button type="button" class="btn-s" onclick="_rqMarkCur(false)" title="Space bar does the same" style="margin-left:auto;font-size:11.5px;padding:3px 12px;${mine ? 'border:1.5px solid #2563eb;color:#1d4ed8;background:#eff6ff' : ''}">${mine ? '✓ Reviewed by you (click to undo)' : 'Mark reviewed'} <span style="opacity:.6;font-size:10px">Space</span></button></div>
         ${rinf.reviewers.length ? `<div style="font-size:10.5px;color:var(--text-tertiary);margin:-4px 0 8px;text-align:right">${rinf.reviewers.slice().sort((x, y) => String(x.at).localeCompare(String(y.at))).map(r => escHtml((r.by === _rqMeKey() ? 'You' : (r.byName || r.by || '')) + ' · ' + _rqFmt(r.at))).join('<br>')}</div>` : ''}`, bar = '';
-      if (_rq.mode === 'comments') {
-        const n = _rqCurNote(ref), b = 'font-size:11px;padding:2px 9px';
-        bar = n ? `<div style="border:0.5px solid #2563eb;border-radius:8px;padding:8px 10px;margin:0 0 8px;background:#eff6ff"><div style="font-size:10.5px;color:var(--text-secondary);margin-bottom:3px">${_massBadge(n)}${_ovrBadge(n)}<b>${escHtml(n.author)}</b> · ${escHtml(n.ts)} · ${_rnStateLabel(n)}</div><div style="font-size:11.5px;margin-bottom:6px;white-space:pre-wrap">${escHtml((n.text || '').slice(0, 400))}</div><div style="display:flex;gap:6px;flex-wrap:wrap"><button class="btn-s" style="${b}" onclick="_rqNoteAct('clear')">${n.status === 'cleared' ? 'Next' : 'Clear and next'}</button><button class="btn-s" style="${b};color:#166534" onclick="_rqNoteAct('approve')">Approve and next</button><button class="btn-s" style="${b};color:#991b1b" onclick="_rqNoteAct('reject')">Remove clearance and next</button></div></div>` : '<div style="font-size:11px;color:var(--text-tertiary);margin:0 0 8px">Select a comment with Next or Prev.</div>';
-      }
       notesEl.innerHTML = head + bar + '<div id="rq-ws-notes-body"></div>';
-      _renderCellNotesSection(ref, cell.ai, cell.fi, notesEl.querySelector('#rq-ws-notes-body'), { onChange: _rqNotesChanged });
+      _renderCellNotesSection(ref, cell.ai, cell.fi, notesEl.querySelector('#rq-ws-notes-body'), { onChange: _rqNotesChanged, highlightFirst: true, highlightId: _rq.curNote || null });
     } else if (_gridMulti.keys.size > 1) {
       notesEl.innerHTML = `<div style="font-size:12px;color:var(--text-secondary)">${_gridMulti.keys.size} cells are selected. Review notes show for a single cell; the mass update is on the left.</div>`;
     } else notesEl.innerHTML = '<div style="font-size:12px;color:var(--text-tertiary)">Review notes for the selected cell show here.</div>';
@@ -16711,6 +16707,17 @@ function _rnApproveNote(ref, note) {
     return false;
   }
   note.approved = true; note.approvedBy = _rnMe(); note.approvedByName = _admCurrentUserName(); note.approvedAt = nowStamp();
+  _rnScheduleSave(ref);
+  return true;
+}
+// Take back the approval only; the note stays cleared and goes back to awaiting approval.
+async function _rnRemoveApproval(ref, note) {
+  if (!note || _rnState(note) !== 'approved') return false;
+  if (!(_rnIsAdmin() || !note.approvedBy || note.approvedBy === _rnMe())) { _rqToast('Only the person who approved this clearance, or an admin, can remove the approval.'); return false; }
+  const why = await _rnAskText({ title: 'Remove approval', sub: 'The note stays cleared and goes back to awaiting approval. Say why (optional); it is added to the note as a reply.', placeholder: 'Why is the approval being removed?', ok: 'Remove approval' });
+  if (why === null) return false;
+  note.approved = false; note.approvedBy = null; note.approvedByName = null; note.approvedAt = null;
+  if (why) { if (!Array.isArray(note.responses)) note.responses = []; note.responses.push(Object.assign(_rnNewResponse(why), { kind: 'removal' })); }
   _rnScheduleSave(ref);
   return true;
 }
@@ -18224,17 +18231,39 @@ function _openCellNotesAt(ref, ai, fi) {
 
 // Attach toolbar for a cell note or one of its responses — same choices as the section-level Review Notes
 // window: link a workpaper/sample file already on the workpaper, or upload a new one.
-function _cellRnAttachToolbarHtml(ref, noteId, respId) {
-  const files = [];
-  (inMemoryFiles[ref]?.workpaper || []).forEach(f => files.push({ bucket: 'workpaper', name: f.name }));
-  (inMemoryFiles[ref]?.sample    || []).forEach(f => files.push({ bucket: 'sample',    name: f.name }));
-  const options = files.map(f => `<option value="${f.bucket}|${escAttr(f.name)}">${escHtml(f.name)}</option>`).join('');
-  const a = `data-cell-rn-note="${noteId}" data-cell-rn-resp="${respId || ''}"`;
-  return `<div style="display:flex;align-items:center;gap:4px;margin-top:4px;flex-wrap:wrap">
-    <select ${a} data-cell-rn-linksel style="font-size:10px;padding:1px 4px;border:0.5px solid var(--border-light);border-radius:4px;background:var(--bg-secondary);max-width:160px"><option value="">Link a workpaper/sample file…</option>${options}</select>
-    <button type="button" class="btn-s" ${a} data-cell-rn-link style="font-size:9px;padding:1px 6px">Link</button>
-    <label class="btn-s" style="font-size:9px;padding:1px 6px;cursor:pointer;margin:0">Upload<input type="file" ${a} data-cell-rn-upload style="display:none"></label>
-  </div>`;
+// Chain-link icon: solid blue once a file is linked, grey outline otherwise. Opens _cellRnLinkDialog.
+function _cellRnLinkIconHtml(noteId, respId, attachments) {
+  const on = !!(attachments && attachments.length);
+  const tip = on ? 'Linked: ' + attachments.map(x => x.name).join(', ') + ' (click to add another)' : 'Link a workpaper/sample file';
+  return `<span data-cell-rn-linkicon data-cell-rn-note="${noteId}" data-cell-rn-resp="${respId || ''}" title="${escAttr(tip)}" role="button" style="display:inline-flex;vertical-align:middle;cursor:pointer;margin-left:2px"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="${on ? '#1d4ed8' : '#6b7280'}" stroke-width="${on ? 3 : 2}" stroke-linecap="round" stroke-linejoin="round"><path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"/><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"/></svg></span>`;
+}
+// Small dialog: pick an existing workpaper/sample file, or upload one. Resolves [{name,source,fileKey}] or null.
+function _cellRnLinkDialog(ref) {
+  return new Promise(resolve => {
+    const files = [];
+    (inMemoryFiles[ref]?.workpaper || []).forEach(f => files.push({ bucket: 'workpaper', name: f.name }));
+    (inMemoryFiles[ref]?.sample    || []).forEach(f => files.push({ bucket: 'sample',    name: f.name }));
+    const options = files.map(f => `<option value="${f.bucket}|${escAttr(f.name)}">${escHtml(f.name)}</option>`).join('');
+    const ov = document.createElement('div');
+    ov.style.cssText = 'position:fixed;inset:0;z-index:100600;background:rgba(0,0,0,0.35);display:flex;align-items:center;justify-content:center';
+    ov.innerHTML = `<div style="background:var(--bg-primary);border-radius:10px;padding:14px 16px;width:min(340px,92vw);box-shadow:0 12px 40px rgba(0,0,0,0.35)">
+      <div style="font-size:12px;font-weight:700;margin-bottom:8px">Link a workpaper/sample file</div>
+      <select data-a="sel" style="width:100%;box-sizing:border-box;font-size:11px;padding:4px 6px;border:0.5px solid var(--border-light);border-radius:4px;background:var(--bg-secondary)"><option value="">Link a workpaper/sample file…</option>${options}</select>
+      <div style="font-size:11px;font-weight:600;margin:10px 0 4px">Upload a file</div>
+      <input type="file" data-a="file" style="width:100%;font-size:11px">
+      <div style="display:flex;justify-content:flex-end;gap:8px;margin-top:12px"><button type="button" class="btn-s" data-a="cancel">Cancel</button><button type="button" class="btn-p" data-a="ok">OK</button></div></div>`;
+    document.body.appendChild(ov);
+    const done = v => { ov.remove(); resolve(v); };
+    ov.querySelector('[data-a=cancel]').onclick = () => done(null);
+    ov.addEventListener('mousedown', e => { if (e.target === ov) done(null); });
+    ov.addEventListener('keydown', e => { if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); done(null); } }, true);
+    ov.querySelector('[data-a=ok]').onclick = async () => {
+      const out = [], sel = ov.querySelector('[data-a=sel]').value, file = ov.querySelector('[data-a=file]').files[0];
+      if (sel) { const [source, name] = sel.split('|'); out.push({ name, source, fileKey: name }); }
+      if (file) { await processUploadedFiles([file], 'workpaper'); out.push({ name: file.name, source: 'workpaper', fileKey: file.name }); }
+      done(out.length ? out : null);
+    };
+  });
 }
 
 // Which notes are listed: 'all' | 'open' | 'cleared' (remembered per cell for this session).
@@ -18248,8 +18277,19 @@ function _renderCellNotesSection(ref, ai, fi, containerEl, opts) {
   const notes = allNotes.filter(n => filter === 'all' || (filter === 'cleared' ? n.status === 'cleared' : n.status !== 'cleared'));
   const rerender = () => { _renderCellNotesSection(ref, ai, fi, containerEl, opts); if (opts && opts.onChange) opts.onChange(); };
 
+  const hlId = (opts && opts.highlightFirst) ? ((opts.highlightId && notes.some(n => n.id === opts.highlightId)) ? opts.highlightId : (notes[0] && notes[0].id)) : null;
   const notesHtml = notes.map(note => {
     const canClear = _rnCanClearNote(note);
+    const hl = hlId === note.id;
+    let hlActions = '';
+    if (hl) {
+      const st = _rnState(note), bs = 'font-size:13px;font-weight:600;padding:7px 18px;border-radius:6px;border:none;color:#fff;cursor:pointer';
+      const btn = (act, label, bg, ok, why) => `<button type="button" data-cell-rn-act="${act}" data-note-id="${note.id}" ${ok ? '' : `disabled title="${escAttr(why)}"`} style="${bs};background:${bg};${ok ? '' : 'opacity:.45;cursor:not-allowed'}">${label}</button>`;
+      const b1 = st === 'notcleared' ? btn('clear', 'Clear Note', '#3b82f6', canClear, 'You cannot clear this note.') : btn('unclear', 'Unclear Note', '#3b82f6', _rnCanRemoveClearance(note), 'Only the approver or an admin can remove this clearance.');
+      const b2 = st === 'awaiting' ? btn('approve', 'Approve', '#1d4ed8', _rnCanApprove(note), note.clearedBy === _rnMe() ? 'You cleared this note, so someone else has to approve it.' : 'This clearance cannot be approved.')
+        : st === 'approved' ? btn('unapprove', 'Remove Approval', '#1d4ed8', _rnIsAdmin() || !note.approvedBy || note.approvedBy === _rnMe(), 'Only the approver or an admin can remove the approval.') : '';
+      hlActions = `<div style="display:flex;gap:8px;flex-wrap:wrap;margin:0 0 8px">${b1}${b2}</div>`;
+    }
     // Real, changed, per explicit request — matches the section-level
     // Review Notes window's own segmented OPEN/CLEARED control exactly
     // (see _renderNoteBlock), rather than a single toggle pill: both
@@ -18265,17 +18305,18 @@ function _renderCellNotesSection(ref, ai, fi, containerEl, opts) {
     const clearedFooter = note.status === 'cleared'
       ? `<div style="font-size:8px;color:var(--text-tertiary);margin-top:2px;text-align:right">Cleared by ${escHtml(note.clearedByName || '')} · ${escHtml(note.clearedAt || '')}</div>`
       : '';
-    const responsesHtml = (note.responses || []).map(r => `
+    const responsesHtml = (note.responses || []).map((r, ri) => `
       <div style="margin-left:16px;margin-top:6px;padding-left:8px;border-left:2px solid var(--border-light)">
-        <div style="font-size:10px;color:var(--text-secondary)"><strong>${escHtml(r.author)}</strong> · ${escHtml(r.ts)}${_rnReplyTag(r)}</div>
+        <div style="font-size:10px;font-weight:700;color:var(--text-primary)">Subnote ${ri + 1}${_rnReplyTag(r)}</div>
+        <div style="font-size:10px;color:var(--text-secondary);margin-left:8px">${escHtml(r.author)} · ${escHtml(r.ts)} ${_cellRnLinkIconHtml(note.id, r.id, r.attachments)}</div>
         <div style="font-size:11px;color:var(--text-primary);white-space:pre-wrap">${escHtml(r.text)}</div>
         ${_rnAttachmentsHtml(ref, r.attachments)}
-        ${_cellRnAttachToolbarHtml(ref, note.id, r.id)}
       </div>`).join('');
     return `
-      <div class="cell-rn-note" data-note-id="${note.id}" style="border:0.5px solid var(--border-light);border-radius:var(--radius-md);padding:8px;margin-bottom:8px;background:var(--bg-secondary)">
+      <div class="cell-rn-note" data-note-id="${note.id}" style="border:0.5px solid ${hl ? '#2563eb' : 'var(--border-light)'};border-radius:var(--radius-md);padding:8px;margin-bottom:8px;background:${hl ? '#eff6ff' : 'var(--bg-secondary)'}">
+        ${hlActions}
         <div style="display:flex;align-items:flex-start;justify-content:space-between;gap:6px">
-          <div style="font-size:10px;color:var(--text-secondary)">${_rnBulkCbHtml(note)}${_massBadge(note)}${_ovrBadge(note)}<strong>${escHtml(note.author)}</strong> · ${escHtml(note.ts)} · <span data-rn-history="${note.id}" style="text-decoration:underline;cursor:pointer;color:var(--wf-navy)" title="Who did what to this note, and when">History</span></div>
+          <div style="font-size:10px;color:var(--text-secondary)"><div style="font-size:10.5px;font-weight:700;color:var(--text-primary)">${_rnBulkCbHtml(note)}${_massBadge(note)}${_ovrBadge(note)}Review Note ${allNotes.indexOf(note) + 1}</div><span style="margin-left:8px">${escHtml(note.author)} · ${escHtml(note.ts)}</span> ${_cellRnLinkIconHtml(note.id, null, note.attachments)} · <span data-rn-history="${note.id}" style="text-decoration:underline;cursor:pointer;color:var(--wf-navy)" title="Who did what to this note, and when">History</span></div>
           <div style="text-align:right;flex-shrink:0">
             <div style="display:inline-flex;border:0.5px solid var(--border-light);border-radius:10px;overflow:hidden" title="${segTitle}">
               <span data-cell-rn-toggle="${note.id}" style="font-size:9px;padding:2px 8px;letter-spacing:0.3px;${segCursor};${openSegStyle}">NOT CLEARED</span>
@@ -18286,7 +18327,6 @@ function _renderCellNotesSection(ref, ai, fi, containerEl, opts) {
         </div>
         <textarea data-cell-rn-text="${note.id}" ${_rnCanEditText(note) ? '' : 'readonly title="' + escAttr(_rnLockedWhy(note)) + '"'} placeholder="Enter a review note… (Enter records it, Shift+Enter starts a new line)" style="width:100%;margin-top:6px;min-height:44px;box-sizing:border-box;font-size:11px;font-family:inherit;border:1px solid rgba(0,0,0,0.15);border-radius:4px;padding:5px 7px;resize:vertical">${escHtml(note.text)}</textarea>
         ${_rnAttachmentsHtml(ref, note.attachments)}
-        ${_cellRnAttachToolbarHtml(ref, note.id, null)}
         <div style="margin-top:4px">${responsesHtml}</div>
         ${(note.text || '').trim() ? `<button class="btn-s" data-cell-rn-respond="${note.id}" style="font-size:9px;padding:2px 8px;margin-top:6px">Add subnote</button>
         ${isOpen ? `<button class="btn-s" data-cell-rn-toggle="${note.id}" title="Mark this review note as cleared" style="font-size:9px;padding:2px 8px;margin-top:6px;margin-left:4px">Clear note</button>` : ''}
@@ -18313,16 +18353,14 @@ function _renderCellNotesSection(ref, ai, fi, containerEl, opts) {
     (target.attachments = target.attachments || []).push(att);
     rerender();
   };
-  containerEl.querySelectorAll('[data-cell-rn-link]').forEach(btn => btn.onclick = () => {
-    const sel = containerEl.querySelector(`[data-cell-rn-linksel][data-cell-rn-note="${btn.dataset.cellRnNote}"][data-cell-rn-resp="${btn.dataset.cellRnResp}"]`);
-    if (!sel || !sel.value) return;
-    const [source, name] = sel.value.split('|');
-    _attachTo(btn.dataset.cellRnNote, btn.dataset.cellRnResp || null, { name, source, fileKey: name });
-  });
-  containerEl.querySelectorAll('[data-cell-rn-upload]').forEach(inp => inp.onchange = async () => {
-    const file = inp.files[0]; if (!file) return;
-    await processUploadedFiles([file], 'workpaper');
-    _attachTo(inp.dataset.cellRnNote, inp.dataset.cellRnResp || null, { name: file.name, source: 'workpaper', fileKey: file.name });
+  containerEl.querySelectorAll('[data-cell-rn-linkicon]').forEach(ic => ic.onclick = async () => {
+    const atts = await _cellRnLinkDialog(ref); if (!atts) return;
+    atts.forEach(att => {
+      const note = _cellFindNote(ref, ai, fi, ic.dataset.cellRnNote); if (!note) return;
+      const target = ic.dataset.cellRnResp ? (note.responses || []).find(r => r.id === ic.dataset.cellRnResp) : note; if (!target) return;
+      (target.attachments = target.attachments || []).push(att);
+    });
+    rerender();
   });
   // Bulk approve / reject of clearances (same bar as the section-level window)
   {
@@ -18345,6 +18383,15 @@ function _renderCellNotesSection(ref, ai, fi, containerEl, opts) {
   }
   containerEl.querySelectorAll('[data-cell-rn-filter]').forEach(b => b.onclick = () => { _cellNotesFilter[fkey] = b.dataset.cellRnFilter; _renderCellNotesSection(ref, ai, fi, containerEl, opts); });
   _rnWireStateActions(containerEl, ref, id => _cellFindNote(ref, ai, fi, id), rerender);
+  containerEl.querySelectorAll('[data-cell-rn-act]').forEach(btn => btn.onclick = async () => {
+    const note = _cellFindNote(ref, ai, fi, btn.dataset.noteId); if (!note) return;
+    const act = btn.dataset.cellRnAct; let ok = false;
+    if (act === 'clear') ok = await _rnToggleNoteStatus(ref, note);
+    else if (act === 'unclear') ok = await _rnRemoveClearance(ref, note);
+    else if (act === 'approve') ok = _rnApproveNote(ref, note);
+    else if (act === 'unapprove') ok = await _rnRemoveApproval(ref, note);
+    if (ok) rerender();
+  });
 
   containerEl.querySelectorAll('[data-cell-rn-toggle]').forEach(el => {
     el.onclick = async () => {
