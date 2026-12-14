@@ -14418,8 +14418,8 @@ async function _handleEmptyCellClick(cellEl, ref, ai, fi, attrRefLabel, attrTitl
 ══════════════════════════════════════ */
 const _cellReviews = {};   // ref -> { 'ai:fi': [{ by, byName, at }, ...] }  one entry per reviewer
 const _rqMeKey = () => _currentDisplayUser?.login_id || _currentDisplayUser?.user_id || '';
-const _rqNoF = () => ({ res: [], note: [], ovr: [], item: [], rev: [], revBy: [], revByMode: 'any', itemRef: '', person: '' });
-const _rq = { ref: null, on: false, rvOff: [], rvOpen: false, efrOpen: false, ddOpen: '', f: _rqNoF(), order: 'row', follow: true, mode: 'cells', dock: true, pop: null, curNote: null, curItem: null, drill: null, views: [], viewSel: '', panes: { cell: true, comments: true, items: true, roll: true, expl: true }, rollAll: false, timer: null, saveT: null };
+const _rqNoF = () => ({ res: [], note: [], ovr: [], item: [], rev: [], revBy: [], revByMode: 'any', itemRef: [], person: '' });
+const _rq = { ref: null, on: false, rvOff: [], rvSel: null, rvOpen: false, efrOpen: false, ddOpen: '', f: _rqNoF(), order: 'row', follow: true, mode: 'cells', dock: true, pop: null, curNote: null, curItem: null, drill: null, views: [], viewSel: '', panes: { cell: true, comments: true, items: true, roll: true, expl: true }, rollAll: false, timer: null, saveT: null };
 const _RQ_GROUPS = [
   ['res', 'Result', [['pass', 'Pass'], ['fail', 'Fail'], ['blank', 'Not tested'], ['overridden', 'System result overridden']]],
   ['note', 'Review notes', [['any', 'Any'], ['none', 'None'], ['open', 'Not cleared'], ['cleared', 'Cleared'], ['awaiting', 'Awaiting approval'], ['approved', 'Approved']]],
@@ -14437,7 +14437,7 @@ const _RQ_VIEWS = [
   ['b:appr', 'Cleared and approved', { note: ['approved'] }],
 ];
 function _rqKey(ai, fi) { return ai + ':' + fi; }
-function _rqHasFilter() { const f = _rq.f; return !!(f.res.length || f.note.length || (f.ovr || []).length || f.item.length || f.rev.length || (f.revBy || []).length || f.itemRef || f.person); }
+function _rqHasFilter() { const f = _rq.f; return !!(f.res.length || f.note.length || (f.ovr || []).length || f.item.length || f.rev.length || (f.revBy || []).length || (f.itemRef || []).length || f.person); }
 function _rqInfo(ref, ai, fi, idx) {
   const row = _findOverrideFor(ref, ai, fi), m = _cellMatch(ref, ai, fi);
   const aiRes = (row && row.ai_result) || (m && m.result) || null;
@@ -14451,7 +14451,7 @@ function _rqInfo(ref, ai, fi, idx) {
     notes, items, ...(() => {
       // Tracked per reviewer; the view's scope (anyone / just me) decides which of them count as "reviewed".
       const all = (_cellReviews[ref] || {})[_rqKey(ai, fi)] || [], me = _rqMeKey();
-      const mine = all.find(r => r.by === me) || null, scoped = all.filter(r => !_rq.rvOff.includes(r.by)); // reviewers switched off in the dropdown don't count
+      const mine = all.find(r => r.by === me) || null, scoped = all.filter(r => _rqRvShows(r.by)); // only the reviewers ticked in the Reviewer dropdown (default: just the signed-in user) show a border and count
       const latest = scoped.slice().sort((x, y) => String(y.at).localeCompare(String(x.at)))[0] || null;
       return { reviewed: latest, reviewers: all, shown: scoped, mine: !!mine, mineShown: scoped.some(r => r.by === me) };
     })(),
@@ -14473,7 +14473,7 @@ function _rqMatchInfo(inf, skipItem) {
   })) return false;
   if (!skipItem) {
     if (!any(f.item, v => v === 'any' ? inf.items.length > 0 : v === 'none' ? inf.items.length === 0 : inf.items.some(e => (e.type || 'exception') === v))) return false;
-    if (f.itemRef && !inf.items.some(e => e.ref === f.itemRef)) return false;
+    if ((f.itemRef || []).length && !inf.items.some(e => f.itemRef.includes(e.ref))) return false;
   }
   if (!any(f.ovr || [], v => v === 'system' ? inf.overridden : inf.userEntered)) return false;
   if (!any(f.rev, v => v === 'yes' ? !!inf.reviewed : !inf.reviewed)) return false;
@@ -14524,7 +14524,7 @@ function _rqEntries(ref) {
     const cellFilt = !!(_rq.f.res.length || _rq.f.note.length || (_rq.f.ovr || []).length || _rq.f.rev.length || _rq.f.person);
     return _rqItemList(ref).filter(e => {
       if (ft.length && !ft.includes(e.type || 'exception')) return false;
-      if (_rq.f.itemRef && e.ref !== _rq.f.itemRef) return false;
+      if ((_rq.f.itemRef || []).length && !_rq.f.itemRef.includes(e.ref)) return false;
       if (!cellFilt) return true;
       return _rqItemCells(ref, e).some(c => { const x = byKey.get(_rqKey(c.ai, c.fi)); return x && _rqMatchInfo(x.inf, true); });
     }).map(e => ({ itemRef: e.ref }));
@@ -14600,9 +14600,12 @@ function _rqRenderBar(ref) {
     </div>
     <div style="display:flex;flex-wrap:wrap;align-items:center;gap:6px 0;margin-top:7px">
       <span title="Cells that are not greyed out and have been marked reviewed" style="font-size:11px;color:var(--text-secondary);padding:2px 10px;margin-right:12px;border:0.5px solid #2563eb;border-radius:6px;white-space:nowrap">${_rqReviewParts(ref).cells}</span>
-      <span style="font-size:11px;font-weight:700;color:var(--text-primary);margin-right:10px;white-space:nowrap">Filters:</span>
-      ${groups}
-      <span style="display:inline-flex;align-items:center;gap:4px;margin-right:10px">${_rqEfrControl()}${sel('person', 'Review notes by anyone', people)}</span>
+      <span style="display:inline-flex;flex-wrap:wrap;align-items:center;gap:6px 0;padding:3px 4px 3px 10px;margin-right:10px;border:0.5px solid var(--border-strong,#cbd5e1);border-radius:6px">
+        <span style="font-size:11px;font-weight:700;color:var(--text-primary);margin-right:10px;white-space:nowrap">Filters:</span>
+        ${groups}
+        <span style="display:inline-flex;align-items:center;gap:4px;margin-right:6px">${_rqEfrControl()}${_rqEfrSelector(ref)}${sel('person', 'Review notes by anyone', people)}</span>
+      </span>
+      ${_rqReviewerMenu(ref)}
       ${_rqHasFilter() ? `<button type="button" class="btn-s" style="font-size:10.5px;font-weight:600;padding:2px 10px;margin-left:8px;background:transparent;color:#1e3a8a;border-color:#1e3a8a" onclick="_rqClear()">Clear filters</button>` : ''}
       ${_rq.mode !== 'items' && curCell ? `<button type="button" class="btn-s" onclick="_rqMarkCur(false)" title="Mark this cell reviewed, or undo it (Space bar does the same)" style="margin-left:auto;font-size:10.5px;font-weight:600;padding:2px 10px;cursor:pointer;border:1px solid #1e3a8a;${curCell.inf.mine ? 'color:#1e3a8a;background:#eff6ff' : 'color:#fff;background:#1e3a8a'}">${curCell.inf.mine ? '✓ Reviewed by you (click to undo)' : 'Mark reviewed'}</button>` : ''}
     </div>
@@ -14659,7 +14662,8 @@ function _rqApplyToGrid(ref) {
     const old = el.querySelector('.rq-rv'); if (old) old.remove();
     // Reviewed cells carry the same thin blue border whoever reviewed them, shown only inside the review workspace.
     // Hover (workspace only) lists every reviewer and when; the "Show reviews by" menu decides which reviews draw a border.
-    const rv = c && c.inf.shown && c.inf.shown.length ? c.inf : null, vis = _ws.on && rv;
+    const greyed = !!(focus && !focus.has(el.dataset.cellKey)); // a greyed-out cell hides its reviewed border; the review itself is kept and the border returns when the cell is ungreyed
+    const rv = !greyed && c && c.inf.shown && c.inf.shown.length ? c.inf : null, vis = _ws.on && rv;
     el.classList.toggle('rq-reviewed', !!vis); // one colour whoever reviewed it
     el.classList.remove('rq-reviewed-other');
     if (_ws.on && rv) {
@@ -14805,14 +14809,15 @@ function _rqReviewers(ref) {
   Object.values(_cellReviews[ref] || {}).forEach(list => list.forEach(r => { const e = m.get(r.by) || { by: r.by, name: r.byName || r.by || 'Unknown', n: 0 }; e.n++; if (r.byName) e.name = r.byName; m.set(r.by, e); }));
   return [...m.values()].sort((a, b) => a.name.localeCompare(b.name));
 }
+function _rqRvShows(by) { return _rq.rvSel ? _rq.rvSel.includes(by) : by === _rqMeKey(); }
+function _rqRvList(ref) { const us = _rqReviewers(ref), me = _rqMeKey(); if (me && !us.some(u => u.by === me)) us.unshift({ by: me, name: 'You', n: 0 }); return us; }
 function _rqReviewerMenu(ref) {
-  const us = _rqReviewers(ref), off = _rq.rvOff, on = us.filter(u => !off.includes(u.by)).length;
-  const lbl = !us.length ? 'No reviews yet' : on === us.length ? 'All reviewers' : on === 0 ? 'No reviewers' : `${on} of ${us.length} reviewers`;
-  const me = _rqMeKey();
-  const pop = _rq.rvOpen && us.length ? `<div class="rq-rvpop" style="position:absolute;top:100%;right:0;margin-top:3px;z-index:9600;min-width:230px;max-height:300px;overflow:auto;background:var(--bg-primary);border:0.5px solid var(--border-strong);border-radius:8px;box-shadow:0 8px 24px rgba(0,0,0,.18);padding:6px 4px;font-size:11.5px;text-align:left">
+  const us = _rqRvList(ref), me = _rqMeKey(), on = us.filter(u => _rqRvShows(u.by)).length;
+  const lbl = on === 0 ? 'None' : on === us.length && us.length > 1 ? 'All' : on === 1 ? (us.find(u => _rqRvShows(u.by)).by === me ? 'You' : us.find(u => _rqRvShows(u.by)).name) : `${on} of ${us.length}`;
+  const pop = _rq.rvOpen ? `<div class="rq-rvpop" style="position:absolute;top:100%;left:0;margin-top:3px;z-index:9600;min-width:230px;max-height:300px;overflow:auto;background:var(--bg-primary);border:0.5px solid var(--border-strong);border-radius:8px;box-shadow:0 8px 24px rgba(0,0,0,.18);padding:6px 4px;font-size:11.5px;text-align:left">
     <label style="display:flex;align-items:center;gap:7px;padding:3px 8px;cursor:pointer;font-weight:600;border-bottom:0.5px solid var(--border-light);margin-bottom:3px"><input type="checkbox" ${on === us.length ? 'checked' : ''} onchange="_rqRvAll(this.checked)"> All reviewers</label>
-    ${us.map(u => `<label style="display:flex;align-items:center;gap:7px;padding:3px 8px;cursor:pointer"><input type="checkbox" ${off.includes(u.by) ? '' : 'checked'} onchange="_rqRvToggle('${escAttr(u.by)}')"> <span style="flex:1">${escHtml(u.name)}${u.by === me ? ' (you)' : ''}</span><span style="color:var(--text-tertiary)">${u.n} cell${u.n === 1 ? '' : 's'}</span></label>`).join('')}</div>` : '';
-  return `<span class="rq-rvwrap" style="position:relative;display:inline-block"><button type="button" class="btn-s" ${us.length ? '' : 'disabled'} onclick="_rqRvOpen(event)" title="Whose reviews show as blue borders and count toward Reviewed" style="font-size:10.5px;padding:1px 9px">Show reviews by: ${escHtml(lbl)} ▾</button>${pop}</span>`;
+    ${us.map(u => `<label style="display:flex;align-items:center;gap:7px;padding:3px 8px;cursor:pointer"><input type="checkbox" ${_rqRvShows(u.by) ? 'checked' : ''} onchange="_rqRvToggle('${escAttr(u.by)}')"> <span style="flex:1">${escHtml(u.name)}${u.by === me && u.name !== 'You' ? ' (you)' : ''}</span><span style="color:var(--text-tertiary)">${u.n} cell${u.n === 1 ? '' : 's'}</span></label>`).join('')}</div>` : '';
+  return `<span class="rq-rvwrap" style="position:relative;display:inline-block;margin-right:10px"><button type="button" onclick="_rqRvOpen(event)" title="Whose reviewed-cell blue borders show, and count toward Cells Reviewed (default: only you)" style="font-size:10.5px;padding:2px 10px;border-radius:8px;cursor:pointer;font-family:inherit;border:0.5px solid #2563eb;background:${on ? '#dbeafe' : 'transparent'};color:#1e40af">Reviewer: ${escHtml(lbl)} ▾</button>${pop}</span>`;
 }
 // Multi-select dropdown buttons for the Result, Review notes and Reviewed filters. A box ticked = that value counts.
 function _rqDdBtn(key, text, count, popHtml) {
@@ -14850,6 +14855,14 @@ function _rqEfrControl() {
     <label style="display:flex;align-items:center;gap:7px;padding:3px 8px;cursor:pointer" title="Cells that have no linked Exception, Finding or Recommendation"><input type="checkbox" ${noneOn ? 'checked' : ''} onchange="_rqEfrToggle('none')"> None (no E/F/R)</label></div>` : '';
   return `<span class="rq-efrwrap" style="position:relative;display:inline-flex;margin-left:2px"><button type="button" onclick="_rqEfrPress()" title="Grey out every cell that has no linked Exception, Finding or Recommendation" style="${base};border-radius:8px ${on ? '0 0 8px' : '8px 8px 8px'}">E/F/R</button>${on ? `<button type="button" onclick="_rqEfrOpen(event)" title="Choose which types stay visible, or show cells with none" style="${base};border-left:0.5px solid rgba(255,255,255,.45);border-radius:0 8px 8px 0;padding:2px 7px">▾</button>` : ''}${pop}</span>`;
 }
+// E/F/R selector: lists every Exception / Finding / Recommendation on the workpaper (ref and name) so one or several can be ticked.
+function _rqEfrSelector(ref) {
+  const sel = _rq.f.itemRef || [], items = _rqItemList(ref);
+  const pop = (items.length ? items.map(e => `<label style="display:flex;align-items:center;gap:7px;padding:3px 8px;cursor:pointer"><input type="checkbox" ${sel.includes(e.ref) ? 'checked' : ''} onchange="_rqItemRefToggle('${escAttr(e.ref)}')"> <span style="white-space:nowrap"><b>${escHtml(e.ref)}</b>${e.name ? ' · ' + escHtml(e.name) : ''}</span></label>`).join('') : '<div style="padding:4px 8px;color:var(--text-tertiary)">No E/F/R on this workpaper</div>')
+    + (sel.length ? `<div style="border-top:0.5px solid var(--border-light);margin-top:3px;padding:3px 8px"><a href="#" onclick="event.preventDefault();_rqDdClear('itemRef')" style="font-size:11px;color:#2563eb">Clear</a></div>` : '');
+  return _rqDdBtn('itemRef', 'E/F/R selector', sel.length, pop);
+}
+function _rqItemRefToggle(r) { const a = _rq.f.itemRef = _rq.f.itemRef || [], i = a.indexOf(r); if (i >= 0) a.splice(i, 1); else a.push(r); _rq.viewSel = ''; _rqRefresh(); _rqSaveSoon(); }
 function _rqEfrPress() { _rq.f.item = _rqEfrOn() ? [] : [..._RQ_EFR.map(t => t[0])]; _rq.efrOpen = false; _rq.viewSel = ''; _rqRefresh(); _rqSaveSoon(); }
 function _rqEfrOpen(ev) { if (ev) ev.stopPropagation(); _rq.efrOpen = !_rq.efrOpen; _rqRenderBar(_rq.ref); }
 function _rqEfrToggle(v) {
@@ -14862,8 +14875,8 @@ function _rqEfrToggle(v) {
   _rq.viewSel = ''; _rqRefresh(); _rqSaveSoon();
 }
 function _rqRvOpen(ev) { if (ev) ev.stopPropagation(); _rq.rvOpen = !_rq.rvOpen; _rqRenderBar(_rq.ref); }
-function _rqRvToggle(by) { const i = _rq.rvOff.indexOf(by); if (i >= 0) _rq.rvOff.splice(i, 1); else _rq.rvOff.push(by); _rqRefresh(); _rqSaveSoon(); }
-function _rqRvAll(on) { _rq.rvOff = on ? [] : _rqReviewers(_rq.ref).map(u => u.by); _rqRefresh(); _rqSaveSoon(); }
+function _rqRvToggle(by) { const a = _rq.rvSel = (_rq.rvSel || [_rqMeKey()]).slice(), i = a.indexOf(by); if (i >= 0) a.splice(i, 1); else a.push(by); _rqRefresh(); _rqSaveSoon(); }
+function _rqRvAll(on) { _rq.rvSel = on ? _rqRvList(_rq.ref).map(u => u.by) : []; _rqRefresh(); _rqSaveSoon(); }
 document.addEventListener('click', e => {
   const t = e.target.closest ? e.target : null;
   const a = _rq.rvOpen && !(t && t.closest('.rq-rvwrap')), b = _rq.efrOpen && !(t && t.closest('.rq-efrwrap')), c = _rq.ddOpen && !(t && t.closest('.rq-ddwrap'));
@@ -14905,7 +14918,7 @@ async function _rqNoteAct(kind) {
 async function _rqLoad(ref) {
   if (!ref) return;
   if (_rq.ref !== ref && _ws.on) { try { _wsClose(); } catch (e) {} }
-  if (_rq.ref !== ref) { _rq.f = _rqNoF(); _rq.rvOff = []; _rq.rvOpen = false; _rq.order = 'row'; _rq.on = false; _rq.mode = 'cells'; _rq.curItem = null; _rq.curNote = null; _rq.drill = null; _rq.views = []; _rq.viewSel = ''; }
+  if (_rq.ref !== ref) { _rq.f = _rqNoF(); _rq.rvOff = []; _rq.rvSel = null; _rq.rvOpen = false; _rq.order = 'row'; _rq.on = false; _rq.mode = 'cells'; _rq.curItem = null; _rq.curNote = null; _rq.drill = null; _rq.views = []; _rq.viewSel = ''; }
   _rq.ref = ref;
   try {
     const [r1, r2] = await Promise.all([fetch('/api/workpapers/' + encodeURIComponent(ref) + '/cell-reviews'), fetch('/api/workpapers/' + encodeURIComponent(ref) + '/review-session')]);
@@ -14913,8 +14926,8 @@ async function _rqLoad(ref) {
     if (r2.ok) {
       const st = await r2.json();
       if (st && typeof st === 'object') {
-        _rq.f = Object.assign(_rqNoF(), st.f || {}); _rq.f.rev = []; _rq.f.revBy = []; _rq.f.revByMode = 'any'; // the Reviewed / Not yet reviewed button is gone, so no hidden filter is carried over
-        _rq.order = 'row'; _rq.follow = true; _rq.rvOff = Array.isArray(st.rvOff) ? st.rvOff.filter(x => typeof x === 'string').slice(0, 200) : []; _rq.dock = st.dock !== false;
+        _rq.f = Object.assign(_rqNoF(), st.f || {}); _rq.f.itemRef = Array.isArray(_rq.f.itemRef) ? _rq.f.itemRef : (_rq.f.itemRef ? [_rq.f.itemRef] : []); _rq.f.rev = []; _rq.f.revBy = []; _rq.f.revByMode = 'any'; // the Reviewed / Not yet reviewed button is gone, so no hidden filter is carried over
+        _rq.order = 'row'; _rq.follow = true; _rq.rvOff = Array.isArray(st.rvOff) ? st.rvOff.filter(x => typeof x === 'string').slice(0, 200) : []; _rq.rvSel = Array.isArray(st.rvSel) ? st.rvSel.filter(x => typeof x === 'string').slice(0, 200) : null; _rq.dock = st.dock !== false;
         _rq.mode = 'cells'; _rq.curItem = st.curItem || null;
         _rq.views = Array.isArray(st.views) ? st.views.filter(v => v && v.name && v.f).slice(0, 30) : [];
         if (st.cell && Number.isInteger(st.cell.ai) && Number.isInteger(st.cell.fi) && !_selectedGridCell) _selectedGridCell = { ref, attributeIndex: st.cell.ai, sampleRowIndex: st.cell.fi };
@@ -14928,7 +14941,7 @@ function _rqSaveSoon() {
   _rq.saveT = setTimeout(() => {
     const ref = _rq.ref; if (!ref) return;
     const cur = _rqCur(ref);
-    fetch('/api/workpapers/' + encodeURIComponent(ref) + '/review-session', { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ f: _rq.f, order: _rq.order, follow: _rq.follow, rvOff: _rq.rvOff, dock: _rq.dock, mode: _rq.mode, curItem: _rq.curItem, views: _rq.views, cell: cur ? { ai: cur.ai, fi: cur.fi } : null }) }).catch(() => {});
+    fetch('/api/workpapers/' + encodeURIComponent(ref) + '/review-session', { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ f: _rq.f, order: _rq.order, follow: _rq.follow, rvOff: _rq.rvOff, rvSel: _rq.rvSel, dock: _rq.dock, mode: _rq.mode, curItem: _rq.curItem, views: _rq.views, cell: cur ? { ai: cur.ai, fi: cur.fi } : null }) }).catch(() => {});
   }, 800);
 }
 
