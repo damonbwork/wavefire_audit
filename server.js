@@ -7659,10 +7659,15 @@ app.put('/api/workpapers/:ref/review-notes', async (req, res) => {
         const clearerNow = cur ? ((!old.cleared && nw.cleared) ? who : cur.cleared_by) : (nw.cleared ? who : null);
         let approvedBy = null, approvedByName = null, approvedAtNew = false;
         const evs = [];
+        // Someone clearing their own note needs no second pair of eyes: the clearance is approved at once.
+        const ownerOfNote = cur ? cur.created_by : who;
+        const selfCleared = !!(nw.cleared && !(old && old.cleared) && ownerOfNote && ownerOfNote === who && !nw.approved);
+        if (selfCleared) { nw.approved = true; note.approved = true; }
         if (!cur) {
-          if (nw.approved) throw new _RnDenied('A new review note cannot start out approved.');
+          if (nw.approved && !selfCleared) throw new _RnDenied('A new review note cannot start out approved.');
           evs.push(['entered', { text: nw.text.slice(0, 2000) }]);
           if (nw.cleared) evs.push(['cleared', {}]);
+          if (selfCleared) evs.push(['approved', { auto: 'cleared by the note author' }]);
           nw.replies.forEach(r => evs.push(['reply', { replyId: r.id, kind: r.kind || null, text: String(r.text || '').slice(0, 2000) }]));
         } else {
           if (nw.text !== old.text) {
@@ -7686,8 +7691,8 @@ app.put('/api/workpapers/:ref/review-notes', async (req, res) => {
             evs.push(['approval_removed', {}]);
           }
           if (!old.approved && nw.approved) {
-            if (!isAdmin && clearerNow && clearerNow === who) throw new _RnDenied('You cleared this review note, so someone else has to approve the clearance.');
-            evs.push(['approved', { asAdmin: !!(isAdmin && clearerNow === who) }]);
+            if (!selfCleared && !isAdmin && clearerNow && clearerNow === who) throw new _RnDenied('You cleared this review note, so someone else has to approve the clearance.');
+            evs.push(['approved', selfCleared ? { auto: 'cleared by the note author' } : { asAdmin: !!(isAdmin && clearerNow === who) }]);
           }
           if (old.approved && nw.approved) { approvedBy = cur.approved_by; approvedByName = cur.approved_by_name; }
         }

@@ -18121,7 +18121,9 @@ async function _rnToggleNoteStatus(ref, note) {
   const stamp = nowStamp(), by = _rnMe(), byName = _admCurrentUserName();
   [note, ...also].forEach(n => {
     n.status = 'cleared'; n.clearedBy = by; n.clearedByName = byName; n.clearedAt = stamp;
-    n.approved = false; n.approvedBy = null; n.approvedByName = null; n.approvedAt = null;
+    // Clearing your own note needs no approval.
+    if (n.authorId && n.authorId === by) { n.approved = true; n.approvedBy = by; n.approvedByName = byName; n.approvedAt = stamp; }
+    else { n.approved = false; n.approvedBy = null; n.approvedByName = null; n.approvedAt = null; }
     if (text) { if (!Array.isArray(n.responses)) n.responses = []; n.responses.push(Object.assign(_rnNewResponse(text), { kind: 'clearing' })); }
   });
   _rnScheduleSave(ref);
