@@ -14782,7 +14782,7 @@ function _rqRevealTick(ai, fi, tries, delay) {
     const body = document.getElementById('file-preview-body'); if (!body || !_rqViewerOpen()) return;
     const els = [...document.querySelectorAll('.rv-tick-marker')].filter(e => Number(e.dataset.fi) === fi && Number(e.dataset.gi) === ai);
     if (!els.length) { if (tries < 16) _rqRevealTick(ai, fi, tries + 1, 250); return; }
-    const el = els[els.length - 1], br = body.getBoundingClientRect(), er = el.getBoundingClientRect(), m = 16;
+    const el = els.find(e => e.dataset.rvkey === _rvSelKey) || els[els.length - 1], br = body.getBoundingClientRect(), er = el.getBoundingClientRect(), m = 16;
     const fit = (a0, a1, b0, b1) => { // how far to move so [a0,a1] sits inside [b0,b1]; centred when it is out of view, top/left edge when it is bigger than the view
       if (a0 >= b0 + m && a1 <= b1 - m) return 0;
       return (a1 - a0) > (b1 - b0 - 2 * m) ? a0 - b0 - m : (a0 + a1) / 2 - (b0 + b1) / 2;
@@ -15365,6 +15365,7 @@ function _wsSelectCell(ai, fi, fromViewer) {
 }
 function _wsFromViewer(key) {
   if (!key) return;
+  if (window._rvArrowT && Date.now() - window._rvArrowT < 2500 && typeof _kbSurface !== 'undefined' && _kbSurface === 'pdf') return; // an arrow key in the PDF reviewer chose this: leave the grid's selected cell alone
   const el = document.querySelector('.rv-tick-marker[data-rvkey="' + String(key).replace(/"/g, '') + '"]'); if (!el) return;
   const ai = Number(el.dataset.gi), fi = Number(el.dataset.fi); if (!Number.isInteger(ai) || !Number.isInteger(fi)) return;
   if (window._wsCompanion) _wsPost({ t: 'select', ai, fi });
@@ -17869,12 +17870,21 @@ function _rvStepTick(dir) {
   const i = list.findIndex(o => o.el === cur), n = list[i + dir];
   if (i < 0) return false;
   if (!n) return true; // at the first / last tick mark: stay put
+  // Make the header (attribute / tick mark list) agree with the mark chosen, and keep it from pulling the selection back
+  // to another tick mark of the same attribute and sample when the grid cell follows (every tick mark is a stop).
+  window._rvStepLock = { key: n.el.dataset.rvkey, t: Date.now() };
+  try {
+    const attrs = wpTestAttributes[_fpRef] || [], titled = attrs.filter(a => a.title), full = attrs.indexOf(titled[Number(n.el.dataset.gi)]);
+    if (full >= 0) { _currentAnnotationAttrIndex = full; _attrCurMark = _attrMarkList(full).find(m => String(m.id) === full + '/' + n.el.dataset.fi + ':' + n.el.dataset.n) || null; }
+  } catch (e) {}
   _rvSelectKey(n.el.dataset.rvkey);
   try { n.el.scrollIntoView({ block: 'nearest', inline: 'nearest' }); } catch (e) {}
   return true;
 }
 // The header's tick mark list and arrows select the tick mark they are on.
 function _rvSyncSelectionToNav() {
+  const L = window._rvStepLock; // an arrow key just chose this tick mark: it stays chosen
+  if (L && Date.now() - L.t < 2500 && document.querySelector('.rv-tick-marker[data-rvkey="' + L.key + '"]')) { if (_rvSelKey !== L.key) _rvSelectKey(L.key); return; }
   const mm = _attrCurMark && /^(\d+)\/(\d+):(\d+)$/.exec(String(_attrCurMark.id || ''));
   if (!mm) return;
   const attrs = wpTestAttributes[_fpRef] || [], gi = attrs.slice(0, Number(mm[1])).filter(x => x.title).length;
@@ -17893,6 +17903,7 @@ document.addEventListener('keydown', e => {
   else if (e.key === 'Escape') _rvSelectKey(null);
   else act.del();
 });
+document.addEventListener('mousedown', () => { window._rvStepLock = null; window._rvArrowT = 0; }, true);
 document.addEventListener('mousedown', e => { // a click on the blank page clears the selection
   if (!_rvSelKey || _mkTool || _rvAddTickArmed) return;
   const body = document.getElementById('file-preview-body');
@@ -40161,8 +40172,8 @@ document.addEventListener('keydown', function(ev) {
   const navBar = document.getElementById('file-preview-file-nav');
   if (!navBar || navBar.style.display === 'none') return;
   if (ev.target && (ev.target.tagName === 'INPUT' || ev.target.tagName === 'TEXTAREA')) return;
-  if (ev.key === 'ArrowLeft')  { ev.preventDefault(); previewNavFile(-1); }
-  if (ev.key === 'ArrowRight') { ev.preventDefault(); previewNavFile(1);  }
+  if (ev.key === 'ArrowLeft')  { ev.preventDefault(); window._rvArrowT = Date.now(); previewNavFile(-1); }
+  if (ev.key === 'ArrowRight') { ev.preventDefault(); window._rvArrowT = Date.now(); previewNavFile(1);  }
 });
 // In the PDF reviewer the arrow keys act on whatever has the focus: right/down = next, left/up = previous.
 //   page number / page buttons      -> page          annotated file (title, counter, file arrows) -> file
@@ -40185,6 +40196,7 @@ document.addEventListener('keydown', function(ev) {
   else if (_rvSelKey && document.querySelector('[data-rvkey="' + _rvSelKey + '"]') && (!ae || ae === document.body || ae.closest('#file-preview-body, .rv-tick-marker'))) zone = 'mark';
   if (!zone) return;
   ev.preventDefault(); ev.stopPropagation();
+  window._rvArrowT = Date.now(); // arrows in the PDF reviewer stay in the PDF reviewer: the Testwork Grid's selected cell does not follow
   if (zone === 'page') previewGoPage(dir);
   else if (zone === 'file') previewNavFile(dir);
   else if (zone === 'tick') navAnnotationAttribute(dir);
