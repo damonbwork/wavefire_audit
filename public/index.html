@@ -4056,7 +4056,7 @@ to the facility name.  If not found return an empty cell</textarea>
             <div style="display:flex;gap:7px;align-items:center" id="sample-files-toolbar">
               <button class="btn-s" style="font-size:11px;padding:4px 10px" onclick="openArchivedSampleFiles()"><i class="ti ti-archive"></i>Archived</button>
               <button class="btn-p" style="font-size:11px;padding:4px 10px" onclick="document.getElementById('sample-file-input').click()"><i class="ti ti-upload"></i>Upload</button>
-              <input type="file" id="sample-file-input" multiple="" accept=".pdf,.xlsx,.xls,.docx,.doc,.png,.jpg,.jpeg,.gif,.webp,application/pdf" style="display:none" onchange="handleFileUpload(event,'sample')">
+              <input type="file" id="sample-file-input" multiple="" accept=".pdf,.xlsx,.xlsm,.xls,.csv,.docx,.doc,.txt,.png,.jpg,.jpeg,.gif,.webp,.bmp,application/pdf" style="display:none" onchange="handleFileUpload(event,'sample')">
             </div>
           </div>
           <div id="sample-file-list"><div class="file-row" style="flex-direction:column;padding:0;align-items:stretch">
@@ -42356,6 +42356,224 @@ async function processUploadedFiles(files, bucket) {
   await _addFilesToStore([...normal, ...large], bucket, ref);
 }
 
+// ── Convert anything that is not a PDF into a PDF as it is uploaded as a sample file ─────────────────────────────────────
+// Images become one page each, Word documents keep their text, headings, lists, tables and pictures, spreadsheets put every
+// sheet (tab) into the same PDF, one sheet after another. Layout is approximated (no fonts, headers/footers or charts).
+const _CV_EXT = { img: ['png', 'jpg', 'jpeg', 'gif', 'webp', 'bmp'], sheet: ['xlsx', 'xlsm', 'xls', 'csv'], word: ['docx'], text: ['txt'] };
+function _cvKind(name) {
+  const e = String(name || '').split('.').pop().toLowerCase();
+  for (const k of Object.keys(_CV_EXT)) if (_CV_EXT[k].includes(e)) return k;
+  return '';
+}
+function _cvSan(s) {
+  return String(s == null ? '' : s).replace(/\r/g, '').replace(/ /g, ' ').replace(/[‘’‚]/g, "'").replace(/[“”„]/g, '"')
+    .replace(/[–—]/g, '-').replace(/…/g, '...').replace(/[•●▪◦]/g, '*').replace(/\t/g, '    ')
+    .replace(/[^\n\x20-\x7E\xA1-\xFF]/g, '?');
+}
+async function _cvCtx(PDFLib, pw, ph, m) {
+  const { PDFDocument, StandardFonts } = PDFLib, doc = await PDFDocument.create();
+  const f = { r: await doc.embedFont(StandardFonts.Helvetica), b: await doc.embedFont(StandardFonts.HelveticaBold), i: await doc.embedFont(StandardFonts.HelveticaOblique),
+    bi: await doc.embedFont(StandardFonts.HelveticaBoldOblique), m: await doc.embedFont(StandardFonts.Courier) };
+  const ctx = { PDFLib, doc, f, pw, ph, m, page: null, y: 0 }; _cvNewPage(ctx); return ctx;
+}
+function _cvNewPage(ctx, pw, ph) { if (pw) ctx.pw = pw; if (ph) ctx.ph = ph; ctx.page = ctx.doc.addPage([ctx.pw, ctx.ph]); ctx.y = ctx.ph - ctx.m; }
+function _cvEnsure(ctx, h) { if (ctx.y - h < ctx.m) _cvNewPage(ctx); }
+function _cvFont(ctx, st) { return st.mono ? ctx.f.m : st.b && st.i ? ctx.f.bi : st.b ? ctx.f.b : st.i ? ctx.f.i : ctx.f.r; }
+// Splits runs [{t, b, i}] into lines that fit maxW; each line is a list of {t, font, w}.
+function _cvWrapRuns(ctx, runs, size, maxW) {
+  const lines = []; let cur = [], w = 0;
+  const push = () => { lines.push(cur); cur = []; w = 0; };
+  for (const r of runs) {
+    const font = _cvFont(ctx, r);
+    const parts = _cvSan(r.t).split(/(\n|[ ]+)/);
+    for (const p of parts) {
+      if (p === '') continue;
+      if (p === '\n') { push(); continue; }
+      if (/^ +$/.test(p)) { if (!cur.length) continue; const sw = font.widthOfTextAtSize(' ', size) * p.length; if (w + sw > maxW) { push(); continue; } cur.push({ t: p, font, w: sw }); w += sw; continue; }
+      let word = p, ww = font.widthOfTextAtSize(word, size);
+      while (ww > maxW) { // a single word wider than the line is broken
+        let n = word.length; while (n > 1 && font.widthOfTextAtSize(word.slice(0, n), size) > maxW - w) n--;
+        if (n < 1 || (w > 0 && n === 1 && font.widthOfTextAtSize(word.slice(0, 1), size) > maxW - w)) { push(); continue; }
+        cur.push({ t: word.slice(0, n), font, w: font.widthOfTextAtSize(word.slice(0, n), size) }); push(); word = word.slice(n); ww = font.widthOfTextAtSize(word, size);
+      }
+      if (w + ww > maxW && cur.length) push();
+      cur.push({ t: word, font, w: ww }); w += ww;
+    }
+  }
+  if (cur.length || !lines.length) lines.push(cur);
+  lines.forEach(l => { while (l.length && /^ +$/.test(l[l.length - 1].t)) l.pop(); });
+  return lines;
+}
+function _cvDrawLine(ctx, line, x, y, size, color) {
+  let cx = x; for (const tk of line) { if (tk.t.trim()) ctx.page.drawText(tk.t, { x: cx, y, size, font: tk.font, color: color || ctx.PDFLib.rgb(0.1, 0.1, 0.1) }); cx += tk.w; }
+}
+// A block of text: wrapped, paginated.
+function _cvBlock(ctx, runs, size, opts) {
+  opts = opts || {}; const x = ctx.m + (opts.indent || 0), maxW = ctx.pw - ctx.m - x, lead = size * 1.3;
+  const lines = _cvWrapRuns(ctx, runs, size, maxW);
+  ctx.y -= opts.before || 0;
+  lines.forEach((ln, i) => {
+    _cvEnsure(ctx, lead);
+    if (i === 0 && opts.bullet) ctx.page.drawText(_cvSan(opts.bullet), { x: x - (opts.bulletW || 14), y: ctx.y - size, size, font: ctx.f.r, color: ctx.PDFLib.rgb(0.1, 0.1, 0.1) });
+    _cvDrawLine(ctx, ln, x, ctx.y - size, size, opts.color); ctx.y -= lead;
+  });
+  ctx.y -= opts.after == null ? size * 0.5 : opts.after;
+}
+// Table: rows = array of arrays of strings (or {t,b}); colW in points. Rows never split across pages unless taller than a page.
+function _cvTable(ctx, rows, colW, size, opts) {
+  opts = opts || {}; const pad = 3, lead = size * 1.25, maxLines = opts.maxLines || 12, rgb = ctx.PDFLib.rgb, tot = colW.reduce((a, b) => a + b, 0);
+  rows.forEach((row, ri) => {
+    const cells = colW.map((w, ci) => {
+      const c = row[ci], txt = c && typeof c === 'object' ? c.t : c, bold = (c && typeof c === 'object' && c.b) || (opts.headerRow && ri === 0);
+      let lines = _cvWrapRuns(ctx, [{ t: txt == null ? '' : String(txt), b: bold }], size, Math.max(8, w - 2 * pad));
+      if (lines.length > maxLines) { lines = lines.slice(0, maxLines); const l = lines[maxLines - 1]; if (l.length) l[l.length - 1] = { t: l[l.length - 1].t + '...', font: l[l.length - 1].font, w: l[l.length - 1].w + 8 }; }
+      return lines;
+    });
+    const h = Math.max(...cells.map(l => l.length), 1) * lead + 2 * pad;
+    _cvEnsure(ctx, Math.min(h, ctx.ph - 2 * ctx.m));
+    let x = ctx.m;
+    cells.forEach((lines, ci) => {
+      ctx.page.drawRectangle({ x, y: ctx.y - h, width: colW[ci], height: h, borderColor: rgb(0.6, 0.6, 0.6), borderWidth: 0.4, color: opts.headerRow && ri === 0 ? rgb(0.93, 0.94, 0.96) : undefined });
+      lines.forEach((ln, li) => _cvDrawLine(ctx, ln, x + pad, ctx.y - pad - size - li * lead + (lead - size) / 2 - 1, size));
+      x += colW[ci];
+    });
+    ctx.y -= h;
+  });
+  ctx.y -= size * 0.8;
+}
+function _cvColWidths(ctx, rows, ncols, avail, size) {
+  const want = [];
+  for (let c = 0; c < ncols; c++) { let mx = 3; rows.forEach(r => { const v = r[c]; const t = v && typeof v === 'object' ? v.t : v; if (t != null) mx = Math.max(mx, Math.min(String(t).length, 40)); }); want.push(Math.max(24, mx * size * 0.52 + 8)); }
+  const sum = want.reduce((a, b) => a + b, 0);
+  return sum <= avail ? want : want.map(w => w * avail / sum);
+}
+
+async function _cvImageToPdf(PDFLib, file) {
+  const bmp = await createImageBitmap(file);
+  const sc = Math.min(1, 3000 / Math.max(bmp.width, bmp.height)), w = Math.round(bmp.width * sc), h = Math.round(bmp.height * sc);
+  const cv = document.createElement('canvas'); cv.width = w; cv.height = h;
+  const cx = cv.getContext('2d'); const jpg = /\.(jpe?g)$/i.test(file.name);
+  if (jpg) { cx.fillStyle = '#fff'; cx.fillRect(0, 0, w, h); }
+  cx.drawImage(bmp, 0, 0, w, h);
+  const blob = await new Promise(r => cv.toBlob(r, jpg ? 'image/jpeg' : 'image/png', 0.92));
+  const bytes = new Uint8Array(await blob.arrayBuffer());
+  const doc = await PDFLib.PDFDocument.create(), img = jpg ? await doc.embedJpg(bytes) : await doc.embedPng(bytes);
+  const land = w > h, pw = land ? 792 : 612, ph = land ? 612 : 792, mg = 36, k = Math.min((pw - 2 * mg) / w, (ph - 2 * mg) / h);
+  const page = doc.addPage([pw, ph]); page.drawImage(img, { x: (pw - w * k) / 2, y: (ph - h * k) / 2, width: w * k, height: h * k });
+  return await doc.save();
+}
+
+async function _cvSheetsToPdf(PDFLib, file) {
+  if (!window.XLSX) await new Promise((res, rej) => { const s = document.createElement('script'); s.src = 'https://cdn.jsdelivr.net/npm/xlsx-js-style@1.2.0/dist/xlsx.bundle.js'; s.onload = res; s.onerror = () => rej(new Error('spreadsheet library did not load')); document.head.appendChild(s); });
+  const wb = XLSX.read(await file.arrayBuffer(), { type: 'array', cellDates: true });
+  const ctx = await _cvCtx(PDFLib, 792, 612, 36), avail = ctx.pw - 2 * ctx.m, size = 7, ROW_CAP = 5000;
+  let first = true;
+  for (const name of wb.SheetNames) {
+    const ws = wb.Sheets[name]; let rows = XLSX.utils.sheet_to_json(ws, { header: 1, raw: false, defval: '', blankrows: false });
+    rows = rows.map(r => r.map(v => v == null ? '' : String(v)));
+    const ncols = rows.reduce((m, r) => Math.max(m, r.length), 0);
+    if (!first) _cvNewPage(ctx, 792, 612); first = false;
+    if (!rows.length || !ncols) { _cvBlock(ctx, [{ t: 'Sheet: ' + name, b: true }], 12, {}); _cvBlock(ctx, [{ t: '(this sheet is empty)', i: true }], 9, {}); continue; }
+    let cut = 0; if (rows.length > ROW_CAP) { cut = rows.length - ROW_CAP; rows = rows.slice(0, ROW_CAP); }
+    const want = _cvColWidths(ctx, rows, ncols, 1e9, size); // natural widths
+    const bands = []; let cur = [], w = 0;
+    for (let c = 0; c < ncols; c++) { const cw = Math.min(want[c], 200); if (cur.length && w + cw > avail) { bands.push(cur); cur = []; w = 0; } cur.push([c, cw]); w += cw; }
+    if (cur.length) bands.push(cur);
+    bands.forEach((band, bi) => {
+      if (bi > 0) _cvNewPage(ctx, 792, 612);
+      const span = band.length > 1 ? XLSX.utils.encode_col(band[0][0]) + '-' + XLSX.utils.encode_col(band[band.length - 1][0]) : XLSX.utils.encode_col(band[0][0]);
+      _cvBlock(ctx, [{ t: 'Sheet: ' + name, b: true }, { t: bands.length > 1 ? '   (columns ' + span + ', part ' + (bi + 1) + ' of ' + bands.length + ')' : '' }], 10, { after: 6 });
+      const bw = band.map(b => b[1]), bsum = bw.reduce((a, b) => a + b, 0), scale = bsum < avail ? 1 : avail / bsum;
+      _cvTable(ctx, rows.map(r => band.map(b => r[b[0]])), bw.map(x => x * scale), size, { maxLines: 8 });
+    });
+    if (cut) _cvBlock(ctx, [{ t: '... ' + cut + ' more row(s) on this sheet are not shown in this PDF.', i: true }], 8, {});
+  }
+  return await ctx.doc.save();
+}
+
+async function _cvTextToPdf(PDFLib, file) {
+  const ctx = await _cvCtx(PDFLib, 612, 792, 48), txt = await file.text();
+  txt.replace(/\r\n?/g, '\n').split('\n').forEach(l => _cvBlock(ctx, [{ t: l || ' ', mono: true }], 8.5, { after: 0 }));
+  return await ctx.doc.save();
+}
+
+async function _cvWordToPdf(PDFLib, file) {
+  const mammoth = await loadMammoth();
+  const html = (await mammoth.convertToHtml({ arrayBuffer: await file.arrayBuffer() })).value;
+  const dom = new DOMParser().parseFromString('<div id="r">' + html + '</div>', 'text/html'), root = dom.getElementById('r');
+  const ctx = await _cvCtx(PDFLib, 612, 792, 54), BLOCK = /^(P|H[1-6]|UL|OL|LI|TABLE|DIV|BLOCKQUOTE|PRE|HR|IMG)$/;
+  const HS = { H1: 20, H2: 16, H3: 14, H4: 12.5, H5: 11.5, H6: 11 };
+  const runsOf = (el, st, imgs) => {
+    let out = [];
+    el.childNodes.forEach(n => {
+      if (n.nodeType === 3) { out.push({ t: n.nodeValue.replace(/\s+/g, ' '), b: st.b, i: st.i }); return; }
+      if (n.nodeType !== 1) return;
+      const tg = n.tagName;
+      if (tg === 'BR') { out.push({ t: '\n', b: st.b, i: st.i }); return; }
+      if (tg === 'IMG') { if (imgs) imgs.push(n); return; }
+      if (BLOCK.test(tg) && tg !== 'IMG') return;
+      out = out.concat(runsOf(n, { b: st.b || /^(STRONG|B)$/.test(tg), i: st.i || /^(EM|I)$/.test(tg) }, imgs));
+    });
+    return out;
+  };
+  const plain = el => runsOf(el, {}, null).map(r => r.t).join('').trim();
+  const drawImgs = async imgs => {
+    for (const im of imgs) {
+      const m = /^data:image\/(png|jpe?g);base64,(.+)$/i.exec(im.getAttribute('src') || ''); if (!m) continue;
+      try {
+        const bytes = Uint8Array.from(atob(m[2]), c => c.charCodeAt(0)), img = /png/i.test(m[1]) ? await ctx.doc.embedPng(bytes) : await ctx.doc.embedJpg(bytes);
+        const maxW = ctx.pw - 2 * ctx.m, maxH = ctx.ph - 2 * ctx.m, k = Math.min(1, maxW / img.width, maxH / img.height), w = img.width * k, h = img.height * k;
+        _cvEnsure(ctx, h + 6); ctx.page.drawImage(img, { x: ctx.m, y: ctx.y - h, width: w, height: h }); ctx.y -= h + 8;
+      } catch (e) { /* a picture that cannot be read is skipped */ }
+    }
+  };
+  const walk = async (el, ind, listState) => {
+    for (const n of Array.from(el.children)) {
+      const tg = n.tagName;
+      if (HS[tg]) { const imgs = []; _cvBlock(ctx, runsOf(n, { b: true }, imgs), HS[tg], { before: 6, after: 4, indent: ind }); await drawImgs(imgs); }
+      else if (tg === 'P' || tg === 'BLOCKQUOTE' || tg === 'PRE') { const imgs = []; const rr = runsOf(n, tg === 'PRE' ? { } : {}, imgs); if (rr.some(r => r.t.trim())) _cvBlock(ctx, rr, 10.5, { indent: ind + (tg === 'BLOCKQUOTE' ? 18 : 0), after: 5 }); await drawImgs(imgs); if (tg === 'BLOCKQUOTE') await walk(n, ind + 18); }
+      else if (tg === 'UL' || tg === 'OL') { let k = 0; for (const li of Array.from(n.children)) { if (li.tagName !== 'LI') continue; k++; const imgs = []; _cvBlock(ctx, runsOf(li, {}, imgs), 10.5, { indent: ind + 18, bullet: tg === 'OL' ? k + '.' : '*', bulletW: 14, after: 2 }); await drawImgs(imgs); await walk(li, ind + 18); } ctx.y -= 4; }
+      else if (tg === 'TABLE') {
+        const trs = Array.from(n.querySelectorAll('tr')), data = trs.map(tr => { const row = []; Array.from(tr.children).forEach(c => { const t = { t: plain(c), b: c.tagName === 'TH' }; row.push(t); for (let s = 1; s < (parseInt(c.getAttribute('colspan')) || 1); s++) row.push({ t: '' }); }); return row; });
+        const ncols = data.reduce((m, r) => Math.max(m, r.length), 0); if (!ncols) continue;
+        data.forEach(r => { while (r.length < ncols) r.push({ t: '' }); });
+        const avail = ctx.pw - 2 * ctx.m - ind; ctx.m0 = ctx.m;
+        _cvTable(ctx, data, _cvColWidths(ctx, data, ncols, avail, 9), 9, { maxLines: 40 });
+      }
+      else if (tg === 'HR') { _cvEnsure(ctx, 10); ctx.page.drawLine({ start: { x: ctx.m, y: ctx.y - 4 }, end: { x: ctx.pw - ctx.m, y: ctx.y - 4 }, thickness: 0.5, color: ctx.PDFLib.rgb(0.6, 0.6, 0.6) }); ctx.y -= 10; }
+      else if (tg === 'IMG') await drawImgs([n]);
+      else if (tg === 'DIV' || tg === 'SECTION') await walk(n, ind);
+      else { const imgs = []; const rr = runsOf(n, {}, imgs); if (rr.some(r => r.t.trim())) _cvBlock(ctx, rr, 10.5, { indent: ind }); await drawImgs(imgs); }
+    }
+  };
+  await walk(root, 0);
+  return await ctx.doc.save();
+}
+
+// Returns the file to store: the converted PDF (same name, .pdf), or the original when it already is a PDF or cannot be converted.
+async function _wfToPdfIfNeeded(file, ref) {
+  const name = file.name || '', kind = _cvKind(name);
+  if (/\.pdf$/i.test(name) || file.type === 'application/pdf' || !kind) {
+    if (!/\.pdf$/i.test(name) && file.type !== 'application/pdf') _wfInfoToast(`${name} cannot be converted to a PDF here, so it was uploaded as it is.`);
+    return file;
+  }
+  _wfInfoToast(`Converting ${name} to PDF…`);
+  try {
+    const PDFLib = await loadPdfLib();
+    const bytes = kind === 'img' ? await _cvImageToPdf(PDFLib, file) : kind === 'sheet' ? await _cvSheetsToPdf(PDFLib, file) : kind === 'word' ? await _cvWordToPdf(PDFLib, file) : await _cvTextToPdf(PDFLib, file);
+    const taken = new Set(((inMemoryFiles[ref] || {}).sample || []).map(e => e.name.toLowerCase()));
+    const stem = name.replace(/\.[^.]+$/, ''), ext = name.split('.').pop().toLowerCase();
+    let out = stem + '.pdf'; if (taken.has(out.toLowerCase())) out = stem + '_' + ext + '.pdf';
+    const pdf = new File([bytes], out, { type: 'application/pdf', lastModified: file.lastModified });
+    try { logEvent(ref, `${name} converted to PDF on upload (${out})`); } catch (e) {}
+    return pdf;
+  } catch (e) {
+    console.warn('[Upload] PDF conversion failed for', name, e);
+    _wfInfoToast(`${name} could not be converted to a PDF (${e.message}), so it was uploaded as it is.`);
+    return file;
+  }
+}
+
 // Real, confirmed change, per direct request — this now genuinely
 // awaits every real upload before returning, rather than firing them
 // into the background with no guarantee they ever finish before
@@ -42367,6 +42585,7 @@ async function processUploadedFiles(files, bucket) {
 async function _addFilesToStore(files, bucket, ref) {
   if (!files.length) return;
   await Promise.all(files.map(async file => {
+    if (bucket === 'sample') { try { file = await _wfToPdfIfNeeded(file, ref); } catch (e) {} } // everything that is not a PDF is converted first
     const uploaderName = _admCurrentUserName();
     // A PDF that WaveFire generated, edited elsewhere and uploaded back replaces its earlier copy and is checked for changes.
     let rec = null;
@@ -42721,7 +42940,7 @@ function renderSampleFilesToolbar(ref) {
   toolbar.innerHTML = deleteBtn +
     `<button class="btn-s" style="font-size:11px;padding:4px 10px" onclick="openArchivedSampleFiles()"><i class="ti ti-archive"></i>Archived</button>` +
     `<button class="btn-p" style="font-size:11px;padding:4px 10px" onclick="document.getElementById('sample-file-input').click()"><i class="ti ti-upload"></i>Upload</button>` +
-    `<input type="file" id="sample-file-input" multiple accept=".pdf,.xlsx,.xls,.docx,.doc,.png,.jpg,.jpeg,.gif,.webp,application/pdf" style="display:none" onchange="handleFileUpload(event,'sample')">`;
+    `<input type="file" id="sample-file-input" multiple accept=".pdf,.xlsx,.xlsm,.xls,.csv,.docx,.doc,.txt,.png,.jpg,.jpeg,.gif,.webp,.bmp,application/pdf" style="display:none" onchange="handleFileUpload(event,'sample')">`;
 }
 
 // Bulk delete with confirmation — reuses the same generic rcmConfirmDelete
