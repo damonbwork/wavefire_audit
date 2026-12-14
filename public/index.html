@@ -429,6 +429,9 @@
   body.ws-on #file-preview-modal { pointer-events: auto; width: 48vw; max-width: none; height: 72vh; box-shadow: 0 12px 40px rgba(0,0,0,0.38); border: 1px solid var(--border-strong); }
   body.ws-companion #file-preview-overlay { padding: 0; background: var(--bg-secondary); }
   body.ws-companion #file-preview-modal { max-width: none; width: 100%; height: 100vh; border-radius: 0; }
+  .ws-hbtn { display: none; background: rgba(255,255,255,0.12); border: 0.5px solid rgba(255,255,255,0.45); cursor: pointer; color: #fff; font-size: 11.5px; padding: 3px 11px; border-radius: 6px; font-family: inherit; flex-shrink: 0; white-space: nowrap; }
+  .ws-hbtn:hover { background: rgba(255,255,255,0.22); }
+  body.ws-on:not(.ws-two) #ws-second-btn, body.ws-companion #ws-back-btn { display: inline-flex; }
   #rq-ws .ws-embed > div { box-shadow: none; }
   body.rq-docked #file-preview-overlay { right: 460px; }
   #file-preview-modal {
@@ -5581,6 +5584,9 @@ Testwork Grid" to build a blank grid and record each result yourself.
       <div id="file-preview-header">
         <i class="ti ti-file-type-pdf" id="file-preview-icon" style="font-size:16px;color:rgba(255,255,255,0.7);flex-shrink:0"></i>
         <span id="file-preview-title" tabindex="0">CHG0053245_CHG0053245-bookmark_annotated_20260627_1746.pdf</span>
+        <button id="ws-second-btn" type="button" onclick="_wsSetMode('second')" title="Open the PDF reviewer in its own window and move it to your other screen" class="ws-hbtn">Second screen</button>
+        <button id="ws-back-btn" type="button" onclick="_wsPost({ t: 'mode', mode: 'float' })" title="Close this window and put the PDF reviewer back over the review workspace" class="ws-hbtn">Back to floating</button>
+        <button id="ws-fill-btn" type="button" onclick="_wsFillScreen()" title="Make this window fill the whole screen it is on. Click again to put it back. (You can also double-click the window's title bar, or press Windows key + arrow keys.)" class="ws-hbtn">Fill screen</button>
         <button onclick="closeFilePreview()" style="background:rgba(255,255,255,0.12);border:none;cursor:pointer;color:#fff;font-size:16px;width:30px;height:30px;border-radius:50%;display:flex;align-items:center;justify-content:center;flex-shrink:0">&#x00D7;</button>
       </div>
       <!-- Sample file / attribute / page navigation: one row below the header -->
@@ -14404,13 +14410,13 @@ const _rqNoF = () => ({ res: [], note: [], item: [], rev: [], revBy: [], revByMo
 const _rq = { ref: null, on: false, rvOff: [], rvOpen: false, efrOpen: false, ddOpen: '', f: _rqNoF(), order: 'row', follow: true, mode: 'cells', dock: true, pop: null, curNote: null, curItem: null, drill: null, views: [], viewSel: '', panes: { cell: true, comments: true, items: true, roll: true, expl: true }, rollAll: false, timer: null, saveT: null };
 const _RQ_GROUPS = [
   ['res', 'Result', [['pass', 'Pass'], ['fail', 'Fail'], ['blank', 'Not tested'], ['overridden', 'System result overridden']]],
-  ['note', 'Review notes', [['any', 'Any'], ['none', 'None'], ['open', 'Open'], ['cleared', 'Cleared'], ['awaiting', 'Awaiting approval'], ['approved', 'Approved'], ['rejected', 'Rejected']]],
+  ['note', 'Review notes', [['any', 'Any'], ['none', 'None'], ['open', 'Not cleared'], ['cleared', 'Cleared'], ['awaiting', 'Awaiting approval'], ['approved', 'Approved']]],
   ['item', 'E/F/R', [['any', 'Any'], ['none', 'None'], ['exception', 'Exception'], ['finding', 'Finding'], ['recommendation', 'Recommendation']]],
   ['rev', 'Reviewed', [['not', 'Not yet reviewed'], ['yes', 'Reviewed']]],
 ];
 const _RQ_VIEWS = [
   ['b:fails', 'Fails and system overrides', { res: ['fail', 'overridden'] }],
-  ['b:open', 'Open comments', { note: ['open'] }],
+  ['b:open', 'Not cleared comments', { note: ['open'] }],
   ['b:await', 'Cleared, awaiting approval', { note: ['awaiting'] }],
   ['b:rej', 'Rejected clearances', { note: ['rejected'] }],
   ['b:norev', 'Not yet reviewed', { rev: ['not'] }],
@@ -14533,13 +14539,13 @@ function _rqRecap(ref, reviewOnly) {
   const withRes = cells.filter(c => c.inf.result), rev = withRes.filter(c => c.inf.reviewed).length, rp = withRes.length ? Math.round(rev * 100 / withRes.length) : 0;
   const box = (title, html) => `<span title="${title}" style="font-size:11px;color:var(--text-secondary);padding:2px 10px;border:0.5px solid var(--border);border-radius:8px;background:var(--bg-primary);line-height:1.5">${html}</span>`;
   const b = (t, c) => `<b style="color:${c}">${t}</b>`, pl = (n, w) => `${n} ${w}${n !== 1 ? 's' : ''}`;
-  return (reviewOnly ? '' : box('Testwork recap', `<b>Testwork:</b> ${b(pass + ' pass', '#16a34a')} (${pct(pass)}%) · ${b(fail + ' fail', '#dc2626')} (${pct(fail)}%) · ${b(none + ' no result', '#6b7280')} (${pct(none)}%) of ${pl(tot, 'cell')} · ${pl(nt('exception'), 'exception')} · ${pl(nt('finding'), 'finding')} · ${pl(nt('recommendation'), 'recommendation')}`)) + box('Review recap (cells counted are those with a result)', `<b>Review:</b> ${pl(notes.length, 'review comment')}, ${cleared.length} cleared, ${approved} of the cleared approved · ${rev} of ${withRes.length} cells reviewed (${rp}%)`);
+  return (reviewOnly ? '' : box('Testwork recap', `<b>Testwork:</b> ${b(pass + ' pass', '#16a34a')} (${pct(pass)}%) · ${b(fail + ' fail', '#dc2626')} (${pct(fail)}%) · ${b(none + ' no result', '#6b7280')} (${pct(none)}%) of ${pl(tot, 'cell')} · ${pl(nt('exception'), 'exception')} · ${pl(nt('finding'), 'finding')} · ${pl(nt('recommendation'), 'recommendation')}`)) + box('Review recap (cells counted are those with a result)', `<b>Review Comments:</b> ${pl(notes.length, 'review comment')}, ${cleared.length} cleared, ${approved} of the cleared approved · <b>Cells Reviewed:</b> ${rev} of ${withRes.length} (${rp}%)`);
 }
 function _rqRenderBar(ref) {
   const el = document.getElementById('rq-bar'); if (!el) return;
   if (!ref || !(_wpAnalysisResults[ref] || []).length) { el.innerHTML = ''; return; }
   // Before the workspace is started the grid carries one button and nothing else: no filters, no dimmed cells.
-  if (!_rq.on) { el.innerHTML = `<div style="display:flex;flex-wrap:wrap;align-items:center;gap:6px 10px;padding:8px 12px;border-bottom:0.5px solid var(--border-light);background:var(--bg-secondary)"><button type="button" class="btn-s" style="font-size:11px;padding:3px 12px" onclick="_rqStart()" title="Open the full-window review workspace">Start Reviewer Workspace</button>${_rqRecap(ref)}</div>`; return; }
+  if (!_rq.on) { el.innerHTML = `<div style="display:flex;flex-wrap:wrap;align-items:center;gap:6px 10px;padding:8px 12px;border-bottom:0.5px solid var(--border-light);background:var(--bg-secondary)"><button type="button" class="btn-s" style="font-size:11px;padding:3px 12px;background:#1e40af;color:#fff;border-color:#1e40af;font-weight:600" onclick="_rqStart()" title="Open the full-window review workspace">Start Reviewer Workspace</button>${_rqRecap(ref)}</div>`; return; }
   const entries = _rqEntries(ref), i = _rqIndex(ref, entries), cur = _rqCur(ref);
   const cells = _rqCells(ref), withRes = cells.filter(c => c.inf.result), done = withRes.filter(c => c.inf.reviewed).length;
   const curCell = cur ? cells.find(c => c.ai === cur.ai && c.fi === cur.fi) : null;
@@ -14853,14 +14859,12 @@ async function _rqNoteAct(kind) {
   const ref = _rq.ref, note = _rqCurNote(ref); if (!note) { _rqToast('No comment selected.'); return; }
   if (kind === 'clear') {
     if (note.status !== 'cleared') { const ok = await _rnToggleNoteStatus(ref, note); if (!ok) return; }
-  } else {
+  } else if (kind === 'approve') {
     if (note.status !== 'cleared') { _rqToast('Clear the comment first.'); return; }
-    if (!_rnCanApproveClearance(note)) { _rqToast('Only the comment\'s author or an admin can approve or reject its clearance.'); return; }
-    const resp = [...(note.responses || [])].reverse().find(r => r.approved === undefined);
-    if (!resp) { _rqToast('There is no response awaiting approval on this comment.'); return; }
-    if (kind === 'approve') _rnSetClearanceApproval(resp, true);
-    else { const reason = window.prompt('Reason for rejecting this clearance (optional)', ''); if (reason === null) return; _rnSetClearanceApproval(resp, false, reason); }
-    _rnScheduleSave(ref);
+    if (!_rnApproveNote(ref, note)) return;
+  } else {
+    if (note.status !== 'cleared') { _rqToast('This comment is not cleared.'); return; }
+    if (!(await _rnRemoveClearance(ref, note))) return;
   }
   _rqRefresh();
   _rqStep(1);
@@ -14951,7 +14955,7 @@ function _rqRenderDock() {
     let noteBar = '';
     if (_rq.mode === 'comments') {
       const n = _rqCurNote(ref);
-      noteBar = n ? `<div style="border:0.5px solid #2563eb;border-radius:8px;padding:8px 10px;margin:0 0 8px;background:#eff6ff"><div style="font-size:10.5px;color:var(--text-secondary);margin-bottom:3px">${_massBadge(n)}${_ovrBadge(n)}<b>${escHtml(n.author)}</b> · ${escHtml(n.ts)} · ${n.status === 'cleared' ? 'Cleared' : 'Open'}</div><div style="font-size:11.5px;margin-bottom:6px;white-space:pre-wrap">${escHtml((n.text || '').slice(0, 400))}</div><div style="display:flex;gap:6px;flex-wrap:wrap"><button class="btn-s" style="${b}" onclick="_rqNoteAct('clear')">${n.status === 'cleared' ? 'Next' : 'Clear and next'}</button><button class="btn-s" style="${b};color:#166534" onclick="_rqNoteAct('approve')">Approve and next</button><button class="btn-s" style="${b};color:#991b1b" onclick="_rqNoteAct('reject')">Reject and next</button></div></div>` : `<div style="font-size:11px;color:var(--text-tertiary);margin:0 0 8px">Select a comment with Next or Prev.</div>`;
+      noteBar = n ? `<div style="border:0.5px solid #2563eb;border-radius:8px;padding:8px 10px;margin:0 0 8px;background:#eff6ff"><div style="font-size:10.5px;color:var(--text-secondary);margin-bottom:3px">${_massBadge(n)}${_ovrBadge(n)}<b>${escHtml(n.author)}</b> · ${escHtml(n.ts)} · ${_rnStateLabel(n)}</div><div style="font-size:11.5px;margin-bottom:6px;white-space:pre-wrap">${escHtml((n.text || '').slice(0, 400))}</div><div style="display:flex;gap:6px;flex-wrap:wrap"><button class="btn-s" style="${b}" onclick="_rqNoteAct('clear')">${n.status === 'cleared' ? 'Next' : 'Clear and next'}</button><button class="btn-s" style="${b};color:#166534" onclick="_rqNoteAct('approve')">Approve and next</button><button class="btn-s" style="${b};color:#991b1b" onclick="_rqNoteAct('reject')">Remove clearance and next</button></div></div>` : `<div style="font-size:11px;color:var(--text-tertiary);margin:0 0 8px">Select a comment with Next or Prev.</div>`;
     }
     const flag = inf.overridden ? `<span style="color:#c2410c">Reviewer override of a system generated ${_rqRes(inf.aiRes)}</span>` : (inf.result ? (inf.row && inf.row.override_result ? 'Set by reviewer' : 'System generated') : '');
     const files = [...new Set([...(inf.m && inf.m.marks || []).map(k => k.sourceFile), inf.m && inf.m.sourceFile].filter(Boolean))];
@@ -14981,7 +14985,7 @@ function _rqRollupHtml(ref, pb) {
   const chip = (t, bg, fg) => `<span style="display:inline-block;padding:1px 8px;border-radius:10px;font-size:10.5px;background:${bg};color:${fg};margin:0 4px 4px 0">${t}</span>`;
   const counts = chip(infs.length + ' cells', '#e5e7eb', '#374151') + chip(n(c => c.inf.result === 'fail') + ' fail', '#fee2e2', '#991b1b') + chip(n(c => c.inf.result === 'pass') + ' pass', '#dcfce7', '#166534')
     + (n(c => c.inf.overridden) ? chip(n(c => c.inf.overridden) + ' system result overridden', '#ffedd5', '#c2410c') : '')
-    + chip(infs.reduce((s, c) => s + c.inf.notes.filter(x => x.status !== 'cleared').length, 0) + ' open comments', '#fef3c7', '#92400e') + chip(rv + ' of ' + infs.length + ' reviewed', '#ccfbf1', '#115e59');
+    + chip(infs.reduce((s, c) => s + c.inf.notes.filter(x => x.status !== 'cleared').length, 0) + ' not cleared comments', '#fef3c7', '#92400e') + chip(rv + ' of ' + infs.length + ' reviewed', '#ccfbf1', '#115e59');
   const fis = [...new Set(infs.map(c => c.fi))].sort((x, y) => x - y), ais = [...new Set(infs.map(c => c.ai))].sort((x, y) => x - y), attrs = (wpTestAttributes[ref] || []).filter(a => a.title);
   const get = (a, f) => infs.find(c => c.ai === a && c.fi === f);
   const mat = infs.length ? `<div style="display:grid;grid-template-columns:70px repeat(${ais.length},minmax(34px,1fr));gap:3px;font-size:10px">
@@ -15097,10 +15101,9 @@ function _wsHead() {
   const b = (on) => `border:0.5px solid rgba(255,255,255,0.45);background:${on ? '#fff' : 'transparent'};color:${on ? '#1e3a5f' : '#fff'};border-radius:6px;padding:2px 10px;font-size:11.5px;cursor:pointer;font-family:inherit`;
   const second = _ws.mode === 'second';
   h.innerHTML = `<b style="font-weight:600">Review workspace</b><span style="opacity:.8">${escHtml((w.ref || _rq.ref || '') + (w.name ? ' — ' + w.name : ''))}</span>
-    <span style="margin-left:auto;display:inline-flex;align-items:center;gap:6px"><span style="opacity:.8">PDF reviewer:</span>
-    <button type="button" style="${b(!second)}" onclick="_wsSetMode('float')" title="One screen: the reviewer floats over the workspace">Floating</button>
-    <button type="button" style="${b(second)}" onclick="_wsSetMode('second')" title="Two screens: open the reviewer in its own window and move it to the other screen">Second screen</button>
-    <button type="button" style="${b(false)};margin-left:10px" onclick="_rqEnd()">Close workspace</button></span>`;
+    ${second ? `<span style="margin-left:auto;display:inline-flex;align-items:center;gap:8px"><span style="opacity:.85">PDF reviewer: on the second screen</span>
+      <button type="button" style="${b(false)}" onclick="_wsFocusSecond()" title="Bring the reviewer window to the front">Bring window forward</button>
+      <button type="button" style="${b(false)}" onclick="_wsSetMode('float')" title="Close the second window and float the reviewer over this workspace">Return to floating</button></span>` : ''}`;
 }
 function _wsOpen(ref) {
   if (_ws.on) return;
@@ -15200,7 +15203,7 @@ function _wsRender(force) {
         ${rinf.reviewers.length ? `<div style="font-size:10.5px;color:var(--text-tertiary);margin:-4px 0 8px;text-align:right">${rinf.reviewers.slice().sort((x, y) => String(x.at).localeCompare(String(y.at))).map(r => escHtml((r.by === _rqMeKey() ? 'You' : (r.byName || r.by || '')) + ' · ' + _rqFmt(r.at))).join('<br>')}</div>` : ''}`, bar = '';
       if (_rq.mode === 'comments') {
         const n = _rqCurNote(ref), b = 'font-size:11px;padding:2px 9px';
-        bar = n ? `<div style="border:0.5px solid #2563eb;border-radius:8px;padding:8px 10px;margin:0 0 8px;background:#eff6ff"><div style="font-size:10.5px;color:var(--text-secondary);margin-bottom:3px">${_massBadge(n)}${_ovrBadge(n)}<b>${escHtml(n.author)}</b> · ${escHtml(n.ts)} · ${n.status === 'cleared' ? 'Cleared' : 'Open'}</div><div style="font-size:11.5px;margin-bottom:6px;white-space:pre-wrap">${escHtml((n.text || '').slice(0, 400))}</div><div style="display:flex;gap:6px;flex-wrap:wrap"><button class="btn-s" style="${b}" onclick="_rqNoteAct('clear')">${n.status === 'cleared' ? 'Next' : 'Clear and next'}</button><button class="btn-s" style="${b};color:#166534" onclick="_rqNoteAct('approve')">Approve and next</button><button class="btn-s" style="${b};color:#991b1b" onclick="_rqNoteAct('reject')">Reject and next</button></div></div>` : '<div style="font-size:11px;color:var(--text-tertiary);margin:0 0 8px">Select a comment with Next or Prev.</div>';
+        bar = n ? `<div style="border:0.5px solid #2563eb;border-radius:8px;padding:8px 10px;margin:0 0 8px;background:#eff6ff"><div style="font-size:10.5px;color:var(--text-secondary);margin-bottom:3px">${_massBadge(n)}${_ovrBadge(n)}<b>${escHtml(n.author)}</b> · ${escHtml(n.ts)} · ${_rnStateLabel(n)}</div><div style="font-size:11.5px;margin-bottom:6px;white-space:pre-wrap">${escHtml((n.text || '').slice(0, 400))}</div><div style="display:flex;gap:6px;flex-wrap:wrap"><button class="btn-s" style="${b}" onclick="_rqNoteAct('clear')">${n.status === 'cleared' ? 'Next' : 'Clear and next'}</button><button class="btn-s" style="${b};color:#166534" onclick="_rqNoteAct('approve')">Approve and next</button><button class="btn-s" style="${b};color:#991b1b" onclick="_rqNoteAct('reject')">Remove clearance and next</button></div></div>` : '<div style="font-size:11px;color:var(--text-tertiary);margin:0 0 8px">Select a comment with Next or Prev.</div>';
       }
       notesEl.innerHTML = head + bar + '<div id="rq-ws-notes-body"></div>';
       _renderCellNotesSection(ref, cell.ai, cell.fi, notesEl.querySelector('#rq-ws-notes-body'), { onChange: _rqNotesChanged });
@@ -15241,6 +15244,8 @@ async function _wsOnMsg(m) {
     } catch (e) { console.warn('[Review] companion could not follow:', e.message); }
   } else if (m.t === 'select' && _ws.on) {
     _wsSelectCell(m.ai, m.fi, true);
+  } else if (m.t === 'mode' && _ws.on) {
+    _wsSetMode(m.mode === 'second' ? 'second' : 'float');
   } else if (m.t === 'changed') {
     clearTimeout(_wsReloadT); _wsReloadT = setTimeout(() => _wsReloadData(ref), 400);
   }
@@ -15256,6 +15261,7 @@ async function _wsReloadData(ref) {
   } catch (e) { console.warn('[Review] could not refresh after a change in the other window:', e.message); }
 }
 function _wsNotifyChanged() { try { if (_ws.on || window._wsCompanion) _wsPost({ t: 'changed' }); } catch (e) {} }
+function _wsFocusSecond() { try { if (_ws.win && !_ws.win.closed) _ws.win.focus(); else _rqToast('The reviewer window is closed. Use Return to floating, then Second screen to open it again.'); } catch (e) {} }
 async function _wsSetMode(mode) {
   if (!_ws.on || _ws.mode === mode) return;
   const ref = _rq.ref;
@@ -15300,10 +15306,24 @@ function _wsFromViewer(key) {
   if (window._wsCompanion) _wsPost({ t: 'select', ai, fi });
   else if (_ws.on) { const c = _rqCur(_rq.ref); if (!c || c.ai !== ai || c.fi !== fi) _wsSelectCell(ai, fi, true); }
 }
+// Fill (or restore) the second window: sized to the available area of whichever screen it is on right now.
+let _wsPrevBounds = null;
+async function _wsFillScreen() {
+  const btn = document.getElementById('ws-fill-btn');
+  try {
+    if (_wsPrevBounds) { window.moveTo(_wsPrevBounds.left, _wsPrevBounds.top); window.resizeTo(_wsPrevBounds.width, _wsPrevBounds.height); _wsPrevBounds = null; if (btn) btn.textContent = 'Fill screen'; return; }
+    let a = { left: screen.availLeft || 0, top: screen.availTop || 0, width: screen.availWidth, height: screen.availHeight };
+    try { if (window.getScreenDetails) { const d = await window.getScreenDetails(), c = d.currentScreen; if (c) a = { left: c.availLeft, top: c.availTop, width: c.availWidth, height: c.availHeight }; } } catch (e) {} // needs the browser's multi-screen permission; otherwise the screen this window reports
+    _wsPrevBounds = { left: window.screenX, top: window.screenY, width: window.outerWidth, height: window.outerHeight };
+    window.moveTo(a.left, a.top); window.resizeTo(a.width, a.height);
+    if (btn) btn.textContent = 'Restore size';
+  } catch (e) { console.warn('[Review] could not resize the window:', e.message); }
+}
 // The second window: remember where the user put it, and take part in the conversation with the workspace.
 function _wsStartCompanion(ref) {
   window._wsCompanion = true; window._wsCompanionRef = ref; _rq.ref = ref;
   document.body.classList.add('ws-companion');
+  const fb = document.getElementById('ws-fill-btn'); if (fb) fb.style.display = 'inline-flex';
   document.title = 'Reviewer — ' + ref;
   _wsChan(ref);
   const save = () => { try { localStorage.setItem('wf-ws-rev', JSON.stringify({ left: window.screenX, top: window.screenY, width: window.outerWidth, height: window.outerHeight })); } catch (e) {} };
@@ -16568,8 +16588,8 @@ function loadExceptions(ref) {
 /* ══════════════════════════════════════
    REVIEW NOTES — dog-ear corners & floating window
    { ref: { sectionId: [ noteObj, ... ] } } — each noteObj:
-   { id, authorId, author, ts, text, status:'open'|'cleared',
-     clearedBy, clearedByName, clearedAt, attachments:[{name,source,fileKey}],
+   { id, authorId, author, ts, text, status:'open'|'cleared' (shown as Not cleared / Cleared),
+     clearedBy, clearedByName, clearedAt, approved (true once the clearance is approved), approvedBy, approvedByName, approvedAt, attachments:[{name,source,fileKey}],
      responses: [ { id, authorId, author, ts, text, attachments:[...] } ] }
    `author`/`clearedByName` are snapshots taken at write time (matching
    _admCurrentUserName()'s use everywhere else in the app) — they never
@@ -16599,6 +16619,7 @@ function _rnNewNote(text) {
     text: text || '',
     status: 'open',
     clearedBy: null, clearedByName: null, clearedAt: null,
+    approved: false, approvedBy: null, approvedByName: null, approvedAt: null,
     attachments: [],
     responses: [],
   };
@@ -16619,67 +16640,150 @@ function _rnFindNote(ref, sectionId, noteId) {
   return (reviewNotes[ref]?.[sectionId] || []).find(n => n.id === noteId) || null;
 }
 
-// Real, new, per testwork-grid-cell-interaction-plan.md Part 2/2b —
-// whether the CURRENT user may approve or reject a specific clearance
-// (a response object on an already-cleared note). Deliberately
-// narrower than _rnCanClearNote above: only the ORIGINAL note's own
-// author, or an admin/superadmin, may approve/reject how their own
-// note was cleared — this is not "whoever can clear," which already
-// includes admins clearing on someone else's behalf.
-function _rnCanApproveClearance(note) {
-  if (_currentDisplayUser?.is_superadmin || _currentDisplayUser?.role === 'admin') return true;
-  return !!(note.authorId && _currentDisplayUser && note.authorId === _currentDisplayUser.user_id);
-}
-
-// Marks one clearance response as approved or rejected. `approved` is
-// `true`/`false`; `reason` is only meaningful (and only shown) for a
-// rejection. Permission is enforced by every call site via
-// _rnCanApproveClearance — this function itself trusts its caller, the
-// same convention _rnToggleStatus/_rnAddResponse already follow.
-function _rnSetClearanceApproval(response, approved, reason) {
-  response.approved = approved;
-  response.approvedBy = _currentDisplayUser?.user_id || null;
-  response.approvedByName = _admCurrentUserName();
-  response.approvedAt = nowStamp();
-  response.rejectedReason = approved ? null : (reason || '');
-}
-
-// Renders one clearance-approval badge/action row for a single response
-// — shared by both the section-level Review Notes window (Part 2b) and
-// the per-cell notes section (Part 2) below, so the two never drift
-// apart visually. `onChanged` is called after a successful approve/
-// reject so the caller can re-render its own list.
-function _rnClearanceApprovalHtml(note, response) {
-  if (response.approved === true) {
-    return `<div style="font-size:10px;color:#166534;margin-top:2px">✓ Approved by ${escHtml(response.approvedByName || '')}</div>`;
+// ── Review note rules (the server enforces the same rules) ──────────────────────────────────────
+// A first-tier note is cleared or not cleared; a cleared note is approved or not approved. Replies carry no status.
+//  - anyone can enter a note, reply to a note, or clear a note
+//  - whoever cleared a note cannot approve that clearance (an admin always can)
+//  - an approved clearance is removed only by whoever approved it, or an admin
+//  - once a note has a reply or is cleared, its text is fixed; add a reply instead. Only its author edits its text.
+function _rnMe() { return _currentDisplayUser?.user_id || null; }
+function _rnIsAdmin() { return !!(_currentDisplayUser?.is_superadmin || _currentDisplayUser?.role === 'admin'); }
+// Older notes kept approval on the clearing reply. Fold it into the note's own flags (the server does the same).
+function _rnNormalize(n) {
+  if (!n || typeof n.approved === 'boolean') return n;
+  n.approved = false; n.approvedBy = n.approvedBy || null; n.approvedByName = n.approvedByName || null; n.approvedAt = n.approvedAt || null;
+  if (n.status !== 'cleared') return n;
+  const rs = n.responses || [];
+  for (let i = rs.length - 1; i >= 0; i--) {
+    const r = rs[i];
+    if (r.approved === true) { n.approved = true; n.approvedBy = r.approvedBy || null; n.approvedByName = r.approvedByName || null; n.approvedAt = r.approvedAt || null; break; }
+    if (r.approved === false) {
+      n.status = 'open'; n.clearedBy = null; n.clearedByName = null; n.clearedAt = null;
+      n.responses.push({ id: 'rj_' + r.id, authorId: r.approvedBy || null, author: r.approvedByName || '', ts: r.approvedAt || '', kind: 'removal', attachments: [], text: 'Clearance rejected' + (r.rejectedReason ? ': ' + r.rejectedReason : '') });
+      break;
+    }
   }
-  if (response.approved === false) {
-    return `<div style="font-size:10px;color:#991b1b;margin-top:2px">✗ Rejected by ${escHtml(response.approvedByName || '')}${response.rejectedReason ? ' — ' + escHtml(response.rejectedReason) : ''}</div>`;
-  }
-  if (!_rnCanApproveClearance(note)) return '';
-  return `<div style="margin-top:2px;display:flex;gap:8px">
-    <span data-rn-approve="${response.id}" style="font-size:9px;color:#166534;text-decoration:underline;cursor:pointer">Approve clearance</span>
-    <span data-rn-reject="${response.id}" style="font-size:9px;color:#991b1b;text-decoration:underline;cursor:pointer">Reject clearance</span>
-  </div>`;
+  return n;
 }
-function _rnWireClearanceApprovalHandlers(container, note, onChanged) {
-  container.querySelectorAll('[data-rn-approve]').forEach(el => {
-    el.onclick = () => {
-      const resp = (note.responses || []).find(r => r.id === el.dataset.rnApprove);
-      if (!resp || !_rnCanApproveClearance(note)) return;
-      _rnSetClearanceApproval(resp, true);
-      onChanged();
-    };
+// 'notcleared' | 'awaiting' (cleared, not yet approved) | 'approved'
+function _rnState(note) { return (!note || note.status !== 'cleared') ? 'notcleared' : (note.approved === true ? 'approved' : 'awaiting'); }
+function _rnCanApprove(note) { return _rnState(note) === 'awaiting' && (_rnIsAdmin() || !note.clearedBy || note.clearedBy !== _rnMe()); }
+function _rnCanRemoveClearance(note) {
+  const st = _rnState(note);
+  if (st === 'notcleared') return false;
+  return st === 'awaiting' || _rnIsAdmin() || !note.approvedBy || note.approvedBy === _rnMe();
+}
+function _rnCanEditText(note) {
+  const me = _rnMe();
+  if (note.authorId && me && note.authorId !== me) return false;
+  return !(note.responses || []).length && note.status !== 'cleared';
+}
+function _rnLockedWhy(note) {
+  const me = _rnMe();
+  if (note.authorId && me && note.authorId !== me) return 'Only the person who wrote this note can change its text. Add a reply instead.';
+  return 'This note has a reply or has been cleared, so its text is fixed. Add a reply instead.';
+}
+// A small window asking for a line of text (optional). Resolves to the text, '' when left empty, or null when cancelled.
+function _rnAskText(o) {
+  return new Promise(resolve => {
+    const ov = document.createElement('div');
+    ov.style.cssText = 'position:fixed;inset:0;z-index:100600;background:rgba(0,0,0,0.35);display:flex;align-items:center;justify-content:center';
+    ov.innerHTML = `<div style="background:var(--bg-primary);border-radius:10px;padding:16px 18px;width:min(460px,92vw);box-shadow:0 12px 40px rgba(0,0,0,0.35)">
+      <div style="font-size:13px;font-weight:700;margin-bottom:4px">${escHtml(o.title)}</div>
+      ${o.sub ? `<div style="font-size:11.5px;color:var(--text-secondary);margin-bottom:8px;line-height:1.45">${escHtml(o.sub)}</div>` : ''}
+      <textarea style="width:100%;min-height:70px;box-sizing:border-box;font-size:12px;font-family:inherit;padding:7px 9px;border:1px solid rgba(0,0,0,0.2);border-radius:6px;resize:vertical" placeholder="${escAttr(o.placeholder || '')}"></textarea>
+      <div style="display:flex;justify-content:flex-end;gap:8px;margin-top:10px"><button type="button" class="btn-s" data-a="cancel">Cancel</button><button type="button" class="btn-p" data-a="ok">${escHtml(o.ok || 'OK')}</button></div></div>`;
+    document.body.appendChild(ov);
+    const ta = ov.querySelector('textarea'), done = v => { ov.remove(); resolve(v); };
+    ov.querySelector('[data-a=cancel]').onclick = () => done(null);
+    ov.querySelector('[data-a=ok]').onclick = () => done(ta.value.trim());
+    ov.addEventListener('mousedown', e => { if (e.target === ov) done(null); });
+    ov.addEventListener('keydown', e => {
+      if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); done(null); }
+      else if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); e.stopPropagation(); done(ta.value.trim()); }
+    }, true);
+    ta.focus();
   });
-  container.querySelectorAll('[data-rn-reject]').forEach(el => {
-    el.onclick = () => {
-      const resp = (note.responses || []).find(r => r.id === el.dataset.rnReject);
-      if (!resp || !_rnCanApproveClearance(note)) return;
-      const reason = prompt('Reason for rejecting this clearance (optional):') || '';
-      _rnSetClearanceApproval(resp, false, reason);
-      onChanged();
-    };
+}
+function _rnApproveNote(ref, note) {
+  if (!_rnCanApprove(note)) {
+    _rqToast(note && note.clearedBy && note.clearedBy === _rnMe() ? 'You cleared this note, so someone else has to approve the clearance.' : 'This clearance cannot be approved.');
+    return false;
+  }
+  note.approved = true; note.approvedBy = _rnMe(); note.approvedByName = _admCurrentUserName(); note.approvedAt = nowStamp();
+  _rnScheduleSave(ref);
+  return true;
+}
+async function _rnRemoveClearance(ref, note) {
+  if (!_rnCanRemoveClearance(note)) { _rqToast('Only the person who approved this clearance, or an admin, can remove it.'); return false; }
+  const text = await _rnAskText({ title: 'Remove clearance', sub: 'The note goes back to not cleared and will need to be cleared again. Say why (optional); it is added to the note as a reply.', placeholder: 'Why is this not resolved?', ok: 'Remove clearance' });
+  if (text === null) return false;
+  note.status = 'open'; note.clearedBy = null; note.clearedByName = null; note.clearedAt = null;
+  note.approved = false; note.approvedBy = null; note.approvedByName = null; note.approvedAt = null;
+  if (text) { if (!Array.isArray(note.responses)) note.responses = []; note.responses.push(Object.assign(_rnNewResponse(text), { kind: 'removal' })); }
+  _rnScheduleSave(ref);
+  return true;
+}
+// Approve, or remove the clearance of, several notes at once. `reason` (optional) becomes a reply on each note.
+function _rnBulkApply(ref, notes, remove, reason) {
+  let n = 0;
+  notes.forEach(note => {
+    if (!remove) { if (_rnCanApprove(note)) { note.approved = true; note.approvedBy = _rnMe(); note.approvedByName = _admCurrentUserName(); note.approvedAt = nowStamp(); n++; } }
+    else if (_rnCanRemoveClearance(note)) {
+      note.status = 'open'; note.clearedBy = null; note.clearedByName = null; note.clearedAt = null;
+      note.approved = false; note.approvedBy = null; note.approvedByName = null; note.approvedAt = null;
+      if (reason) { if (!Array.isArray(note.responses)) note.responses = []; note.responses.push(Object.assign(_rnNewResponse(reason), { kind: 'removal' })); }
+      n++;
+    }
   });
+  if (n) _rnScheduleSave(ref);
+  return n;
+}
+function _rnStateLabel(n) { const st = _rnState(n); return st === 'approved' ? 'Cleared · approved' : st === 'awaiting' ? 'Cleared · awaiting approval' : 'Not cleared'; }
+function _rnReplyTag(r) {
+  const t = r && r.kind === 'clearing' ? 'Clearing explanation' : (r && r.kind === 'removal' ? 'Clearance removed' : '');
+  return t ? `<span style="display:inline-block;margin-left:6px;padding:0 6px;border-radius:8px;background:${r.kind === 'clearing' ? '#dbeafe' : '#fee2e2'};color:${r.kind === 'clearing' ? '#1e3a8a' : '#991b1b'};font-size:9px;font-weight:700;line-height:14px">${t}</span>` : '';
+}
+// Under the Not cleared / Cleared switch: where the clearance stands, and what can be done about it.
+function _rnStateHtml(note) {
+  const st = _rnState(note); if (st === 'notcleared') return '';
+  const link = (attr, label, color) => `<span ${attr}="${note.id}" style="font-size:9.5px;color:${color};text-decoration:underline;cursor:pointer">${label}</span>`;
+  const acts = [];
+  if (_rnCanApprove(note)) acts.push(link('data-rn-approve', 'Approve clearance', '#166534'));
+  if (_rnCanRemoveClearance(note)) acts.push(link('data-rn-removeclr', 'Remove clearance', '#991b1b'));
+  const line = st === 'approved'
+    ? `<span style="color:#166534;font-weight:600">✓ Approved by ${escHtml(note.approvedByName || '')}${note.approvedAt ? ' · ' + escHtml(note.approvedAt) : ''}</span>`
+    : '<span style="color:#b45309;font-weight:600">Awaiting approval</span>';
+  return `<div style="font-size:9.5px;margin-top:3px;text-align:right">${line}${acts.length ? `<div style="display:flex;gap:10px;justify-content:flex-end;margin-top:2px">${acts.join('')}</div>` : ''}</div>`;
+}
+function _rnBulkCbHtml(note) {
+  return _rnCanApprove(note) ? `<input type="checkbox" class="rn-clearance-bulk-cb" data-note-id="${note.id}" style="margin-right:6px;width:13px;height:13px;accent-color:var(--wf-navy);cursor:pointer;vertical-align:-2px" title="Select to approve or remove clearance for several notes at once">` : '';
+}
+function _rnWireStateActions(container, ref, findNote, rerender) {
+  container.querySelectorAll('[data-rn-approve]').forEach(el => el.onclick = () => { const n = findNote(el.dataset.rnApprove); if (n && _rnApproveNote(ref, n)) rerender(); });
+  container.querySelectorAll('[data-rn-removeclr]').forEach(el => el.onclick = async () => { const n = findNote(el.dataset.rnRemoveclr); if (n && await _rnRemoveClearance(ref, n)) rerender(); });
+  container.querySelectorAll('[data-rn-history]').forEach(el => el.onclick = () => _rnShowHistory(ref, el.dataset.rnHistory));
+}
+const _rnHistLabel = { entered: 'Note entered', edited: 'Note text changed', reply: 'Reply added', cleared: 'Note cleared', clearance_removed: 'Clearance removed', approved: 'Clearance approved', approval_removed: 'Approval removed', deleted: 'Note deleted' };
+async function _rnShowHistory(ref, noteId) {
+  let rows = [];
+  try { const r = await fetch('/api/workpapers/' + encodeURIComponent(ref) + '/review-notes/history?noteId=' + encodeURIComponent(noteId)); rows = r.ok ? await r.json() : []; } catch (e) {}
+  const ov = document.createElement('div');
+  ov.style.cssText = 'position:fixed;inset:0;z-index:100600;background:rgba(0,0,0,0.35);display:flex;align-items:center;justify-content:center';
+  ov.innerHTML = `<div style="background:var(--bg-primary);border-radius:10px;padding:16px 18px;width:min(520px,92vw);max-height:80vh;display:flex;flex-direction:column;box-shadow:0 12px 40px rgba(0,0,0,0.35)">
+    <div style="font-size:13px;font-weight:700;margin-bottom:8px">Review note history</div>
+    <div style="overflow:auto;flex:1;font-size:12px">${rows.length ? rows.map(h => {
+      const d = h.detail || {}, extra = h.event === 'approved' && d.asAdmin ? ' (as admin)' : '';
+      const txt = (h.event === 'reply' || h.event === 'entered') && d.text ? `<div style="white-space:pre-wrap;color:var(--text-secondary);margin-top:2px">${escHtml(d.text)}</div>` : '';
+      return `<div style="padding:6px 0;border-bottom:0.5px solid var(--border-light)"><b>${escHtml(_rnHistLabel[h.event] || h.event)}${extra}</b> · ${escHtml(h.actor_name || '')} · <span style="color:var(--text-tertiary)">${escHtml(new Date(h.at).toLocaleString())}</span>${txt}</div>`;
+    }).join('') : '<div style="color:var(--text-tertiary)">No history has been recorded for this note yet.</div>'}</div>
+    <div style="display:flex;justify-content:flex-end;margin-top:10px"><button type="button" class="btn-s" data-a="close">Close</button></div></div>`;
+  document.body.appendChild(ov);
+  const done = () => ov.remove();
+  ov.querySelector('[data-a=close]').onclick = done;
+  ov.addEventListener('mousedown', e => { if (e.target === ov) done(); });
+  ov.addEventListener('keydown', e => { if (e.key === 'Escape') { e.stopPropagation(); done(); } }, true);
+  ov.setAttribute('tabindex', '-1'); ov.focus();
 }
 
 /* ── Per-cell review notes (Testwork Grid), per Part 2 ──
@@ -16739,6 +16843,15 @@ async function _rnFlush(ref, keepalive) {
       method: 'PUT', headers: { 'Content-Type': 'application/json' }, keepalive: !!keepalive,
       body: JSON.stringify({ upserts, deletes }),
     });
+    if (res.status === 403) {
+      let msg = 'That change is not allowed.'; try { msg = (await res.json()).error || msg; } catch (e) {}
+      console.warn('[Review notes] save refused:', msg);
+      _rnWarn(msg + ' Your change was not saved and the notes were reloaded.');
+      setTimeout(() => _rnWarn(null), 9000);
+      await loadReviewNotesFromDB(ref);
+      try { _wsNotifyChanged(); } catch (e) {}
+      return;
+    }
     if (!res.ok) { console.warn('[Review notes] save returned', res.status); _rnWarn('Review notes could not be saved (server error ' + res.status + '). What you typed is still on screen; it will retry.'); _rnRetrySoon(ref); return; }
     _rnWarn(null);
     // Record exactly what was sent (not the live state, which may have moved on while the request was in flight)
@@ -16754,7 +16867,7 @@ async function loadReviewNotesFromDB(ref) {
     const res = await fetch('/api/workpapers/' + encodeURIComponent(ref) + '/review-notes');
     if (!res.ok) { console.warn('[Review notes] load returned', res.status); _rnWarn('Saved review notes could not be loaded (server error ' + res.status + ').'); return; }
     const data = await res.json();
-    const clean = list => list.map(n => { const c = Object.assign({}, n); delete c._createdBy; c.responses = c.responses || []; c.attachments = c.attachments || []; return c; });
+    const clean = list => list.map(n => { const c = Object.assign({}, n); delete c._createdBy; c.responses = (c.responses || []).slice(); c.attachments = c.attachments || []; return _rnNormalize(c); });
     reviewNotes[ref] = {}; cellReviewNotes[ref] = {};
     Object.keys(data.section || {}).forEach(k => { reviewNotes[ref][k] = clean(data.section[k]); });
     Object.keys(data.cell || {}).forEach(k => { cellReviewNotes[ref][k] = clean(data.cell[k]); });
@@ -16805,20 +16918,15 @@ function _ovrBadge(note) {
   if (!note || !note.fromAi) return '';
   return `<span class="rn-ovr-badge" title="A person overrode a system generated pass/fail result on this cell" style="display:inline-block;padding:0 6px;margin-right:5px;border-radius:8px;background:#fff7ed;border:0.5px solid #ea580c;color:#c2410c;font-size:9px;font-weight:700;letter-spacing:0.2px;line-height:14px;vertical-align:1px;white-space:nowrap">SYSTEM RESULT OVERRIDDEN</span>`;
 }
-// Where a cleared note stands on approval: the latest approve/reject decision on any of its responses.
+// Where a cleared note stands on approval ('pending' = cleared, awaiting approval).
 function _rnApprovalInfo(note) {
-  const rs = (note && note.responses) || [];
-  for (let i = rs.length - 1; i >= 0; i--) {
-    if (rs[i].approved === true) return { state: 'approved', by: rs[i].approvedByName || '', at: rs[i].approvedAt || '' };
-    if (rs[i].approved === false) return { state: 'rejected', by: rs[i].approvedByName || '', at: rs[i].approvedAt || '', reason: rs[i].rejectedReason || '' };
-  }
-  return { state: 'pending', by: '', at: '' };
+  const st = _rnState(note);
+  return st === 'approved' ? { state: 'approved', by: note.approvedByName || '', at: note.approvedAt || '' } : st === 'awaiting' ? { state: 'pending', by: '', at: '' } : { state: 'notcleared', by: '', at: '' };
 }
 function _rnApprovalCellHtml(note) {
   const a = _rnApprovalInfo(note);
   const who = a.by ? `<div style="font-size:10.5px;color:var(--text-secondary)">${escHtml(a.by)}${a.at ? ' · ' + escHtml(a.at) : ''}</div>` : '';
   if (a.state === 'approved') return `<div style="color:#166534;font-weight:600">✓ Approved</div>${who}`;
-  if (a.state === 'rejected') return `<div style="color:#991b1b;font-weight:600">✗ Rejected</div>${who}${a.reason ? `<div style="font-size:10.5px;color:#991b1b">${escHtml(a.reason)}</div>` : ''}`;
   return `<div style="color:#b45309;font-weight:600">Awaiting approval</div>`;
 }
 function _massBadge(note) {
@@ -16840,7 +16948,7 @@ function _rnGridRender() {
   win.innerHTML = `
     <div class="rng-head" style="background:var(--wf-navy);color:#fff;padding:9px 12px;display:flex;align-items:center;gap:10px;cursor:move;user-select:none;flex-shrink:0;border-radius:var(--radius-lg) var(--radius-lg) 0 0">
       <div style="font-size:13px;font-weight:600;flex:1">Review notes</div>
-      <div style="display:inline-flex;gap:4px">${seg('open', 'Open', nOpen)}${seg('cleared', 'Cleared', nCleared)}</div>
+      <div style="display:inline-flex;gap:4px">${seg('open', 'Not cleared', nOpen)}${seg('cleared', 'Cleared', nCleared)}</div>
       <button type="button" class="rng-close" title="Close" style="background:transparent;border:none;color:#fff;font-size:15px;cursor:pointer;padding:0 2px">✕</button>
     </div>
     <div style="flex:1;min-height:0;overflow:auto">
@@ -16854,8 +16962,8 @@ function _rnGridRender() {
         <div style="padding:6px 10px">${escHtml(r.note.author || '')}</div>
         <div style="padding:6px 10px;color:var(--text-secondary)">${escHtml(r.note.ts || '')}</div>
         ${cleared ? `<div style="padding:6px 10px">${escHtml(r.note.clearedByName || '')}</div><div style="padding:6px 10px;color:var(--text-secondary)">${escHtml(r.note.clearedAt || '')}</div><div style="padding:6px 10px">${_rnApprovalCellHtml(r.note)}</div>` : ''}
-        <div style="padding:5px 10px;display:flex;gap:4px;flex-wrap:wrap"><button type="button" class="btn-s" data-rng-respond="${i}" style="font-size:10px;padding:2px 8px">Respond</button><button type="button" class="btn-s" data-rng-clear="${i}" title="${cleared ? 'Reopen this review note' : 'Clear this review note'}" style="font-size:10px;padding:2px 8px">${cleared ? 'Reopen' : 'Clear'}</button></div>
-      </div>`).join('') : `<div style="padding:24px;text-align:center;font-size:12px;color:var(--text-tertiary)">${all.length ? `No ${cleared ? 'cleared' : 'open'} review notes.` : 'No review notes on this Testwork Grid yet.'}</div>`}
+        <div style="padding:5px 10px;display:flex;gap:4px;flex-wrap:wrap"><button type="button" class="btn-s" data-rng-respond="${i}" style="font-size:10px;padding:2px 8px">Reply</button><button type="button" class="btn-s" data-rng-clear="${i}" title="${cleared ? 'Remove the clearance of this review note' : 'Clear this review note'}" style="font-size:10px;padding:2px 8px">${cleared ? 'Remove clearance' : 'Clear'}</button>${cleared && _rnCanApprove(r.note) ? `<button type="button" class="btn-s" data-rng-approve="${i}" title="Approve this clearance" style="font-size:10px;padding:2px 8px;color:#166534">Approve</button>` : ''}</div>
+      </div>`).join('') : `<div style="padding:24px;text-align:center;font-size:12px;color:var(--text-tertiary)">${all.length ? `No ${cleared ? 'cleared' : 'not cleared'} review notes.` : 'No review notes on this Testwork Grid yet.'}</div>`}
     </div>`;
   win.querySelector('.rng-close').onclick = () => win.remove();
   win.querySelectorAll('[data-rng-status]').forEach(b => b.onclick = () => { _rnGridState.status = b.dataset.rngStatus; _rnGridRender(); });
@@ -16870,6 +16978,9 @@ function _rnGridRender() {
   win.querySelectorAll('[data-rng-clear]').forEach(b => b.onclick = async () => {
     const r = rows[Number(b.dataset.rngClear)]; if (!r) return;
     if (await _rnToggleNoteStatus(ref, r.note)) { renderAnalysisResultsGrid(ref); _rnGridRender(); }
+  });
+  win.querySelectorAll('[data-rng-approve]').forEach(b => b.onclick = () => {
+    const r = rows[Number(b.dataset.rngApprove)]; if (r && _rnApproveNote(ref, r.note)) { renderAnalysisResultsGrid(ref); _rnGridRender(); }
   });
   // Respond: a reply box under the note, the same kind of response the cell window keeps
   win.querySelectorAll('[data-rng-respond]').forEach(b => b.onclick = () => {
@@ -17997,19 +18108,22 @@ function _addChangeNote(ref, ai, fi, sentence, csId, size, flags) {
 // cleared one. Shared by the cell window and the Review notes window. Resolves true when something changed.
 async function _rnToggleNoteStatus(ref, note) {
   if (!note) return false;
-  if (note.status === 'open') {
-    let also = [];
-    const sibs = _changeSetSiblings(ref, note);
-    if (sibs.length) {
-      const choice = await _promptClearChangeSet(ref, note, sibs);
-      if (!choice) return false;
-      if (choice === 'all') also = sibs.map(x => x.note);
-    }
-    const stamp = nowStamp(), by = _currentDisplayUser?.user_id || null, byName = _admCurrentUserName();
-    [note, ...also].forEach(n => { n.status = 'cleared'; n.clearedBy = by; n.clearedByName = byName; n.clearedAt = stamp; });
-  } else {
-    note.status = 'open'; note.clearedBy = null; note.clearedByName = null; note.clearedAt = null;
+  if (note.status === 'cleared') return _rnRemoveClearance(ref, note);
+  let also = [];
+  const sibs = _changeSetSiblings(ref, note);
+  if (sibs.length) {
+    const choice = await _promptClearChangeSet(ref, note, sibs);
+    if (!choice) return false;
+    if (choice === 'all') also = sibs.map(x => x.note);
   }
+  const text = await _rnAskText({ title: 'Clear review note', sub: 'Explain how it was resolved (optional). It is added to the note as a reply for the reviewer to read.', placeholder: 'How was this resolved?', ok: 'Clear note' });
+  if (text === null) return false;
+  const stamp = nowStamp(), by = _rnMe(), byName = _admCurrentUserName();
+  [note, ...also].forEach(n => {
+    n.status = 'cleared'; n.clearedBy = by; n.clearedByName = byName; n.clearedAt = stamp;
+    n.approved = false; n.approvedBy = null; n.approvedByName = null; n.approvedAt = null;
+    if (text) { if (!Array.isArray(n.responses)) n.responses = []; n.responses.push(Object.assign(_rnNewResponse(text), { kind: 'clearing' })); }
+  });
   _rnScheduleSave(ref);
   return true;
 }
@@ -18086,12 +18200,24 @@ function _cellNoteTriangleTier(ref, ai, fi) {
 function _cellNoteTriangleHtml(ref, ai, fi) {
   const tier = _cellNoteTriangleTier(ref, ai, fi);
   if (tier === null) return '';
+  const notes = (cellReviewNotes[ref]?.[_cellKey(ai, fi)] || []).filter(n => (n.text || '').trim());
   const fillFor = { 2: '#ea580c', 1: '#2563eb' };
   const shape = tier === 0
     ? `<polygon points="0,0 10,0 10,10" fill="none" stroke="#2563eb" stroke-width="1.2"/>`
     : `<polygon points="0,0 10,0 10,10" fill="${fillFor[tier]}"/>`;
-  const label = tier === 2 ? 'Open review note on this cell' : tier === 1 ? 'Cleared review note on this cell' : 'Approved review note clearance on this cell';
-  return `<svg width="9" height="9" viewBox="0 0 10 10" style="position:absolute;top:1px;right:1px;pointer-events:none" role="img" aria-label="${escAttr(label)}"><title>${escAttr(label)}</title>${shape}</svg>`;
+  const cnt = [0, 0, 0]; notes.forEach(n => cnt[_rnNoteTier(n)]++);
+  const parts = [];
+  if (cnt[2]) parts.push(cnt[2] + ' not cleared'); if (cnt[1]) parts.push(cnt[1] + ' awaiting approval'); if (cnt[0]) parts.push(cnt[0] + ' approved');
+  const label = notes.length > 1 ? notes.length + ' review notes: ' + parts.join(', ') : (tier === 2 ? 'Review note on this cell: not cleared' : tier === 1 ? 'Review note on this cell: cleared, awaiting approval' : 'Review note on this cell: clearance approved');
+  const open = `event.stopPropagation();_openCellNotesAt('${escAttr(ref)}',${ai},${fi})`;
+  const badge = notes.length > 1 ? `<span onclick="${open}" title="${escAttr(label)}" style="position:absolute;top:0;right:11px;font-size:8.5px;font-weight:700;line-height:1;color:${tier === 2 ? '#c2410c' : '#1d4ed8'};cursor:pointer">${notes.length}</span>` : '';
+  return `${badge}<svg onclick="${open}" width="9" height="9" viewBox="0 0 10 10" style="position:absolute;top:1px;right:1px;cursor:pointer" role="img" aria-label="${escAttr(label)}"><title>${escAttr(label)}</title>${shape}</svg>`;
+}
+// Open the review notes window for one specific cell (from its corner marker).
+function _openCellNotesAt(ref, ai, fi) {
+  _selectedGridCell = { ref, attributeIndex: ai, sampleRowIndex: fi };
+  try { if (typeof _refreshGridSelectionHighlight === 'function') _refreshGridSelectionHighlight(); } catch (e) {}
+  _openSelectedCellReviewNotes();
 }
 
 // Attach toolbar for a cell note or one of its responses — same choices as the section-level Review Notes
@@ -18139,41 +18265,40 @@ function _renderCellNotesSection(ref, ai, fi, containerEl, opts) {
       : '';
     const responsesHtml = (note.responses || []).map(r => `
       <div style="margin-left:16px;margin-top:6px;padding-left:8px;border-left:2px solid var(--border-light)">
-        <div style="font-size:10px;color:var(--text-secondary)">${(_rnCanApproveClearance(note) && r.approved === undefined) ? `<input type="checkbox" class="rn-clearance-bulk-cb" data-note-id="${note.id}" data-resp-id="${r.id}" style="margin-right:6px;width:13px;height:13px;vertical-align:middle">` : ''}<strong>${escHtml(r.author)}</strong> · ${escHtml(r.ts)}</div>
+        <div style="font-size:10px;color:var(--text-secondary)"><strong>${escHtml(r.author)}</strong> · ${escHtml(r.ts)}${_rnReplyTag(r)}</div>
         <div style="font-size:11px;color:var(--text-primary);white-space:pre-wrap">${escHtml(r.text)}</div>
         ${_rnAttachmentsHtml(ref, r.attachments)}
         ${_cellRnAttachToolbarHtml(ref, note.id, r.id)}
-        <div class="rn-clearance-approval" data-resp-id="${r.id}"></div>
       </div>`).join('');
     return `
       <div class="cell-rn-note" data-note-id="${note.id}" style="border:0.5px solid var(--border-light);border-radius:var(--radius-md);padding:8px;margin-bottom:8px;background:var(--bg-secondary)">
         <div style="display:flex;align-items:flex-start;justify-content:space-between;gap:6px">
-          <div style="font-size:10px;color:var(--text-secondary)">${_massBadge(note)}${_ovrBadge(note)}<strong>${escHtml(note.author)}</strong> · ${escHtml(note.ts)}</div>
+          <div style="font-size:10px;color:var(--text-secondary)">${_rnBulkCbHtml(note)}${_massBadge(note)}${_ovrBadge(note)}<strong>${escHtml(note.author)}</strong> · ${escHtml(note.ts)} · <span data-rn-history="${note.id}" style="text-decoration:underline;cursor:pointer;color:var(--wf-navy)" title="Who did what to this note, and when">History</span></div>
           <div style="text-align:right;flex-shrink:0">
             <div style="display:inline-flex;border:0.5px solid var(--border-light);border-radius:10px;overflow:hidden" title="${segTitle}">
-              <span data-cell-rn-toggle="${note.id}" style="font-size:9px;padding:2px 8px;letter-spacing:0.3px;${segCursor};${openSegStyle}">OPEN</span>
+              <span data-cell-rn-toggle="${note.id}" style="font-size:9px;padding:2px 8px;letter-spacing:0.3px;${segCursor};${openSegStyle}">NOT CLEARED</span>
               <span data-cell-rn-toggle="${note.id}" style="font-size:9px;padding:2px 8px;letter-spacing:0.3px;${segCursor};${clearedSegStyle}">CLEARED</span>
             </div>
-            ${clearedFooter}
+            ${clearedFooter}${_rnStateHtml(note)}
           </div>
         </div>
-        <textarea data-cell-rn-text="${note.id}" placeholder="Enter a review note… (Enter records it, Shift+Enter starts a new line)" style="width:100%;margin-top:6px;min-height:44px;box-sizing:border-box;font-size:11px;font-family:inherit;border:1px solid rgba(0,0,0,0.15);border-radius:4px;padding:5px 7px;resize:vertical">${escHtml(note.text)}</textarea>
+        <textarea data-cell-rn-text="${note.id}" ${_rnCanEditText(note) ? '' : 'readonly title="' + escAttr(_rnLockedWhy(note)) + '"'} placeholder="Enter a review note… (Enter records it, Shift+Enter starts a new line)" style="width:100%;margin-top:6px;min-height:44px;box-sizing:border-box;font-size:11px;font-family:inherit;border:1px solid rgba(0,0,0,0.15);border-radius:4px;padding:5px 7px;resize:vertical">${escHtml(note.text)}</textarea>
         ${_rnAttachmentsHtml(ref, note.attachments)}
         ${_cellRnAttachToolbarHtml(ref, note.id, null)}
         <div style="margin-top:4px">${responsesHtml}</div>
-        ${(note.text || '').trim() ? `<button class="btn-s" data-cell-rn-respond="${note.id}" style="font-size:9px;padding:2px 8px;margin-top:6px">Create Response</button>
-        <button class="btn-s" data-cell-rn-toggle="${note.id}" title="${isOpen ? 'Mark this review note as cleared' : 'Reopen this review note'}" style="font-size:9px;padding:2px 8px;margin-top:6px;margin-left:4px">${isOpen ? 'Clear note' : 'Reopen note'}</button>
+        ${(note.text || '').trim() ? `<button class="btn-s" data-cell-rn-respond="${note.id}" style="font-size:9px;padding:2px 8px;margin-top:6px">Reply</button>
+        ${isOpen ? `<button class="btn-s" data-cell-rn-toggle="${note.id}" title="Mark this review note as cleared" style="font-size:9px;padding:2px 8px;margin-top:6px;margin-left:4px">Clear note</button>` : ''}
         <div data-cell-rn-response-wrap="${note.id}" style="margin-top:4px"></div>` : ''}
       </div>`;
   }).join('');
 
   containerEl.innerHTML = `
     <div style="font-size:9.5px;color:var(--text-primary);text-transform:uppercase;letter-spacing:0.3px;margin:4px 0 3px">Review Notes</div>
-    ${allNotes.length ? `<div style="display:flex;align-items:center;gap:4px;margin-bottom:6px"><span style="font-size:10px;color:var(--text-tertiary);margin-right:2px">Show:</span>${[['all', 'All'], ['open', 'Open'], ['cleared', 'Cleared']].map(([v, l]) => `<button type="button" data-cell-rn-filter="${v}" class="btn-s" style="font-size:10px;padding:1px 7px;${filter === v ? 'background:var(--wf-navy);color:#fff;border-color:var(--wf-navy)' : ''}">${l}</button>`).join('')}</div>` : ''}
+    ${allNotes.length ? `<div style="display:flex;align-items:center;gap:4px;margin-bottom:6px"><span style="font-size:10px;color:var(--text-tertiary);margin-right:2px">Show:</span>${[['all', 'All'], ['open', 'Not cleared'], ['cleared', 'Cleared']].map(([v, l]) => `<button type="button" data-cell-rn-filter="${v}" class="btn-s" style="font-size:10px;padding:1px 7px;${filter === v ? 'background:var(--wf-navy);color:#fff;border-color:var(--wf-navy)' : ''}">${l}</button>`).join('')}</div>` : ''}
     <div class="cell-rn-bulk" style="display:none;border:0.5px solid var(--border-light);border-radius:var(--radius-md);padding:8px;margin-bottom:8px;background:#fffbeb">
       <div class="cell-rn-bulk-count" style="font-size:10px;font-weight:600;color:var(--text-tertiary);margin-bottom:6px">0 selected</div>
       <textarea class="cell-rn-bulk-note" placeholder="Add a note (optional)" style="width:100%;min-height:32px;box-sizing:border-box;font-size:11px;font-family:inherit;border:1px solid rgba(0,0,0,0.15);border-radius:4px;padding:5px 7px;resize:none;margin-bottom:6px"></textarea>
-      <div style="display:flex;gap:6px"><button type="button" class="btn-s cell-rn-bulk-approve" style="font-size:10px;padding:3px 10px;color:#166534">Approve selected</button><button type="button" class="btn-s cell-rn-bulk-reject" style="font-size:10px;padding:3px 10px;color:#991b1b">Reject selected</button></div>
+      <div style="display:flex;gap:6px"><button type="button" class="btn-s cell-rn-bulk-approve" style="font-size:10px;padding:3px 10px;color:#166534">Approve selected</button><button type="button" class="btn-s cell-rn-bulk-reject" style="font-size:10px;padding:3px 10px;color:#991b1b">Remove clearance on selected</button></div>
     </div>
     ${notesHtml || `<div style="font-size:11px;color:var(--text-tertiary);font-style:italic;margin-bottom:6px">${allNotes.length ? `No ${filter} review notes on this cell.` : 'No review notes on this cell yet.'}</div>`}
     <button class="btn-s" data-cell-rn-add style="font-size:9px;padding:2px 8px">Add note</button>
@@ -18204,14 +18329,11 @@ function _renderCellNotesSection(ref, ai, fi, containerEl, opts) {
     const refreshBar = () => { bar.style.display = cbs().length ? 'block' : 'none'; bar.querySelector('.cell-rn-bulk-count').textContent = `${cbs().filter(c => c.checked).length} selected`; };
     cbs().forEach(cb => cb.addEventListener('change', refreshBar));
     refreshBar();
-    const applyBulk = approved => {
+    const applyBulk = async approved => {
       const checked = cbs().filter(c => c.checked); if (!checked.length) return;
-      const reason = approved ? null : (prompt('Reason for rejecting these clearances (optional):') || '');
-      checked.forEach(cb => {
-        const note = _cellFindNote(ref, ai, fi, cb.dataset.noteId);
-        const resp = note && (note.responses || []).find(r => r.id === cb.dataset.respId);
-        if (note && resp && _rnCanApproveClearance(note)) _rnSetClearanceApproval(resp, approved, reason);
-      });
+      let reason = '';
+      if (!approved) { reason = await _rnAskText({ title: 'Remove clearance on ' + checked.length + ' note' + (checked.length === 1 ? '' : 's'), sub: 'They go back to not cleared. Say why (optional); it is added to each note as a reply.', placeholder: 'Why are these not resolved?', ok: 'Remove clearance' }); if (reason === null) return; }
+      _rnBulkApply(ref, checked.map(cb => _cellFindNote(ref, ai, fi, cb.dataset.noteId)).filter(Boolean), !approved, reason);
       const txt = (bar.querySelector('.cell-rn-bulk-note').value || '').trim();
       if (txt) _cellNotesFor(ref, ai, fi).push(_rnNewNote(txt));
       rerender();
@@ -18220,12 +18342,7 @@ function _renderCellNotesSection(ref, ai, fi, containerEl, opts) {
     bar.querySelector('.cell-rn-bulk-reject').onclick = () => applyBulk(false);
   }
   containerEl.querySelectorAll('[data-cell-rn-filter]').forEach(b => b.onclick = () => { _cellNotesFilter[fkey] = b.dataset.cellRnFilter; _renderCellNotesSection(ref, ai, fi, containerEl, opts); });
-  notes.forEach(note => {
-    (note.responses || []).forEach(r => {
-      const slot = containerEl.querySelector(`.rn-clearance-approval[data-resp-id="${r.id}"]`);
-      if (slot) { slot.innerHTML = _rnClearanceApprovalHtml(note, r); _rnWireClearanceApprovalHandlers(slot, note, rerender); }
-    });
-  });
+  _rnWireStateActions(containerEl, ref, id => _cellFindNote(ref, ai, fi, id), rerender);
 
   containerEl.querySelectorAll('[data-cell-rn-toggle]').forEach(el => {
     el.onclick = async () => {
@@ -18237,13 +18354,13 @@ function _renderCellNotesSection(ref, ai, fi, containerEl, opts) {
   containerEl.querySelectorAll('[data-cell-rn-text]').forEach(el => {
     el.addEventListener('change', () => {
       const note = _cellFindNote(ref, ai, fi, el.dataset.cellRnText);
-      if (note) { note.text = el.value; rerender(); }
+      if (note && _rnCanEditText(note)) { note.text = el.value; rerender(); }
     });
     // Save while typing, not only when the box loses focus: closing the window, pressing Esc or moving to another cell
     // removes a focused box without a "change", which used to drop the text.
     el.addEventListener('input', () => {
       const note = _cellFindNote(ref, ai, fi, el.dataset.cellRnText);
-      if (!note) return;
+      if (!note || !_rnCanEditText(note)) return;
       note.text = el.value;
       clearTimeout(_rnTimers[ref]); _rnTimers[ref] = setTimeout(() => _rnFlush(ref), 700);
     });
@@ -18258,7 +18375,7 @@ function _renderCellNotesSection(ref, ai, fi, containerEl, opts) {
       if (!wrap) return;
       wrap.innerHTML = `<div style="display:flex;gap:4px">
         <textarea data-cell-rn-response-input style="flex:1;min-height:32px;font-size:11px;font-family:inherit;border:1px solid rgba(0,0,0,0.15);border-radius:4px;padding:5px 7px;resize:vertical"></textarea>
-        <button class="btn-s" style="font-size:10px;padding:3px 8px" data-cell-rn-response-submit="${el.dataset.cellRnRespond}">Reply</button>
+        <button class="btn-s" style="font-size:10px;padding:3px 8px" data-cell-rn-response-submit="${el.dataset.cellRnRespond}">Post reply</button>
       </div>`;
       wrap.querySelector('[data-cell-rn-response-submit]').onclick = () => {
         // Real, new, per workpaper-review-lock-plan.md — a brand-new
@@ -18531,23 +18648,9 @@ function _rnSaveNoteText(ref, sectionId, noteId, value) {
 function _rnToggleStatus(ref, sectionId, noteId) {
   const note = _rnFindNote(ref, sectionId, noteId);
   if (!note) return;
-  if (!_rnCanClearNote(note)) {
-    alert('Only the person who wrote this review note, or an admin, can change its status.');
-    return;
-  }
-  // Clearing/reopening an EXISTING note's status is a status change, not
-  // new content — it stays allowed even while the workpaper is locked
-  // (carve-out #1 of the review-lock design), so no _guardWpEdit() call here.
-  if (note.status === 'open') {
-    note.status = 'cleared';
-    note.clearedBy = _currentDisplayUser?.user_id || null;
-    note.clearedByName = _admCurrentUserName();
-    note.clearedAt = nowStamp();
-  } else {
-    note.status = 'open';
-    note.clearedBy = null; note.clearedByName = null; note.clearedAt = null;
-  }
-  renderReviewNotesList(ref, sectionId);
+  // Clearing or removing a clearance is a status change, not new content, so it stays allowed while the workpaper
+  // is locked for review.
+  _rnToggleNoteStatus(ref, note).then(ok => { if (ok) renderReviewNotesList(ref, sectionId); });
 }
 
 // Swaps the "Create Response" button for an actual response textarea +
@@ -18565,7 +18668,7 @@ function _rnShowResponseComposer(btn) {
     <div style="display:flex;gap:4px;align-items:flex-start">
       <textarea placeholder="Add a response…" data-role="rn-response-input"
         style="flex:1;resize:none;border:0.5px solid var(--border-light);border-radius:var(--radius-md);padding:6px;font-size:11px;font-family:inherit;min-height:32px;background:var(--bg-primary)"></textarea>
-      <button class="btn-s" style="font-size:10px;padding:3px 8px;white-space:nowrap" onclick="_rnAddResponse('${ref}','${sectionId}','${noteId}', this.previousElementSibling)">Reply</button>
+      <button class="btn-s" style="font-size:10px;padding:3px 8px;white-space:nowrap" onclick="_rnAddResponse('${ref}','${sectionId}','${noteId}', this.previousElementSibling)">Post reply</button>
     </div>`;
   const ta = wrap.querySelector('[data-role="rn-response-input"]');
   if (ta) { ta.focus(); }
@@ -18584,20 +18687,12 @@ function _rnAddResponse(ref, sectionId, noteId, taEl) {
 }
 
 function _rnResponseHtml(ref, sectionId, noteId, r) {
-  // Real, new, per Part 2b — a selection checkbox (for the bulk Approve/
-  // Reject action bar below) is only rendered when the current user is
-  // actually allowed to act on this clearance, so a mixed-authorship
-  // batch never shows a checkbox the click would just be rejected for.
-  const note = _rnFindNote(ref, sectionId, noteId);
-  const canAct = note && _rnCanApproveClearance(note) && r.approved === undefined;
-  const checkboxHtml = canAct ? `<input type="checkbox" class="rn-clearance-bulk-cb" data-note-id="${noteId}" data-resp-id="${r.id}" style="margin-right:6px;width:13px;height:13px;accent-color:var(--wf-navy);cursor:pointer;vertical-align:-2px">` : '';
   return `
     <div style="margin-left:18px;padding:6px 0 6px 10px;border-left:2px solid var(--border-light)">
-      <div style="font-size:10px;color:var(--text-secondary);margin-bottom:3px">${checkboxHtml}<strong>${escHtml(r.author)}</strong> · ${escHtml(r.ts)}</div>
+      <div style="font-size:10px;color:var(--text-secondary);margin-bottom:3px"><strong>${escHtml(r.author)}</strong> · ${escHtml(r.ts)}${_rnReplyTag(r)}</div>
       <div style="font-size:11px;color:var(--text-primary);white-space:pre-wrap;line-height:1.5">${escHtml(r.text)}</div>
       ${_rnAttachmentsHtml(ref, r.attachments)}
       ${_rnAttachToolbarHtml(ref, sectionId, noteId, 'response', r.id)}
-      <div class="rn-clearance-approval" data-resp-id="${r.id}">${note ? _rnClearanceApprovalHtml(note, r) : ''}</div>
     </div>`;
 }
 
@@ -18624,16 +18719,16 @@ function _renderNoteBlock(ref, sectionId, note) {
 
   wrap.innerHTML = `
     <div style="display:flex;align-items:flex-start;justify-content:space-between;gap:6px">
-      <div style="font-size:10px;color:var(--text-secondary)"><strong>${escHtml(note.author)}</strong> · ${escHtml(note.ts)}</div>
+      <div style="font-size:10px;color:var(--text-secondary)">${_rnBulkCbHtml(note)}<strong>${escHtml(note.author)}</strong> · ${escHtml(note.ts)} · <span data-rn-history="${note.id}" style="text-decoration:underline;cursor:pointer;color:var(--wf-navy)" title="Who did what to this note, and when">History</span></div>
       <div style="text-align:right;flex-shrink:0">
         <div style="display:inline-flex;border:0.5px solid var(--border-light);border-radius:10px;overflow:hidden" title="${segTitle}">
-          <span onclick="_rnToggleStatus('${ref}','${sectionId}','${note.id}')" style="font-size:9px;padding:2px 8px;letter-spacing:0.3px;${segCursor};${openSegStyle}">OPEN</span>
+          <span onclick="_rnToggleStatus('${ref}','${sectionId}','${note.id}')" style="font-size:9px;padding:2px 8px;letter-spacing:0.3px;${segCursor};${openSegStyle}">NOT CLEARED</span>
           <span onclick="_rnToggleStatus('${ref}','${sectionId}','${note.id}')" style="font-size:9px;padding:2px 8px;letter-spacing:0.3px;${segCursor};${clearedSegStyle}">CLEARED</span>
         </div>
-        ${clearedFooter}
+        ${clearedFooter}${_rnStateHtml(note)}
       </div>
     </div>
-    <textarea placeholder="Enter review notes…" data-role="rn-body"
+    <textarea ${_rnCanEditText(note) ? '' : 'readonly title="' + escAttr(_rnLockedWhy(note)) + '"'} placeholder="Enter review notes…" data-role="rn-body"
       style="margin-top:6px;resize:none;border:0.5px solid var(--border-light);border-radius:var(--radius-md);padding:8px;font-size:12px;font-family:inherit;color:var(--text-primary);background:var(--bg-primary);outline:none;line-height:1.6;min-height:70px;overflow-y:hidden;box-sizing:border-box;width:100%">${escHtml(note.text)}</textarea>
     ${_rnAttachmentsHtml(ref, note.attachments)}
     ${_rnAttachToolbarHtml(ref, sectionId, note.id, 'note', null)}
@@ -18641,19 +18736,19 @@ function _renderNoteBlock(ref, sectionId, note) {
       ${note.responses.map(r => _rnResponseHtml(ref, sectionId, note.id, r)).join('')}
       ${(note.text || '').trim() ? `
       <div data-role="rn-response-composer-wrap" style="margin-left:18px;margin-top:6px;padding-left:10px">
-        <button class="btn-s" data-role="rn-create-response-btn" style="font-size:9px;padding:2px 8px" onclick="_rnShowResponseComposer(this)">Create Response</button>
+        <button class="btn-s" data-role="rn-create-response-btn" style="font-size:9px;padding:2px 8px" onclick="_rnShowResponseComposer(this)">Reply</button>
       </div>` : ''}
     </div>`;
 
   const bodyTa = wrap.querySelector('[data-role="rn-body"]');
   const fitTA = () => { bodyTa.style.height = 'auto'; bodyTa.style.height = Math.max(70, bodyTa.scrollHeight) + 'px'; };
   bodyTa.addEventListener('input', () => { fitTA(); });
-  bodyTa.addEventListener('blur', () => _rnSaveNoteText(ref, sectionId, note.id, bodyTa.value));
+  bodyTa.addEventListener('blur', () => { if (_rnCanEditText(note)) _rnSaveNoteText(ref, sectionId, note.id, bodyTa.value); });
   setTimeout(fitTA, 30);
 
   // Real, new, per Part 2b — wires each response's own Approve/Reject
   // clearance action (rendered inline by _rnResponseHtml above).
-  _rnWireClearanceApprovalHandlers(wrap, note, () => renderReviewNotesList(ref, sectionId));
+  _rnWireStateActions(wrap, ref, id => _rnFindNote(ref, sectionId, id), () => renderReviewNotesList(ref, sectionId));
 
   return wrap;
 }
@@ -18677,7 +18772,7 @@ function renderReviewNotesList(ref, sectionId) {
     <textarea id="rn-bulk-note-input" placeholder="Add a note (optional)" style="width:100%;min-height:32px;box-sizing:border-box;font-size:11px;font-family:inherit;border:1px solid rgba(0,0,0,0.15);border-radius:4px;padding:5px 7px;resize:vertical;margin-bottom:6px"></textarea>
     <div style="display:flex;gap:6px">
       <button class="btn-s" id="rn-bulk-approve-btn" style="font-size:10px;padding:3px 10px;color:#166534">Approve selected</button>
-      <button class="btn-s" id="rn-bulk-reject-btn" style="font-size:10px;padding:3px 10px;color:#991b1b">Reject selected</button>
+      <button class="btn-s" id="rn-bulk-reject-btn" style="font-size:10px;padding:3px 10px;color:#991b1b">Remove clearance on selected</button>
     </div>`;
   container.appendChild(bulkBar);
   notes.forEach(note => container.appendChild(_renderNoteBlock(ref, sectionId, note)));
@@ -18690,15 +18785,12 @@ function renderReviewNotesList(ref, sectionId) {
   };
   cbs().forEach(cb => cb.addEventListener('change', refreshBar));
   refreshBar();
-  const applyBulk = (approved) => {
+  const applyBulk = async (approved) => {
     const checked = cbs().filter(cb => cb.checked);
     if (!checked.length) return;
-    const reason = approved ? null : (prompt('Reason for rejecting these clearances (optional):') || '');
-    checked.forEach(cb => {
-      const note = _rnFindNote(ref, sectionId, cb.dataset.noteId);
-      const resp = note && (note.responses || []).find(r => r.id === cb.dataset.respId);
-      if (note && resp && _rnCanApproveClearance(note)) _rnSetClearanceApproval(resp, approved, reason);
-    });
+    let reason = '';
+    if (!approved) { reason = await _rnAskText({ title: 'Remove clearance on ' + checked.length + ' note' + (checked.length === 1 ? '' : 's'), sub: 'They go back to not cleared. Say why (optional); it is added to each note as a reply.', placeholder: 'Why are these not resolved?', ok: 'Remove clearance' }); if (reason === null) return; }
+    _rnBulkApply(ref, checked.map(cb => _rnFindNote(ref, sectionId, cb.dataset.noteId)).filter(Boolean), !approved, reason);
     const bulkNoteText = (document.getElementById('rn-bulk-note-input')?.value || '').trim();
     if (bulkNoteText) {
       if (!reviewNotes[ref]) reviewNotes[ref] = {};
@@ -18721,21 +18813,7 @@ function renderReviewNotesList(ref, sectionId) {
 // decision. 0=approved (fully resolved), 1=cleared (awaiting a
 // decision), 2=open (including a rejected clearance — a live
 // disagreement reads exactly as urgently as never-cleared).
-function _rnLatestClearance(note) {
-  const responses = note.responses || [];
-  for (let i = responses.length - 1; i >= 0; i--) {
-    if (responses[i].approved !== undefined) return responses[i];
-  }
-  return responses.length ? responses[responses.length - 1] : null;
-}
-function _rnNoteTier(note) {
-  if (note.status !== 'cleared') return 2;
-  const latest = _rnLatestClearance(note);
-  if (!latest) return 1;
-  if (latest.approved === false) return 2;
-  if (latest.approved === true) return 0;
-  return 1;
-}
+function _rnNoteTier(note) { const st = _rnState(note); return st === 'approved' ? 0 : st === 'awaiting' ? 1 : 2; }
 
 function _rnUpdateDot(ref, sectionId) {
   // Only count notes that actually have text — the blank placeholder note

@@ -1817,6 +1817,25 @@ async function initDB() {
           ALTER TABLE review_notes ADD COLUMN IF NOT EXISTS cleared_by TEXT;
           ALTER TABLE review_notes ADD COLUMN IF NOT EXISTS cleared_by_name TEXT;
           ALTER TABLE review_notes ADD COLUMN IF NOT EXISTS cleared_at TIMESTAMPTZ;
+          -- Approval of a clearance is a flag on the note itself (who approved and when, recorded by the server).
+          ALTER TABLE review_notes ADD COLUMN IF NOT EXISTS approved_by TEXT;
+          ALTER TABLE review_notes ADD COLUMN IF NOT EXISTS approved_by_name TEXT;
+          ALTER TABLE review_notes ADD COLUMN IF NOT EXISTS approved_at TIMESTAMPTZ;
+          -- Permanent history of what happened to a review note: who, what and when. Never edited or deleted.
+          CREATE TABLE IF NOT EXISTS review_note_events (
+            id           BIGSERIAL PRIMARY KEY,
+            tenant_id    TEXT NOT NULL,
+            workpaper_id UUID NOT NULL REFERENCES workpapers(id) ON DELETE CASCADE,
+            scope        TEXT NOT NULL,
+            scope_key    TEXT NOT NULL,
+            note_id      TEXT NOT NULL,
+            event        TEXT NOT NULL,
+            actor        TEXT,
+            actor_name   TEXT,
+            at           TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+            detail       JSONB
+          );
+          CREATE INDEX IF NOT EXISTS idx_review_note_events_note ON review_note_events(tenant_id, workpaper_id, note_id);
           UPDATE review_notes SET status = 'cleared', cleared_by = data->>'clearedBy', cleared_by_name = data->>'clearedByName', cleared_at = COALESCE(updated_at, NOW())
            WHERE status = 'open' AND data->>'status' = 'cleared';
         `);
@@ -7580,6 +7599,27 @@ app.get('/api/workpapers/:ref/review-notes', async (req, res) => {
   } catch (err) { return fail(res, err, 'GET /api/workpapers/:ref/review-notes:'); }
 });
 
+// Review note rules, enforced here so they cannot be bypassed from the browser:
+//  - a first-tier note is cleared or not cleared; a cleared note is approved or not approved
+//  - whoever clears a note cannot approve that clearance (an admin always can)
+//  - an approved clearance can be removed only by whoever approved it, or an admin
+//  - a note cannot be edited or deleted once it has a reply or is cleared, and only its author edits its text
+//  - replies are permanent
+// Older notes kept approval on the clearing reply; this folds that into the note's own flags (the browser does the same).
+function _rnNormState(data) {
+  const d = data || {};
+  let cleared = d.status === 'cleared', approved = false, approvedBy = null;
+  if (typeof d.approved === 'boolean') { approved = d.approved && cleared; approvedBy = d.approvedBy || null; }
+  else if (cleared) {
+    const rs = Array.isArray(d.responses) ? d.responses : [];
+    for (let i = rs.length - 1; i >= 0; i--) {
+      if (rs[i] && rs[i].approved === true) { approved = true; approvedBy = rs[i].approvedBy || null; break; }
+      if (rs[i] && rs[i].approved === false) { cleared = false; break; }
+    }
+  }
+  return { cleared, approved, approvedBy, text: String(d.text || ''), replies: Array.isArray(d.responses) ? d.responses : [] };
+}
+class _RnDenied extends Error { constructor(m) { super(m); this.status = 403; } }
 app.put('/api/workpapers/:ref/review-notes', async (req, res) => {
   if (!pool) return res.status(503).json({ error: 'No database' });
   const body = req.body || {};
@@ -7597,36 +7637,117 @@ app.put('/api/workpapers/:ref/review-notes', async (req, res) => {
   try {
     const wpId = await _resolveWorkpaperId(req.currentTenantId, req.params.ref);
     if (!wpId) return res.status(404).json({ error: 'Workpaper not found: ' + req.params.ref });
-    const who = req.currentUser ? (req.currentUser.user_id || req.currentUser.login_id || null) : null;
+    const cu = req.currentUser || {};
+    const who = cu.user_id || cu.login_id || null;
+    const whoName = (`${cu.first_name || ''} ${cu.last_name || ''}`.trim() || cu.email || '').slice(0, 200);
+    const isAdmin = !!(cu.is_superadmin || cu.role === 'admin');
     const client = await pool.connect();
     try {
       await client.query('BEGIN');
+      const event = (scope, scopeKey, noteId, ev, detail) => client.query(
+        `INSERT INTO review_note_events (tenant_id, workpaper_id, scope, scope_key, note_id, event, actor, actor_name, detail) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)`,
+        [req.currentTenantId, wpId, scope, scopeKey, noteId, ev, who, whoName, detail ? JSON.stringify(detail) : null]);
       for (const u of ups) {
         const note = Object.assign({}, u.note); delete note._createdBy;
+        const cur = (await client.query(
+          `SELECT data, created_by, cleared_by, approved_by, approved_by_name, approved_at FROM review_notes
+            WHERE tenant_id=$1 AND workpaper_id=$2 AND scope=$3 AND scope_key=$4 AND note_id=$5 FOR UPDATE`,
+          [req.currentTenantId, wpId, u.scope, u.scopeKey, note.id])).rows[0];
+        // A note that is not cleared cannot carry an approval.
+        if (note.status !== 'cleared' && note.approved) { note.approved = false; note.approvedBy = null; note.approvedByName = null; note.approvedAt = null; }
+        const nw = _rnNormState(note), old = cur ? _rnNormState(cur.data) : null;
+        const clearerNow = cur ? ((!old.cleared && nw.cleared) ? who : cur.cleared_by) : (nw.cleared ? who : null);
+        let approvedBy = null, approvedByName = null, approvedAtNew = false;
+        const evs = [];
+        if (!cur) {
+          if (nw.approved) throw new _RnDenied('A new review note cannot start out approved.');
+          evs.push(['entered', { text: nw.text.slice(0, 2000) }]);
+          if (nw.cleared) evs.push(['cleared', {}]);
+          nw.replies.forEach(r => evs.push(['reply', { replyId: r.id, kind: r.kind || null, text: String(r.text || '').slice(0, 2000) }]));
+        } else {
+          if (nw.text !== old.text) {
+            if (cur.created_by && cur.created_by !== who) throw new _RnDenied('Only the person who wrote a review note can change its text. Add a reply instead.');
+            if (old.replies.length || old.cleared) throw new _RnDenied('This review note has a reply or has been cleared, so its text can no longer be changed. Add a reply instead.');
+            evs.push(['edited', { from: old.text.slice(0, 2000), to: nw.text.slice(0, 2000) }]);
+          }
+          const oldById = new Map(old.replies.map(r => [r && r.id, r]));
+          for (const [id, r] of oldById) {
+            const n2 = nw.replies.find(x => x && x.id === id);
+            if (!n2 || String(n2.text || '') !== String((r && r.text) || '')) throw new _RnDenied('Replies cannot be changed or removed. Add a new reply instead.');
+          }
+          nw.replies.filter(r => r && !oldById.has(r.id)).forEach(r => evs.push(['reply', { replyId: r.id, kind: r.kind || null, text: String(r.text || '').slice(0, 2000) }]));
+          if (!old.cleared && nw.cleared) evs.push(['cleared', {}]);
+          if (old.cleared && !nw.cleared) {
+            if (old.approved && !(isAdmin || cur.approved_by === who || (!cur.approved_by && (!old.approvedBy || old.approvedBy === who)))) throw new _RnDenied('Only the person who approved this clearance, or an admin, can remove it.');
+            evs.push(['clearance_removed', { wasApproved: old.approved }]);
+          }
+          if (old.approved && old.cleared && nw.cleared && !nw.approved) {
+            if (!(isAdmin || cur.approved_by === who || (!cur.approved_by && (!old.approvedBy || old.approvedBy === who)))) throw new _RnDenied('Only the person who approved this clearance, or an admin, can remove the approval.');
+            evs.push(['approval_removed', {}]);
+          }
+          if (!old.approved && nw.approved) {
+            if (!isAdmin && clearerNow && clearerNow === who) throw new _RnDenied('You cleared this review note, so someone else has to approve the clearance.');
+            evs.push(['approved', { asAdmin: !!(isAdmin && clearerNow === who) }]);
+          }
+          if (old.approved && nw.approved) { approvedBy = cur.approved_by; approvedByName = cur.approved_by_name; }
+        }
+        if (nw.approved && !(cur && old.approved)) { approvedBy = who; approvedByName = whoName; approvedAtNew = true; }
+        // The server decides who approved, not the browser.
+        if (nw.approved) { note.approvedBy = approvedBy || note.approvedBy || null; if (approvedByName) note.approvedByName = approvedByName; }
         await client.query(
           `INSERT INTO review_notes (tenant_id, workpaper_id, scope, scope_key, note_id, position, data, created_by, updated_by,
-                                     status, cleared_by, cleared_by_name, cleared_at)
+                                     status, cleared_by, cleared_by_name, cleared_at, approved_by, approved_by_name, approved_at)
            VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$8,$9,
-                   CASE WHEN $9 = 'cleared' THEN $8 END, CASE WHEN $9 = 'cleared' THEN $10 END, CASE WHEN $9 = 'cleared' THEN NOW() END)
+                   CASE WHEN $9 = 'cleared' THEN $8 END, CASE WHEN $9 = 'cleared' THEN $10 END, CASE WHEN $9 = 'cleared' THEN NOW() END,
+                   $11, $12, CASE WHEN $11::text IS NOT NULL THEN NOW() END)
            ON CONFLICT (tenant_id, workpaper_id, scope, scope_key, note_id)
            DO UPDATE SET position=EXCLUDED.position, data=EXCLUDED.data, updated_by=EXCLUDED.updated_by, updated_at=NOW(),
              status = EXCLUDED.status,
-             -- keep the original clearing details while the note stays cleared; reopening wipes them
+             -- keep the original clearing details while the note stays cleared; removing the clearance wipes them
              cleared_by      = CASE WHEN EXCLUDED.status = 'cleared' THEN COALESCE(CASE WHEN review_notes.status = 'cleared' THEN review_notes.cleared_by END, EXCLUDED.cleared_by) END,
              cleared_by_name = CASE WHEN EXCLUDED.status = 'cleared' THEN COALESCE(CASE WHEN review_notes.status = 'cleared' THEN review_notes.cleared_by_name END, EXCLUDED.cleared_by_name) END,
-             cleared_at      = CASE WHEN EXCLUDED.status = 'cleared' THEN COALESCE(CASE WHEN review_notes.status = 'cleared' THEN review_notes.cleared_at END, EXCLUDED.cleared_at) END`,
+             cleared_at      = CASE WHEN EXCLUDED.status = 'cleared' THEN COALESCE(CASE WHEN review_notes.status = 'cleared' THEN review_notes.cleared_at END, EXCLUDED.cleared_at) END,
+             approved_by      = EXCLUDED.approved_by,
+             approved_by_name = EXCLUDED.approved_by_name,
+             approved_at      = CASE WHEN EXCLUDED.approved_by IS NULL THEN NULL WHEN review_notes.approved_by IS NOT DISTINCT FROM EXCLUDED.approved_by AND review_notes.approved_at IS NOT NULL THEN review_notes.approved_at ELSE NOW() END`,
           [req.currentTenantId, wpId, u.scope, u.scopeKey, note.id, Number.isFinite(u.position) ? Math.trunc(u.position) : 0, JSON.stringify(note), who,
-           note.status === 'cleared' ? 'cleared' : 'open', String(note.clearedByName || '').slice(0, 200)]);
+           nw.cleared ? 'cleared' : 'open', String(note.clearedByName || '').slice(0, 200), nw.approved ? approvedBy : null, nw.approved ? approvedByName : null]);
+        for (const [ev, detail] of evs) await event(u.scope, u.scopeKey, note.id, ev, detail);
       }
       for (const d of dels) {
+        const cur = (await client.query(
+          `SELECT data, created_by FROM review_notes WHERE tenant_id=$1 AND workpaper_id=$2 AND scope=$3 AND scope_key=$4 AND note_id=$5 FOR UPDATE`,
+          [req.currentTenantId, wpId, d.scope, d.scopeKey, d.noteId])).rows[0];
+        if (!cur) continue;
+        const old = _rnNormState(cur.data);
+        if (old.replies.length || old.cleared) throw new _RnDenied('A review note that has a reply or has been cleared cannot be deleted.');
+        if (cur.created_by && cur.created_by !== who) throw new _RnDenied('Only the person who wrote a review note can delete it.');
         await client.query('DELETE FROM review_notes WHERE tenant_id=$1 AND workpaper_id=$2 AND scope=$3 AND scope_key=$4 AND note_id=$5',
           [req.currentTenantId, wpId, d.scope, d.scopeKey, d.noteId]);
+        await event(d.scope, d.scopeKey, d.noteId, 'deleted', { text: old.text.slice(0, 2000) });
       }
       await client.query('COMMIT');
     } catch (e) { await client.query('ROLLBACK').catch(() => {}); throw e; }
     finally { client.release(); }
     res.json({ ok: true, saved: ups.length, deleted: dels.length });
-  } catch (err) { return fail(res, err, 'PUT /api/workpapers/:ref/review-notes:'); }
+  } catch (err) {
+    if (err && err.status === 403) return res.status(403).json({ error: err.message });
+    return fail(res, err, 'PUT /api/workpapers/:ref/review-notes:');
+  }
+});
+// The history of one review note, oldest first.
+app.get('/api/workpapers/:ref/review-notes/history', async (req, res) => {
+  if (!pool) return res.json([]);
+  const noteId = String(req.query.noteId || '');
+  if (!noteId || noteId.length > 200) return res.status(400).json({ error: 'noteId required' });
+  try {
+    const wpId = await _resolveWorkpaperId(req.currentTenantId, req.params.ref);
+    if (!wpId) return res.json([]);
+    const { rows } = await pool.query(
+      `SELECT event, actor_name, at, detail FROM review_note_events WHERE tenant_id=$1 AND workpaper_id=$2 AND note_id=$3 ORDER BY id`,
+      [req.currentTenantId, wpId, noteId]);
+    res.json(rows);
+  } catch (err) { return fail(res, err, 'GET /api/workpapers/:ref/review-notes/history:'); }
 });
 
 app.delete('/api/workpapers/:ref/exceptions/:itemRef', async (req, res) => {
