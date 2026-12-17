@@ -41229,7 +41229,7 @@ async function renderPDFPreview(file) {
     _T('<', 'pdf:read-file'); _T('>', 'pdf:parse');
 
     previewPDFDoc = await Promise.race([
-      pdfjsLib.getDocument({ data: arrayBuffer, disableWorker: true, isEvalSupported: false }).promise,
+      pdfjsLib.getDocument({ data: arrayBuffer, disableWorker: true, isEvalSupported: false, disableFontFace: true }).promise,
       new Promise((_, reject) => setTimeout(() => reject(new Error('Reading the PDF did not finish within 15 seconds (file: ' + (file && file.name) + ', ' + (file && file.size) + ' bytes)')), 15000))
     ]);
     _T('<', 'pdf:parse');
@@ -41273,7 +41273,14 @@ async function renderPDFPreview(file) {
       canvasContainer.appendChild(wrapper);
 
       _T('>', 'pdf:draw-page-' + p);
-      await _lim(page.render({ canvasContext: canvas.getContext('2d'), viewport: vp }).promise, 30000, 'Drawing page ' + p);
+      // Draw with a 10 s limit; if it stalls, cancel and retry once (fonts drawn as outlines, no FontFace wait) before reporting an error.
+      let _rt = page.render({ canvasContext: canvas.getContext('2d'), viewport: vp });
+      try { await _lim(_rt.promise, 10000, 'Drawing page ' + p); }
+      catch (_e1) {
+        _T('i', 'pdf:draw-page-' + p + ' stalled, retrying');
+        try { _rt.cancel(); } catch (_) {}
+        await _lim(page.render({ canvasContext: canvas.getContext('2d'), viewport: vp, intent: 'print' }).promise, 20000, 'Drawing page ' + p);
+      }
       _T('<', 'pdf:draw-page-' + p);
     }
 
