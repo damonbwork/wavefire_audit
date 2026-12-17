@@ -18227,32 +18227,54 @@ function _agRender() {
 }
 
 // ── Hang tracer ──────────────────────────────────────────────────────────────────────────────────────────────────────
-// When the page freezes the console is lost with the tab. This keeps a short trail of which steps started and finished in
-// localStorage; the next time the app loads it says which step never finished.
+// When the page freezes the console is lost with the tab. Each tab keeps its own short trail of the steps it started and
+// finished (plus a heartbeat) in localStorage. The next page load looks for tabs whose heartbeat has stopped, reports the
+// steps they never finished, and keeps their trail until you clear it: window._wfLastHang (message), window._wfLastTrail (last steps).
 (function () {
-  const KEY = 'wfTrace', MAX = 60;
-  function read() { try { return JSON.parse(localStorage.getItem(KEY) || '[]'); } catch (e) { return []; } }
-  function put(arr) { try { localStorage.setItem(KEY, JSON.stringify(arr.slice(-MAX))); } catch (e) {} }
-  let buf = read(); window._wfTraceLog = buf;
-  function t(tag, name) { buf.push([Date.now(), tag, name]); if (buf.length > MAX) buf.shift(); put(buf); }
-  window._wfTrace = t;
-  // What was running when the last session stopped?
-  try {
-    const all = read(), open = []; all.forEach(e => { if (e[1] === '>') open.push(e); else if (e[1] === '<') { for (let i = open.length - 1; i >= 0; i--) if (open[i][2] === e[2]) { open.splice(i, 1); break; } } });
-    if (open.length) {
-      const info = all.filter(e => e[1] === 'i').slice(-2).map(e => e[2]).join('; ');
-      const msg = 'The last session stopped while these steps were still running: ' + open.map(e => e[2]).join(' > ') + ' (started ' + new Date(open[0][0]).toLocaleTimeString() + ')' + (info ? '. Last file: ' + info : '');
-      console.warn('[Trace] ' + msg); window._wfLastHang = msg;
-      window.addEventListener('load', () => setTimeout(() => { try { _wfInfoToast(msg); } catch (e) {} }, 2500));
+  const PFX = 'wfTrace:', MAX = 80, ID = Math.random().toString(36).slice(2, 8), KEY = PFX + ID;
+  let buf = [], hb = Date.now();
+  function put() { try { localStorage.setItem(KEY, JSON.stringify({ id: ID, hb: hb, log: buf })); } catch (e) {} }
+  function t(tag, name) { const now = Date.now(); hb = now; buf.push([now, tag, name]); if (buf.length > MAX) buf.shift(); put(); }
+  window._wfTrace = t; window._wfTraceLog = buf;
+  const fmt = e => new Date(e[0]).toLocaleTimeString() + ' ' + (e[1] === '>' ? 'start' : e[1] === '<' ? 'done ' : 'info ') + ' ' + e[2];
+  function openOf(log) { const open = []; log.forEach(e => { if (e[1] === '>') open.push(e); else if (e[1] === '<') { for (let i = open.length - 1; i >= 0; i--) if (open[i][2] === e[2]) { open.splice(i, 1); break; } } }); return open; }
+  try { // tabs that stopped beating: a freeze, or a tab that was simply closed
+    const now = Date.now(), stale = [];
+    for (let i = 0; i < localStorage.length; i++) {
+      const k = localStorage.key(i); if (!k || k.indexOf(PFX) !== 0 || k === KEY) continue;
+      try { const r = JSON.parse(localStorage.getItem(k)); if (r && now - (r.hb || 0) > 8000) stale.push({ k, r }); } catch (e) { stale.push({ k, r: null }); }
     }
+    let hang = null, last = null;
+    stale.forEach(x => { if (!x.r || !x.r.log || !x.r.log.length) return; const open = openOf(x.r.log); const rec = { at: x.r.hb, open, tail: x.r.log.slice(-14) }; if (!last || rec.at > last.at) last = rec; if (open.length && (!hang || rec.at > hang.at)) hang = rec; });
+    stale.forEach(x => { try { localStorage.removeItem(x.k); } catch (e) {} });
+    if (hang) localStorage.setItem('wfTraceHang', JSON.stringify(hang));
+    if (last) localStorage.setItem('wfTraceLast', JSON.stringify(last));
+    const sh = JSON.parse(localStorage.getItem('wfTraceHang') || 'null'), sl = JSON.parse(localStorage.getItem('wfTraceLast') || 'null');
+    if (sl) window._wfLastTrail = sl.tail.map(fmt);
+    if (sh) {
+      const info = sh.tail.filter(e => e[1] === 'i').slice(-2).map(e => e[2]).join('; ');
+      const msg = 'A WaveFire tab stopped while these steps were still in progress: ' + sh.open.map(e => e[2]).join(' > ') + ' (started ' + new Date(sh.open[0][0]).toLocaleTimeString() + ', last activity ' + new Date(sh.at).toLocaleTimeString() + ')' + (info ? '. Last file: ' + info : '');
+      window._wfLastHang = msg; console.warn('[Trace] ' + msg);
+      if (hang) window.addEventListener('load', () => setTimeout(() => { try { _wfInfoToast(msg); } catch (e) {} }, 2500));
+    }
+    window._wfClearTrace = () => { ['wfTraceHang', 'wfTraceLast'].forEach(k => localStorage.removeItem(k)); window._wfLastHang = undefined; window._wfLastTrail = undefined; };
   } catch (e) {}
-  buf = []; put(buf); window._wfTraceLog = buf;
+  setInterval(() => { hb = Date.now(); put(); }, 2000);
+  window.addEventListener('beforeunload', () => { try { buf.push([Date.now(), 'i', 'page closed normally']); put(); localStorage.removeItem(KEY); } catch (e) {} });
+  put();
   window.addEventListener('load', () => {
     ['_rqStart', '_wsOpen', '_wsRender', '_rqEnter', '_rqRenderBar', '_rqApplyToGrid', '_rqMarkCurrent', '_rqReviewParts', '_rqEntries', '_wsPdf', '_wsHead', '_openAttrResultsModal', '_renderCellNotesSection',
       '_rvTickLayerMarks', '_rvRenderTickLayer', '_tmAssign', '_annKick', '_annRun', '_annRegenSource', '_xlsxAutoRegen', '_xlsxStaleRefresh', '_xlsxContentFingerprint', '_effectiveWpResultsAll',
-      '_buildCellItemIndex', '_rqUpdateFloat', '_wsBroadcastGoto', 'renderAnalysisResultsGrid', '_rqAfterGridRender', '_rqDockSoon', '_loadAttrSampleResults'].forEach(n => {
+      '_buildCellItemIndex', '_rqUpdateFloat', '_wsBroadcastGoto', 'renderAnalysisResultsGrid', '_rqAfterGridRender', '_rqDockSoon', '_loadAttrSampleResults',
+      'previewMemFile', 'setupAnnOverlay', 'renderPreviewPage', '_rvReloadViewer', '_rvRegenRestLater', '_reburnCandidatesForFile', '_burnAnnotationsForFileFromResults', '_burnAnnotationsForFileFromResultsGrouped',
+      '_formFieldAnnotationsForFileFromResults', '_makeAcrobatAnnotatedCopyAfterAnalyze', '_autoTickCommentFilesAfterAnalyze', '_openSampleFileAtMark', '_wfToPdfIfNeeded'].forEach(n => {
       const o = window[n]; if (typeof o !== 'function' || o._wfTraced) return;
-      const w = function () { t('>', n); try { return o.apply(this, arguments); } finally { t('<', n); } };
+      const w = function () {
+        t('>', n); let r;
+        try { r = o.apply(this, arguments); } catch (e) { t('<', n); throw e; }
+        if (r && typeof r.then === 'function') return r.then(v => { t('<', n); return v; }, e => { t('<', n); throw e; }); // async steps stay "in progress" until they settle
+        t('<', n); return r;
+      };
       w._wfTraced = true; window[n] = w;
     });
   });
