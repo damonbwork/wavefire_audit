@@ -18238,9 +18238,10 @@ function _agRender() {
   window._wfTrace = t;
   // What was running when the last session stopped?
   try {
-    const open = []; read().forEach(e => { if (e[1] === '>') open.push(e); else { for (let i = open.length - 1; i >= 0; i--) if (open[i][2] === e[2]) { open.splice(i, 1); break; } } });
+    const all = read(), open = []; all.forEach(e => { if (e[1] === '>') open.push(e); else if (e[1] === '<') { for (let i = open.length - 1; i >= 0; i--) if (open[i][2] === e[2]) { open.splice(i, 1); break; } } });
     if (open.length) {
-      const msg = 'The last session stopped while these steps were still running: ' + open.map(e => e[2]).join(' > ') + ' (started ' + new Date(open[0][0]).toLocaleTimeString() + ')';
+      const info = all.filter(e => e[1] === 'i').slice(-2).map(e => e[2]).join('; ');
+      const msg = 'The last session stopped while these steps were still running: ' + open.map(e => e[2]).join(' > ') + ' (started ' + new Date(open[0][0]).toLocaleTimeString() + ')' + (info ? '. Last file: ' + info : '');
       console.warn('[Trace] ' + msg); window._wfLastHang = msg;
       window.addEventListener('load', () => setTimeout(() => { try { _wfInfoToast(msg); } catch (e) {} }, 2500));
     }
@@ -41195,14 +41196,21 @@ async function renderPDFPreview(file) {
   loadingDiv.innerHTML = '<i class="ti ti-loader-2" style="font-size:36px;animation:spin 1s linear infinite"></i><span style="font-size:13px">Loading PDF…</span>';
   canvasContainer.appendChild(loadingDiv);
 
+  const _openSt = [], _T = (a, b) => { try { if (a === '>') _openSt.push(b); else if (a === '<') { const i = _openSt.indexOf(b); if (i >= 0) _openSt.splice(i, 1); } window._wfTrace && window._wfTrace(a, b); } catch (e) {} };
+  const _lim = (pr, ms, what) => Promise.race([pr, new Promise((_, rej) => setTimeout(() => rej(new Error(what + ' did not finish within ' + Math.round(ms / 1000) + ' seconds')), ms))]);
   try {
-    const pdfjsLib = await loadPDFJS();
-    const arrayBuffer = await file.arrayBuffer();
+    _T('i', 'viewer ' + (file && file.name) + ' ' + (file && file.size) + ' bytes');
+    _T('>', 'pdf:load-library');
+    const pdfjsLib = await _lim(loadPDFJS(), 20000, 'Loading the PDF library');
+    _T('<', 'pdf:load-library'); _T('>', 'pdf:read-file');
+    const arrayBuffer = await _lim(file.arrayBuffer(), 20000, 'Reading the file');
+    _T('<', 'pdf:read-file'); _T('>', 'pdf:parse');
 
     previewPDFDoc = await Promise.race([
       pdfjsLib.getDocument({ data: arrayBuffer, disableWorker: true, isEvalSupported: false }).promise,
-      new Promise((_, reject) => setTimeout(() => reject(new Error('PDF load timed out — please try again.')), 15000))
+      new Promise((_, reject) => setTimeout(() => reject(new Error('Reading the PDF did not finish within 15 seconds (file: ' + (file && file.name) + ', ' + (file && file.size) + ' bytes)')), 15000))
     ]);
+    _T('<', 'pdf:parse');
     previewTotalPages  = previewPDFDoc.numPages;
     currentPreviewPage = 1;
 
@@ -41242,7 +41250,9 @@ async function renderPDFPreview(file) {
       wrapper.appendChild(canvas);
       canvasContainer.appendChild(wrapper);
 
-      await page.render({ canvasContext: canvas.getContext('2d'), viewport: vp }).promise;
+      _T('>', 'pdf:draw-page-' + p);
+      await _lim(page.render({ canvasContext: canvas.getContext('2d'), viewport: vp }).promise, 30000, 'Drawing page ' + p);
+      _T('<', 'pdf:draw-page-' + p);
     }
 
     // After all pages rendered, size overlay and restore annotations
@@ -41305,6 +41315,7 @@ async function renderPDFPreview(file) {
         <div style="font-size:12px;margin-top:6px;opacity:0.8">${err.message}</div>
       </div>`;
     console.error('renderPDFPreview error:', err);
+    try { _openSt.slice().forEach(n => _T('<', n)); _T('i', 'viewer error: ' + err.message); } catch (e) {} // the step ended with an error, not a freeze
   }
   setupAnnOverlay();
 }
