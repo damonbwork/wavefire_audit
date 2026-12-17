@@ -1855,6 +1855,9 @@ async function initDB() {
         `);
         // Tick mark numbers (TM1, TM2, ...) come from a second, never-decreasing counter on the same row.
         await pool.query(`ALTER TABLE workpaper_item_counter ADD COLUMN IF NOT EXISTS tm_last_value INTEGER NOT NULL DEFAULT 0`);
+        await pool.query(`CREATE TABLE IF NOT EXISTS agent_review_state (
+          tenant_id TEXT NOT NULL, workpaper_ref TEXT NOT NULL, data JSONB NOT NULL DEFAULT '{}'::jsonb,
+          updated_by TEXT, updated_at TIMESTAMPTZ DEFAULT NOW(), PRIMARY KEY (tenant_id, workpaper_ref))`);
         console.log('DB: workpaper_item_counter ready');
       } catch (icErr) { console.warn('DB: workpaper_item_counter table skipped:', icErr.message); }
       // The attached Testwork results .xlsx is a snapshot. This remembers which file was generated last and a
@@ -6826,6 +6829,29 @@ app.get('/api/workpapers/:ref/access-check', async (req, res) => {
 // on every Analyze completion.
 // Hands out the next `count` tick mark numbers (TM numbers) for a workpaper. One atomic upsert per call, so two people
 // can never be given the same number, and a number is never handed out again, even after its tick mark is deleted.
+// Review Agent: what the last runs found and what the reviewers dismissed (one row per workpaper).
+app.get('/api/workpapers/:ref/agent-review', async (req, res) => {
+  if (!pool) return res.json({ data: {} });
+  try {
+    const { rows } = await pool.query(`SELECT data FROM agent_review_state WHERE tenant_id=$1 AND workpaper_ref=$2`, [req.currentTenantId, req.params.ref]);
+    res.json({ data: rows[0] ? rows[0].data : {} });
+  } catch (err) { return fail(res, err, 'GET /api/workpapers/:ref/agent-review:'); }
+});
+app.put('/api/workpapers/:ref/agent-review', async (req, res) => {
+  if (!pool) return res.status(503).json({ error: 'No database' });
+  const data = req.body && req.body.data;
+  if (!data || typeof data !== 'object' || Array.isArray(data)) return res.status(400).json({ error: 'data must be an object' });
+  const json = JSON.stringify(data);
+  if (json.length > 3000000) return res.status(413).json({ error: 'Review data is too large' });
+  try {
+    await pool.query(
+      `INSERT INTO agent_review_state (tenant_id, workpaper_ref, data, updated_by, updated_at) VALUES ($1,$2,$3,$4,NOW())
+       ON CONFLICT (tenant_id, workpaper_ref) DO UPDATE SET data=$3, updated_by=$4, updated_at=NOW()`,
+      [req.currentTenantId, req.params.ref, json, (req.currentUser && req.currentUser.login_id) || null]);
+    res.json({ ok: true });
+  } catch (err) { return fail(res, err, 'PUT /api/workpapers/:ref/agent-review:'); }
+});
+
 app.post('/api/workpapers/:ref/tm-numbers', async (req, res) => {
   if (!pool) return res.status(503).json({ error: 'No database' });
   const count = Math.max(1, Math.min(5000, Math.floor(Number(req.body && req.body.count) || 1)));
@@ -7193,6 +7219,56 @@ app.get('/api/workpapers/:ref/attribute/:attributeIndex/override-rationales', as
     );
     res.json(rows);
   } catch(err) { return fail(res, err, 'GET /api/workpapers/:ref/attribute/:attributeIndex/override-rationales:'); }
+});
+
+// Review Agent: how reviewers have treated the same attributes in OTHER workpapers of this tenant.
+// (1) exact attribute title match: how often reviewers changed the AI's pass / fail, with recent examples;
+// (2) for attributes with no such history, the closest past override rationales by meaning (pgvector, when available).
+app.post('/api/agent/past-overrides', async (req, res) => {
+  if (!pool) return res.json({ by: {}, similar: {} });
+  try {
+    const ref = String((req.body && req.body.ref) || '');
+    const attrs = Array.isArray(req.body && req.body.attributes) ? req.body.attributes.slice(0, 80) : [];
+    const key = t => String(t || '').trim().toLowerCase();
+    const titles = [...new Set(attrs.map(a => key(a && a.title)).filter(Boolean))];
+    const by = {}, similar = {};
+    if (titles.length) {
+      const titleExpr = `lower(trim((w.test_attributes -> r.attribute_index) ->> 'title'))`;
+      const base = `FROM attribute_sample_results r JOIN workpapers w ON w.tenant_id=r.tenant_id AND w.ref=r.workpaper_ref
+                    WHERE r.tenant_id=$1 AND r.workpaper_ref<>$2 AND w.archived IS NOT TRUE AND ${titleExpr} = ANY($3::text[])`;
+      const cnt = await pool.query(
+        `SELECT ${titleExpr} AS t,
+           count(*) FILTER (WHERE r.ai_result='pass') AS pass_n,
+           count(*) FILTER (WHERE r.ai_result='pass' AND r.override_result IS NOT NULL AND r.override_result<>r.ai_result) AS pass_ch,
+           count(*) FILTER (WHERE r.ai_result='fail') AS fail_n,
+           count(*) FILTER (WHERE r.ai_result='fail' AND r.override_result IS NOT NULL AND r.override_result<>r.ai_result) AS fail_ch
+         ${base} GROUP BY 1`, [req.currentTenantId, ref, titles]);
+      cnt.rows.forEach(r => { by[r.t] = { passN: +r.pass_n, passChanged: +r.pass_ch, failN: +r.fail_n, failChanged: +r.fail_ch, examples: [] }; });
+      const ex = await pool.query(
+        `SELECT ${titleExpr} AS t, w.audit_name, r.ai_result, r.ai_note, r.override_result, r.override_note, r.override_rationale
+         ${base} AND r.override_result IS NOT NULL AND r.ai_result IS NOT NULL AND r.override_result<>r.ai_result
+         ORDER BY (r.override_rationale IS NOT NULL AND r.override_rationale<>'') DESC, r.overridden_at DESC NULLS LAST LIMIT 600`,
+        [req.currentTenantId, ref, titles]);
+      const clip = (s, n) => String(s || '').replace(/\s+/g, ' ').trim().slice(0, n);
+      ex.rows.forEach(r => { const o = by[r.t]; if (o && o.examples.length < 4) o.examples.push({ workpaper: clip(r.audit_name, 60), aiSaid: r.ai_result, reviewerSaid: r.override_result, aiNote: clip(r.ai_note, 140), reviewerNote: clip(r.override_note, 160), reviewerWhy: clip(r.override_rationale, 200) }); });
+    }
+    // meaning-based fallback for attributes with no history under the same title (at most 8 embedding calls)
+    if (PGVECTOR_AVAILABLE) {
+      const todo = attrs.filter(a => a && a.title && !by[key(a.title)]).slice(0, 8);
+      for (const a of todo) {
+        try {
+          const emb = await _embedText(String(a.text || a.title).slice(0, 1500), 'query'); if (!emb) continue;
+          const { rows } = await pool.query(
+            `SELECT old_result, new_result, rationale_text, embedding <=> $3::vector AS dist FROM override_rationale_embeddings
+             WHERE tenant_id=$1 AND workpaper_ref<>$2 ORDER BY embedding <=> $3::vector LIMIT 3`,
+            [req.currentTenantId, ref, `[${emb.join(',')}]`]);
+          const keep = rows.filter(r => Number(r.dist) <= 0.45).map(r => ({ aiSaid: r.old_result, reviewerSaid: r.new_result, reviewerWhy: String(r.rationale_text || '').slice(0, 220), distance: Math.round(Number(r.dist) * 100) / 100 }));
+          if (keep.length) similar[key(a.title)] = keep;
+        } catch (e) { console.warn('[AgentPast] similarity lookup failed:', e.message); }
+      }
+    }
+    res.json({ by, similar });
+  } catch (err) { return fail(res, err, 'POST /api/agent/past-overrides:'); }
 });
 
 app.get('/api/workpapers', async (req, res) => {

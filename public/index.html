@@ -4135,6 +4135,9 @@ to the facility name.  If not found return an empty cell</textarea>
             <button id="testwork-review-notes-btn" onclick="openReviewNotesGrid()" title="List every review note on this Testwork Grid" class="btn-s" style="font-size:10px;padding:2px 8px;white-space:nowrap;flex-shrink:0">
               <i class="ti ti-message-circle" style="font-size:11px"></i> Review notes summary
             </button>
+            <button id="testwork-agent-btn" onclick="openAgentReview()" title="Review Agent: close calls, misclassified items and repeated themes" class="btn-s" style="font-size:10px;padding:2px 8px;white-space:nowrap;flex-shrink:0">
+              <i class="ti ti-sparkles" style="font-size:11px"></i> Agent review
+            </button>
           </div>
           <div class="sect-body" style="padding:0;overflow-x:auto">
             <div style="padding:4px 12px 2px;font-size:10px;color:var(--text-tertiary);opacity:0.75">Double click on a testwork cell to review or modify the pass/fail value or tick mark explanation. &lt;ctrl&gt; click to select multiple cells at once and then enter to mass modify the pass/fail value.</div>
@@ -13572,6 +13575,15 @@ function _openBulkResultModal() {
   let stagedUnlinks = new Set(); // existing items the selected cells will be unlinked from when OK is pressed (every selected cell)
   const _hasExc = c => stagedLinks.length > 0 || (stagedUnlinks.size ? _itemsForCell(ref, c.ai, c.fi).some(e => !stagedUnlinks.has(e)) : c.hasExc);
   let failMode = 'all', failName = null, failDesc = null, failExisting = null; // failExisting: index of an existing item to attach the Fail cells to // what to do about Fail cells that have no linked item
+  { // opened by the Review Agent with a proposal: start from its result, explanation and item (the person still presses OK)
+    const _pf = window._bulkPrefill; window._bulkPrefill = null;
+    if (_pf) {
+      if (_pf.result) chosen = _pf.result;
+      explText = _pf.expl || ''; rationale = _pf.rationale || '';
+      if (_pf.linkIdx != null) stagedLinks = [_pf.linkIdx];
+      else if (_pf.itemName) { failMode = 'all'; failName = _pf.itemName; failDesc = _pf.itemDesc || ''; }
+    }
+  }
 
   const overlay = document.createElement('div');
   overlay.className = 'bulk-result-overlay';
@@ -14556,6 +14568,7 @@ function _rqRenderBar(ref) {
       </span>
       ${_rqReviewerMenu(ref)}
       <button type="button" onclick="openReviewNotesGrid()" title="List every review note on this Testwork Grid" style="font-size:10.5px;padding:2px 10px;border-radius:8px;cursor:pointer;font-family:inherit;border:0.5px solid var(--border-strong,#cbd5e1);background:transparent;color:var(--text-secondary);margin-right:10px">Review notes summary</button>
+      <button type="button" onclick="openAgentReview()" title="Review Agent: close calls, misclassified items and repeated themes" style="font-size:10.5px;padding:2px 10px;border-radius:8px;cursor:pointer;font-family:inherit;border:0.5px solid #c4b5fd;background:transparent;color:#6d28d9;margin-right:10px">Agent review</button>
       ${_rq.mode !== 'items' && curCell ? `<button type="button" class="btn-s" onclick="_rqMarkCur(false)" title="Mark this cell reviewed, or undo it (Space bar does the same)" style="margin-left:auto;font-size:10.5px;font-weight:600;padding:2px 10px;cursor:pointer;border:1px solid #1e3a8a;${curCell.inf.mine ? 'color:#1e3a8a;background:#eff6ff' : 'color:#fff;background:#1e3a8a'}">${curCell.inf.mine ? '✓ Reviewed by you (click to undo)' : 'Mark reviewed'}</button>` : ''}
     </div>
   </div>`;
@@ -17817,6 +17830,400 @@ async function _fetchAiWithRetry(url, init) {
     await new Promise(res => setTimeout(res, attempt * 4000));
   }
   return last;
+}
+
+// ═══ Review Agent ═══════════════════════════════════════════════════════════════════════════════════════════════════
+// A second reviewer for the Testwork Grid. It never changes a result: it finds (1) cells whose result could have gone the
+// other way, (2) exceptions/findings that look misclassified, and (3) repeated themes worth a mass update, and proposes.
+// Pass 1 (triage) is plain code. Pass 2 (skeptical review) asks the AI about each candidate cell, with the cited page text.
+// Pass 3 (themes) groups repeated failures inside this workpaper and asks the AI whether they really are one pattern.
+const _agStore = {};   // ref -> { findings, dismissed, runs, loaded }
+const _agRun = {};     // ref -> { running, cancel, phase, done, total, msg, calls, tokIn, tokOut }
+const _agSet = { themeMin: 3, maxCands: 40 };
+let _agTab = 'close';
+const _agEnc = encodeURIComponent;
+
+async function _agLoad(ref) {
+  if (_agStore[ref] && _agStore[ref].loaded) return _agStore[ref];
+  const st = _agStore[ref] = { findings: [], dismissed: {}, runs: [], loaded: false };
+  try {
+    const r = await fetch('/api/workpapers/' + _agEnc(ref) + '/agent-review');
+    if (r.ok) { const j = await r.json(), d = (j && j.data) || {}; st.findings = d.findings || []; st.dismissed = d.dismissed || {}; st.runs = d.runs || []; }
+  } catch (e) { console.warn('[Agent] could not load saved review:', e.message); }
+  st.loaded = true; return st;
+}
+// What reviewers did with the same attributes in this tenant's OTHER workpapers (loaded once per run).
+const _agPast = {};
+const _agKey = t => String(t || '').trim().toLowerCase();
+async function _agLoadPast(ref) {
+  const store = _agPast[ref] = { by: {}, similar: {}, ok: false }, at = wpTestAttributes[ref] || [];
+  if (!at.length) return store;
+  try {
+    const r = await fetch('/api/agent/past-overrides', { method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ ref, attributes: at.map(a => ({ title: a.title || '', text: [a.title, a.desc, a.successCriteria, a.failureCriteria].filter(Boolean).join(' ') })) }) });
+    if (r.ok) { const j = await r.json(); store.by = j.by || {}; store.similar = j.similar || {}; store.ok = true; }
+  } catch (e) { console.warn('[Agent] could not load history from other workpapers:', e.message); }
+  return store;
+}
+const _agSaveT = {};
+function _agSaveSoon(ref) { clearTimeout(_agSaveT[ref]); _agSaveT[ref] = setTimeout(() => _agSave(ref), 700); }
+async function _agSave(ref) {
+  const st = _agStore[ref]; if (!st) return;
+  try {
+    await fetch('/api/workpapers/' + _agEnc(ref) + '/agent-review', { method: 'PUT', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ data: { findings: st.findings.slice(-600), dismissed: st.dismissed, runs: st.runs.slice(-5) } }) });
+  } catch (e) { console.warn('[Agent] could not save review:', e.message); }
+}
+function _agHash(s) { let h = 5381; s = String(s); for (let i = 0; i < s.length; i++) h = ((h << 5) + h + s.charCodeAt(i)) | 0; return (h >>> 0).toString(36); }
+const _agClip = (s, n) => { s = String(s == null ? '' : s).replace(/\s+/g, ' ').trim(); return s.length > n ? s.slice(0, n - 1) + '…' : s; };
+
+// One record per graded cell: what the grid shows plus what the AI said about how sure it was.
+function _agCells(ref) {
+  const lists = _cellListsFor(ref), attrs = lists.attrs, raw = _wpAnalysisResults[ref] || [], idx = _buildCellItemIndex(ref), cells = [];
+  raw.forEach((fr, fi) => (fr.results || []).forEach(r => {
+    const ai = attrs.findIndex(a => a.title === r.title); if (ai < 0) return;
+    const ov = _findOverrideFor(ref, ai, fi), m0 = (r.marks || [])[0] || {}, a = attrs[ai];
+    const ovr = ov && ov.override_result ? ov.override_result : '';
+    const result = ovr || r.result; if (result !== 'pass' && result !== 'fail') return;
+    const failNotes = (r.marks || []).filter(m => m && m.result === 'fail' && m.note).map(m => m.note);
+    const allNotes = (r.marks || []).filter(m => m && m.note).map(m => m.note);
+    const mk = (r.marks || []).find(m => m && m.sourceFile) || {};
+    cells.push({ ref, ai, fi, key: ai + ':' + fi, attr: a, attrRef: a.attrRef || a.num || String(ai + 1), attrTitle: a.title, sampleNo: fi + 1,
+      sample: fr.sampleDesc || ('Sample ' + (fi + 1)), result, aiResult: r.result, overridden: !!ovr, ovFrom: ovr && ovr !== r.result ? r.result : '', ovNote: (ov && ov.override_note) || '', ovWhy: (ov && ov.override_rationale) || '',
+      note: (failNotes.length ? failNotes : allNotes).join('; '), notes: allNotes, cf: Number(m0.cf) || 0, cl: m0.cl || '', rs: m0.rs || '',
+      hist: ((_agPast[ref] || {}).by || {})[_agKey(a.title)] || null, similar: ((_agPast[ref] || {}).similar || {})[_agKey(a.title)] || null, src: mk.sourceFile || '', page: Number(mk.page) || 1, linked: (idx.get(ai + ':' + fi) || []).map(e => ({ ref: e.ref || '', type: e.type || 'exception', name: e.name || '', desc: e.desc || '', item: e })),
+      uid: (a.uid || 'a' + ai) + '|' + ((lists.rows[fi] && lists.rows[fi].uid) || 's' + fi) });
+  }));
+  return cells;
+}
+
+// ── Pass 1: triage ──
+const _AG_HEDGE = /\b(appears?|approximately|approx\.?|likely|unclear|not (?:clearly|explicit\w*|specific\w*|legible)|could not (?:locate|confirm|verify|find|determine)|unable to (?:locate|confirm|verify|determine)|partial(?:ly)?|incomplete|ambiguous|borderline|marginal|barely|just (?:within|under|over)|limited|insufficient)\b/i;
+const _AG_DEV = /\b(deviat\w*|late|missing|discrepan\w*|mismatch\w*|variance|exceed\w*|however|although|except\w*|minor|immaterial|waive\w*|compensat\w*|mitigat\w*)\b/i;
+const _AG_MITIGATE = /\b(compensat\w*|mitigat\w*|immaterial|minor|acceptable|waive\w*|corrected|remediat\w*|subsequent(?:ly)?)\b/i;
+function _agNums(text) {
+  const out = []; String(text || '').replace(/(-?\d[\d,]*\.?\d*)\s*(%|percent|business days?|days?|hours?|cases?|months?)?/gi, (m, n, u) => {
+    const v = parseFloat(n.replace(/,/g, '')); if (!isFinite(v)) return m;
+    out.push({ v: Math.abs(v), u: (u || '').toLowerCase().replace(/percent/, '%').replace(/s$/, '').replace(/^business /, '') }); return m;
+  });
+  return out;
+}
+function _agSignals(c) {
+  const sig = []; let score = 0; const add = (code, label, w) => { sig.push({ code, label }); score += w; };
+  if (c.cf && c.cf <= 2) add('lowconf', 'AI confidence ' + c.cf + '/5', 3); else if (c.cf === 3) add('lowconf', 'AI confidence 3/5 (a judgment call)', 2);
+  if (c.cl) add('close', 'AI noted: ' + _agClip(c.cl, 90), 2);
+  const crit = [c.attr.desc, c.attr.additionalInfo, c.attr.successCriteria, c.attr.failureCriteria].join(' ');
+  const tNums = _agNums(crit).filter(n => n.u), vNums = _agNums(c.note + ' ' + c.rs).filter(n => n.u);
+  let near = null;
+  tNums.forEach(t => vNums.forEach(v => { if (!near && v.u === t.u && t.v > 0 && Math.abs(v.v - t.v) / t.v <= 0.2) near = { v, t }; }));
+  if (near) add('near', 'Value ' + near.v.v + (near.v.u || '') + ' is close to the ' + near.t.v + (near.t.u || '') + ' threshold', 3);
+  const txt = c.note + ' ' + c.rs;
+  if (c.result === 'pass' && _AG_HEDGE.test(txt)) add('hedge', 'Hedged wording on a pass', 1.5);
+  if (c.result === 'pass' && c.notes.length && _AG_DEV.test(c.notes.join(' '))) add('dev', 'Pass note describes a deviation', 1.5);
+  if (c.result === 'fail' && _AG_MITIGATE.test(txt)) add('mitigated', 'Fail note mentions a mitigating factor', 2.5);
+  if (c.hist) { // reviewers' track record on this attribute elsewhere, on the side the AI took here
+    const side = (c.aiResult === 'pass' || c.aiResult === 'fail') ? c.aiResult : c.result, n = c.hist[side + 'N'] || 0, ch = c.hist[side + 'Changed'] || 0;
+    if (ch >= 2 && n >= 4 && ch / n >= 0.2) add('history', 'Reviewers changed ' + ch + ' of ' + n + ' AI ' + (side === 'pass' ? 'passes' : 'fails') + ' on this attribute in other workpapers', 2);
+  }
+  const types = c.linked.map(l => l.type);
+  if (c.result === 'fail' && c.linked.length && !types.includes('exception')) add('class', 'Failed but linked only to ' + [...new Set(types)].join('/'), 3);
+  if (c.result === 'pass' && types.includes('exception')) add('class', 'Passed but linked to an exception', 3);
+  return { sig, score };
+}
+function _agTriage(ref, cells, st) {
+  const out = [];
+  cells.forEach(c => {
+    const { sig, score } = _agSignals(c); c.sig = sig; c.score = score;
+    if (score < 2) return;
+    out.push(c);
+  });
+  out.sort((a, b) => b.score - a.score);
+  return out.slice(0, _agSet.maxCands);
+}
+
+// ── Page text (to give the AI the cited page, and to check its quotes) ──
+const _agPdfCache = {};
+async function _agPageText(ref, srcName, page) {
+  if (!srcName) return '';
+  const key = ref + '|' + srcName; let doc = _agPdfCache[key];
+  if (doc === undefined) {
+    doc = null;
+    try {
+      const ent = ((inMemoryFiles[ref] || {}).sample || []).find(e => e.name === srcName); let bytes = null;
+      if (ent && ent.file && ent.file.arrayBuffer) bytes = await ent.file.arrayBuffer();
+      else if (ent && ent.fileId) { const r = await fetch('/api/sample-files/' + _agEnc(ref) + '/' + ent.fileId + '/download'); if (r.ok) bytes = await r.arrayBuffer(); }
+      if (bytes) { const lib = await loadPDFJS(); doc = await lib.getDocument({ data: new Uint8Array(bytes) }).promise; }
+    } catch (e) { doc = null; }
+    _agPdfCache[key] = doc;
+  }
+  if (!doc) return '';
+  try { const pg = await doc.getPage(Math.min(Math.max(1, page | 0), doc.numPages)), tc = await pg.getTextContent(); return tc.items.map(i => i.str).join(' ').replace(/\s+/g, ' ').trim(); } catch (e) { return ''; }
+}
+const _agNorm = s => String(s || '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
+
+// ── Pass 2: skeptical second review of one cell ──
+const _AG_SYS = `You are a skeptical senior audit reviewer doing a SECOND review of one test result produced by an AI assistant. Do not simply agree. First build the strongest honest case that the OPPOSITE result is right, then judge whether the original result holds.
+Rules: use only the evidence provided; never invent facts; a quote must be copied verbatim from the page text provided (leave it empty if none supports your point); if no page text is provided, judge from the notes alone and lower your certainty. If "otherWorkpapers" is supplied, it shows how reviewers treated this same attribute elsewhere in the firm (how often they changed the AI's pass or fail, plus examples); treat it as a prior that makes you look harder, never as proof for this sample. If "pastReviewerChanges" is supplied, those are cells on this same attribute where a human reviewer changed the AI's result: treat them as how this firm's reviewers read the criteria and weigh them, without copying them blindly.
+Generic definitions: an Exception is a failure to meet the attribute's criteria; a Finding is a reportable observation that is not itself a failure of the criteria; a Recommendation is a suggested improvement.
+Return ONLY minified JSON: {"verdict":"holds"|"close_call"|"likely_wrong","flip":"pass_to_fail"|"fail_to_pass"|"none","risk":<1-5, how likely the result should be the other way>,"pivotal":"<=160 chars: the single judgment that decides this result","quote":"<=220 chars, verbatim from the page text or empty","suggestResult":"pass"|"fail"|"","suggestExplanation":"<=140 chars tick mark explanation if the result should change, else empty","why":"<=240 chars","classification":{"ok":true|false,"shouldBe":"exception"|"finding"|"recommendation"|"","why":"<=160 chars"}} — include "classification" only when linked items are supplied.`;
+async function _agDeep(ref, c, run) {
+  const pageText = c.src ? await _agPageText(ref, c.src, c.page) : '';
+  const payload = {
+    attribute: { ref: c.attrRef, title: c.attrTitle, description: _agClip(c.attr.desc, 500), additional: _agClip(c.attr.additionalInfo, 400), passCriteria: _agClip(c.attr.successCriteria, 500), failCriteria: _agClip(c.attr.failureCriteria, 500) },
+    sample: c.sample, currentResult: c.result, aiResult: c.aiResult, reviewerOverrode: c.overridden ? { from: c.ovFrom, note: _agClip(c.ovNote, 200), why: _agClip(c.ovWhy, 200) } : null,
+    tickMarkNotes: c.notes.map(n => _agClip(n, 200)), aiReasoning: _agClip(c.rs, 700), aiConfidence: c.cf || null, aiCloseCallNote: c.cl || null,
+    whyFlagged: c.sig.map(s => s.label), citedPage: c.page, citedFile: c.src || null,
+    pageText: pageText ? _agClip(pageText, 7000) : '(page text not available)',
+    pastReviewerChanges: (() => { const p = (run.cells || []).filter(x => x.ai === c.ai && x.key !== c.key && x.overridden && x.ovFrom).slice(0, 3).map(x => ({ sample: _agClip(x.sample, 40), aiSaid: x.ovFrom, reviewerSaid: x.result, aiNote: _agClip(x.note, 120), reviewerNote: _agClip(x.ovNote, 160), reviewerWhy: _agClip(x.ovWhy, 160) })); return p.length ? p : undefined; })(),
+    otherWorkpapers: (c.hist || c.similar) ? { aiPassesChangedByReviewers: c.hist ? c.hist.passChanged + ' of ' + c.hist.passN : undefined, aiFailsChangedByReviewers: c.hist ? c.hist.failChanged + ' of ' + c.hist.failN : undefined, examples: c.hist ? c.hist.examples : undefined, similarAttributeRationales: c.hist ? undefined : c.similar } : undefined,
+    linkedItems: c.linked.length ? c.linked.map(l => ({ ref: l.ref, type: l.type, name: _agClip(l.name, 80), description: _agClip(l.desc, 200) })) : undefined,
+  };
+  const res = await _callAI([{ role: 'user', content: JSON.stringify(payload) }], 800, _AG_SYS);
+  run.calls++; if (res && res.usage) { run.tokIn += res.usage.input_tokens || 0; run.tokOut += res.usage.output_tokens || 0; }
+  const text = ((res && res.content) || []).filter(b => b.type === 'text').map(b => b.text).join('\n');
+  const j = _sdParseExtractionJSON(text); if (!j) throw new Error('unreadable response');
+  return { j, pageText };
+}
+
+// ── Pass 3: themes ──
+const _AG_STOP = new Set('the a an of and or to in on for with by at is are was were be been this that these those it its as from not no any all per than then there their has have had which when while but'.split(' '));
+function _agTokens(s) { return new Set(String(s || '').toLowerCase().replace(/[0-9][0-9,.\-/%]*/g, ' ').replace(/[^a-z\s]/g, ' ').split(/\s+/).filter(w => w.length > 2 && !_AG_STOP.has(w))); }
+function _agJac(a, b) { if (!a.size || !b.size) return 0; let i = 0; a.forEach(x => { if (b.has(x)) i++; }); return i / (a.size + b.size - i); }
+function _agThemeGroups(cells, N) {
+  const fails = cells.filter(c => c.result === 'fail'), groups = [], seen = new Set();
+  const push = (basis, members, attrKey, extra) => { const keys = members.map(m => m.key).sort(); const id = basis + '|' + keys.join(','); if (seen.has(id)) return; seen.add(id); groups.push(Object.assign({ basis, members, attrKey }, extra || {})); };
+  // by wording (any attribute)
+  const tok = fails.map(c => _agTokens(c.note)), par = fails.map((_, i) => i);
+  const find = i => par[i] === i ? i : (par[i] = find(par[i]));
+  for (let i = 0; i < fails.length; i++) for (let j = i + 1; j < fails.length; j++) if (_agJac(tok[i], tok[j]) >= 0.45) par[find(i)] = find(j);
+  const comp = {}; fails.forEach((c, i) => (comp[find(i)] = comp[find(i)] || []).push(c));
+  const covered = [];
+  Object.values(comp).forEach(m => { if (m.length >= N) { push('wording', m, null); covered.push(new Set(m.map(x => x.key))); } });
+  // by attribute
+  const byA = {}; fails.forEach(c => (byA[c.ai] = byA[c.ai] || []).push(c));
+  Object.values(byA).forEach(m => {
+    if (m.length < N) return;
+    const keys = new Set(m.map(x => x.key));
+    if (covered.some(cv => [...keys].filter(k => cv.has(k)).length >= 0.8 * keys.size)) return;
+    push('attribute', m, m[0].ai);
+  });
+  // a reviewer changed the AI the same way on this attribute several times
+  const byO = {};
+  cells.filter(c => c.overridden && c.ovFrom).forEach(c => (byO[c.ai + '>' + c.ovFrom + '>' + c.result] = byO[c.ai + '>' + c.ovFrom + '>' + c.result] || []).push(c));
+  Object.values(byO).forEach(m => {
+    if (m.length < N) return;
+    const ai = m[0].ai, from = m[0].ovFrom, to = m[0].result;
+    const addIn = cells.filter(c => c.ai === ai && !c.overridden && c.result === from);
+    push('override', m, ai, { from, to, addIn });
+  });
+  return groups.sort((a, b) => b.members.length - a.members.length).slice(0, 12);
+}
+const _AG_THEME_SYS = `You are a senior audit reviewer looking for a REPEATED PATTERN across test results in one workpaper, to decide whether one mass update is justified.
+You get member cells (and, sometimes, extra "addIn" cells that might also belong). Decide honestly whether the members really share one pattern; exclude cells that differ in a way that matters (different cause, different evidence), and say which addIn cells genuinely belong.
+Propose: a short theme title, one tick mark explanation that is true for every included cell, the result (pass or fail) the included cells should carry, and how to report it (link to an EXISTING item by its ref, or a NEW one with name and description).
+Return ONLY minified JSON: {"consistent":true|false,"title":"<=70 chars","include":["ai:fi",...],"exclude":[{"key":"ai:fi","why":"<=100 chars"}],"addIn":["ai:fi",...],"explanation":"<=160 chars","result":"pass"|"fail"|"","item":{"type":"exception"|"finding"|"recommendation","existingRef":"<ref or empty>","name":"<=70 chars","desc":"<=240 chars"},"why":"<=240 chars","confidence":<1-5>}`;
+async function _agThemeReview(ref, g, items, run) {
+  const memb = g.members.map(c => ({ key: c.key, attr: c.attrRef + ' ' + _agClip(c.attrTitle, 50), sample: _agClip(c.sample, 40), result: c.result, note: _agClip(c.note, 140), reasoning: _agClip(c.rs, 160), linked: c.linked.map(l => l.ref + ' (' + l.type + ')') }));
+  const payload = { basis: g.basis === 'override' ? 'a reviewer changed the AI result from ' + g.from + ' to ' + g.to + ' on these cells' : g.basis === 'attribute' ? 'same attribute failed repeatedly' : 'failure notes are worded alike',
+    attributeCriteria: g.attrKey != null ? { title: g.members[0].attrTitle, pass: _agClip(g.members[0].attr.successCriteria, 400), fail: _agClip(g.members[0].attr.failureCriteria, 400) } : undefined,
+    members: memb, addIn: (g.addIn || []).slice(0, 25).map(c => ({ key: c.key, sample: _agClip(c.sample, 40), result: c.result, note: _agClip(c.note, 120), reasoning: _agClip(c.rs, 140) })),
+    existingItems: items.slice(0, 40).map(e => ({ ref: e.ref, type: e.type || 'exception', name: _agClip(e.name, 60), desc: _agClip(e.desc, 100) })) };
+  const res = await _callAI([{ role: 'user', content: JSON.stringify(payload) }], 900, _AG_THEME_SYS);
+  run.calls++; if (res && res.usage) { run.tokIn += res.usage.input_tokens || 0; run.tokOut += res.usage.output_tokens || 0; }
+  const text = ((res && res.content) || []).filter(b => b.type === 'text').map(b => b.text).join('\n');
+  const j = _sdParseExtractionJSON(text); if (!j) throw new Error('unreadable response'); return j;
+}
+
+// ── The run ──
+async function _agStart(ref) {
+  if (_agRun[ref] && _agRun[ref].running) return;
+  const run = _agRun[ref] = { running: true, cancel: false, phase: 'Reading the grid', done: 0, total: 0, msg: '', calls: 0, tokIn: 0, tokOut: 0, started: Date.now() };
+  _agRender();
+  try {
+    const st = await _agLoad(ref);
+    run.phase = 'Reading past reviews'; _agRender(); await _agLoadPast(ref);
+    try { await _tmAssign(ref); } catch (e) {}
+    const cells = _agCells(ref); run.cells = cells;
+    if (!cells.length) { run.msg = 'There are no graded cells to review yet. Run Analyze first.'; return; }
+    const keep = st.findings.filter(f => f.status !== 'open'), doneFp = new Set(keep.map(f => f.fp)), fresh = [];
+    const dismissed = fp => !!st.dismissed[fp] || doneFp.has(fp);
+    run.phase = 'Triage'; _agRender();
+    const cands = _agTriage(ref, cells, st);
+    run.phase = 'Second review of ' + cands.length + ' cell' + (cands.length === 1 ? '' : 's'); run.total = cands.length; _agRender();
+    const deepByKey = {};
+    let next = 0, errors = 0;
+    const worker = async () => {
+      while (!run.cancel) {
+        const i = next++; if (i >= cands.length) return; const c = cands[i];
+        try {
+          const { j, pageText } = await _agDeep(ref, c, run); deepByKey[c.key] = j;
+          const quote = String(j.quote || '').trim(), quoteOk = quote ? _agNorm(pageText).includes(_agNorm(quote)) : null;
+          const base = { id: 'f' + Date.now().toString(36) + i, status: 'open', createdAt: new Date().toISOString(), key: c.key, ai: c.ai, fi: c.fi, attrRef: c.attrRef, attrTitle: c.attrTitle, sample: c.sample, sampleNo: c.sampleNo, result: c.result, signals: c.sig.map(s => s.label) };
+          const sugg = (j.suggestResult === 'pass' || j.suggestResult === 'fail') && j.suggestResult !== c.result ? j.suggestResult : '';
+          if (j.verdict && j.verdict !== 'holds') {
+            const fp = 'close|' + c.uid + '|' + c.result + '|' + _agHash(c.note + c.rs);
+            if (!dismissed(fp)) fresh.push(Object.assign({}, base, { fp, kind: 'close', verdict: j.verdict, flip: j.flip || 'none', risk: Math.max(1, Math.min(5, Number(j.risk) || 3)), pivotal: _agClip(j.pivotal, 200), quote: quote ? _agClip(quote, 240) : '', quotePage: c.page, quoteOk, suggestResult: sugg, suggestExplanation: _agClip(j.suggestExplanation, 200), why: _agClip(j.why, 300) }));
+          }
+          if (j.classification && j.classification.ok === false && j.classification.shouldBe) {
+            const fp = 'class|' + c.uid + '|' + c.linked.map(l => l.ref + l.type).join(',') + '|' + j.classification.shouldBe;
+            if (!dismissed(fp)) fresh.push(Object.assign({}, base, { fp, kind: 'class', shouldBe: j.classification.shouldBe, linked: c.linked.map(l => ({ ref: l.ref, type: l.type, name: _agClip(l.name, 70) })), why: _agClip(j.classification.why, 240), risk: 3 }));
+          }
+        } catch (e) { errors++; console.warn('[Agent] review of', c.key, 'failed:', e.message); }
+        run.done++; _agRender();
+      }
+    };
+    await Promise.all([worker(), worker(), worker()]);
+    if (!run.cancel) {
+      run.phase = 'Looking for repeated themes'; run.done = 0; _agRender();
+      const groups = _agThemeGroups(cells, _agSet.themeMin); run.total = groups.length;
+      const items = wpExceptions[ref] || [];
+      for (const g of groups) {
+        if (run.cancel) break;
+        try {
+          const j = await _agThemeReview(ref, g, items, run);
+          const memberKeys = new Set(g.members.map(c => c.key)), inc = (Array.isArray(j.include) ? j.include : []).filter(k => memberKeys.has(k));
+          const addKeys = (Array.isArray(j.addIn) ? j.addIn : []).filter(k => (g.addIn || []).some(c => c.key === k));
+          const all = [...new Set([...inc, ...addKeys])];
+          if (j.consistent !== false && inc.length >= _agSet.themeMin) {
+            const fp = 'theme|' + g.basis + '|' + all.slice().sort().join(',');
+            if (!dismissed(fp)) {
+              const it = j.item || {}, ex = items.find(e => e.ref && e.ref === it.existingRef);
+              fresh.push({ id: 'f' + Date.now().toString(36) + 't' + fresh.length, status: 'open', createdAt: new Date().toISOString(), fp, kind: 'theme', basis: g.basis, risk: Math.max(1, Math.min(5, Number(j.confidence) || 3)),
+                title: _agClip(j.title, 90), members: all, cells: all.map(k => { const c = cells.find(x => x.key === k); return c ? { key: k, ai: c.ai, fi: c.fi, label: c.attrRef + '·S' + c.sampleNo, result: c.result, note: _agClip(c.note, 90), added: !inc.includes(k) } : null; }).filter(Boolean),
+                exclude: (Array.isArray(j.exclude) ? j.exclude : []).slice(0, 12).map(x => ({ key: x.key, why: _agClip(x.why, 120) })), explanation: _agClip(j.explanation, 200), result: (j.result === 'pass' || j.result === 'fail') ? j.result : '',
+                item: { type: it.type || 'exception', existingRef: ex ? ex.ref : '', name: _agClip(it.name, 90), desc: _agClip(it.desc, 280) }, why: _agClip(j.why, 300), from: g.from || '', to: g.to || '' });
+            }
+          }
+        } catch (e) { errors++; console.warn('[Agent] theme review failed:', e.message); }
+        run.done++; _agRender();
+      }
+    }
+    st.findings = keep.concat(fresh);
+    st.runs.push({ at: new Date().toISOString(), cells: cells.length, candidates: cands.length, found: fresh.length, calls: run.calls, tokIn: run.tokIn, tokOut: run.tokOut, errors, cancelled: !!run.cancel });
+    run.msg = (run.cancel ? 'Stopped. ' : '') + fresh.length + ' new item' + (fresh.length === 1 ? '' : 's') + ' from ' + cells.length + ' cells (' + cands.length + ' looked at closely, ' + run.calls + ' AI calls' + (errors ? ', ' + errors + ' could not be read' : '') + ').';
+    _agSaveSoon(ref);
+  } catch (e) { console.error('[Agent] run failed:', e); run.msg = 'The review could not finish: ' + e.message; }
+  finally { run.running = false; run.phase = ''; _agRender(); }
+}
+function _agCancel(ref) { if (_agRun[ref]) { _agRun[ref].cancel = true; _agRun[ref].msg = 'Stopping…'; _agRender(); } }
+
+
+// ── Backtest: would triage have flagged the cells a reviewer later changed? (free: no AI calls, nothing stored) ──
+const _agBt = {};
+function _agBacktest(ref) {
+  const cells = _agCells(ref), rows = cells.map(c => {
+    const aiRes = (c.aiResult === 'pass' || c.aiResult === 'fail') ? c.aiResult : c.result;
+    const s = _agSignals(Object.assign({}, c, { result: aiRes }));
+    // classification signals read the final linked items, which a reviewer may have shaped, so they are left out of the score
+    const sig = s.sig.filter(x => x.code !== 'class'), score = s.score - 3 * (s.sig.length - sig.length);
+    return { c, sig, score, changed: !!(c.overridden && (c.ovFrom === 'pass' || c.ovFrom === 'fail')) };
+  });
+  const changed = rows.filter(r => r.changed), flagged = rows.filter(r => r.score >= 2), caught = flagged.filter(r => r.changed);
+  const top = rows.slice().sort((a, b) => b.score - a.score).slice(0, _agSet.maxCands), topCaught = top.filter(r => r.changed && r.score >= 2).length;
+  const bySig = {}; rows.forEach(r => r.sig.forEach(x => { const o = bySig[x.code] = bySig[x.code] || { n: 0, ch: 0 }; o.n++; if (r.changed) o.ch++; }));
+  return { total: rows.length, changed: changed.length, flagged: flagged.length, caught: caught.length, topN: _agSet.maxCands, topCaught, bySig,
+    missed: changed.filter(r => r.score < 2).slice(0, 8).map(r => ({ key: r.c.key, ai: r.c.ai, fi: r.c.fi, label: r.c.attrRef + '·S' + r.c.sampleNo, note: _agClip(r.c.note, 100) })),
+    hasConf: cells.some(c => c.cf) };
+}
+async function _agBtRun(ref) { await _agLoadPast(ref); _agBt[ref] = _agBacktest(ref); _agRender(); }
+function _agBtHtml(ref, b) {
+  const pct = (a, n) => n ? Math.round(100 * a / n) + '%' : '–', nm = { lowconf: 'Low AI confidence', close: 'AI close-call note', near: 'Near a threshold', hedge: 'Hedged pass', dev: 'Pass note shows a deviation', mitigated: 'Mitigated fail', history: 'Changed on this attribute elsewhere' };
+  let h = `<div style="margin-top:9px;padding:8px 10px;border-radius:8px;background:#f5f3ff;font-size:11px;line-height:1.5"><b>Backtest against reviewer changes</b> (free, no AI calls)<br>`;
+  if (!b.changed) return h + `None of the ${b.total} graded cells have been changed by a reviewer yet, so there is nothing to score against.</div>`;
+  h += `${b.changed} of ${b.total} cells were changed by a reviewer. Triage would have flagged <b>${b.caught}</b> of them (${pct(b.caught, b.changed)}), among ${b.flagged} cells flagged in all (${pct(b.caught, b.flagged)} of flags were later changed). Within your cap of ${b.topN}, it keeps ${b.topCaught}.`;
+  const sg = Object.keys(b.bySig).filter(k => nm[k]).map(k => `${nm[k]}: ${b.bySig[k].ch} of ${b.bySig[k].n} changed`);
+  if (sg.length) h += `<div style="color:var(--text-secondary);margin-top:4px">${sg.map(_agEsc).join(' · ')}</div>`;
+  if (b.missed.length) h += `<div style="margin-top:4px">Missed: ${b.missed.map(m => `<a href="#" title="${_agEsc(m.note)}" onclick="_agGoto('${_agEsc(ref)}',${m.ai},${m.fi});return false" style="color:#4c1d95">${_agEsc(m.label)}</a>`).join(', ')}</div>`;
+  if (!b.hasConf) h += `<div style="color:var(--text-tertiary);margin-top:4px">This workpaper was analyzed before confidence was captured, so only wording and threshold signals were scored. Re-run Analyze for the full picture.</div>`;
+  return h + `</div>`;
+}
+
+// ── Panel ──
+function _agCurRef() { return (typeof _rq !== 'undefined' && _rq.ref && _ws && _ws.on) ? _rq.ref : getWPRef(); }
+async function openAgentReview() {
+  const ref = _agCurRef(); if (!ref) return;
+  let d = document.getElementById('ag-drawer');
+  if (!d) {
+    d = document.createElement('div'); d.id = 'ag-drawer';
+    d.style.cssText = 'position:fixed;top:0;right:0;bottom:0;width:min(460px,96vw);z-index:10020;background:var(--bg-primary,#fff);border-left:1px solid rgba(0,0,0,0.18);box-shadow:-8px 0 24px rgba(0,0,0,0.14);display:flex;flex-direction:column;font-family:inherit';
+    document.body.appendChild(d);
+  }
+  d.dataset.ref = ref; await _agLoad(ref); _agRender();
+}
+function _agClose() { const d = document.getElementById('ag-drawer'); if (d) d.remove(); }
+function _agGoto(ref, ai, fi) {
+  try {
+    if (typeof _ws !== 'undefined' && _ws.on) { _wsSelectCell(ai, fi, false); return; }
+    _selectedGridCell = { ref, attributeIndex: ai, sampleRowIndex: fi };
+    try { _refreshGridSelectionHighlight(); } catch (e) {}
+    const el = _gridCellEl(ref, ai, fi);
+    if (el) { el.scrollIntoView({ block: 'center', inline: 'center' }); const o = el.style.outline; el.style.outline = '3px solid #7c3aed'; setTimeout(() => { el.style.outline = o; }, 1800); }
+  } catch (e) { console.warn('[Agent] could not go to cell:', e.message); }
+}
+function _agDismiss(ref, id) {
+  const st = _agStore[ref]; if (!st) return; const f = st.findings.find(x => x.id === id); if (!f) return;
+  const why = prompt('Dismiss this item. Why? (optional, kept with the dismissal)', ''); if (why === null) return;
+  f.status = 'dismissed'; f.dismissedAt = new Date().toISOString(); f.dismissedWhy = why;
+  try { f.dismissedBy = _admCurrentUserName(); } catch (e) {}
+  st.dismissed[f.fp] = { at: f.dismissedAt, by: f.dismissedBy || '', why }; _agSaveSoon(ref); _agRender();
+}
+function _agReopen(ref, id) { const st = _agStore[ref]; const f = st && st.findings.find(x => x.id === id); if (!f) return; f.status = 'open'; delete st.dismissed[f.fp]; _agSaveSoon(ref); _agRender(); }
+function _agMassUpdate(ref, id) {
+  const st = _agStore[ref]; const f = st && st.findings.find(x => x.id === id); if (!f) return;
+  const keys = (f.cells || []).map(c => c.key);
+  if (!keys.length) return;
+  window._bulkPrefill = { result: f.result || '', expl: f.explanation || '', rationale: 'Review Agent: ' + (f.title || 'repeated pattern'), linkIdx: (() => { if (!f.item || !f.item.existingRef) return null; const i = (wpExceptions[ref] || []).findIndex(e => e.ref === f.item.existingRef); return i >= 0 ? i : null; })(), itemName: f.item && !f.item.existingRef ? f.item.name : '', itemDesc: f.item && !f.item.existingRef ? f.item.desc : '' };
+  _gmSet(ref, keys); _openBulkResultModal();
+}
+const _agEsc = s => (typeof escHtml === 'function' ? escHtml(String(s == null ? '' : s)) : String(s == null ? '' : s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c])));
+function _agRender() {
+  const d = document.getElementById('ag-drawer'); if (!d) return;
+  const ref = d.dataset.ref, st = _agStore[ref] || { findings: [], dismissed: {}, runs: [] }, run = _agRun[ref] || {};
+  const open = k => st.findings.filter(f => f.kind === k && f.status === 'open').sort((a, b) => (b.risk || 0) - (a.risk || 0));
+  const counts = { close: open('close').length, class: open('class').length, theme: open('theme').length, dismissed: st.findings.filter(f => f.status === 'dismissed').length };
+  const tabBtn = (k, label) => `<button onclick="_agTab='${k}';_agRender()" style="flex:1;padding:6px 4px;font-size:11px;font-family:inherit;cursor:pointer;border:none;border-bottom:2px solid ${_agTab === k ? '#7c3aed' : 'transparent'};background:transparent;color:${_agTab === k ? '#7c3aed' : 'var(--text-secondary)'};font-weight:${_agTab === k ? 700 : 500}">${label} (${counts[k]})</button>`;
+  const chip = (t, bg, fg) => `<span style="display:inline-block;font-size:10px;padding:1px 7px;border-radius:9px;background:${bg};color:${fg};margin:0 4px 3px 0">${_agEsc(t)}</span>`;
+  const btn = (label, js, strong) => `<button onclick="${js}" style="font-size:10.5px;padding:3px 9px;border-radius:6px;cursor:pointer;font-family:inherit;border:1px solid ${strong ? '#7c3aed' : 'rgba(0,0,0,0.2)'};background:${strong ? '#7c3aed' : 'transparent'};color:${strong ? '#fff' : 'var(--text-secondary)'};margin-right:6px">${label}</button>`;
+  const resWord = r => r === 'fail' ? 'Fail' : r === 'pass' ? 'Pass' : '';
+  const card = f => {
+    const head = f.kind === 'theme'
+      ? `<div style="font-weight:700;font-size:12.5px">${_agEsc(f.title)}</div><div style="font-size:10.5px;color:var(--text-tertiary);margin:2px 0 5px">${f.cells.length} cells · ${f.basis === 'wording' ? 'similar wording' : f.basis === 'attribute' ? 'same attribute' : 'reviewer changed the AI the same way'} · confidence ${f.risk}/5</div>`
+      : `<div style="font-weight:700;font-size:12.5px"><a href="#" onclick="_agGoto('${_agEsc(ref)}',${f.ai},${f.fi});return false" style="color:#4c1d95;text-decoration:none">${_agEsc(f.attrRef)} · S${f.sampleNo}</a> ${_agEsc(_agClip(f.attrTitle, 50))}</div><div style="font-size:10.5px;color:var(--text-tertiary);margin:2px 0 5px">${_agEsc(_agClip(f.sample, 60))} · now ${resWord(f.result)}${f.kind === 'close' ? ' · flip risk ' + f.risk + '/5' : ''}</div>`;
+    let body = '';
+    if (f.kind === 'close') {
+      body += `<div style="font-size:11.5px;margin-bottom:4px"><b>${f.flip === 'pass_to_fail' ? 'Could be a Fail' : f.flip === 'fail_to_pass' ? 'Could be a Pass' : 'Close call'}.</b> ${_agEsc(f.pivotal)}</div>`;
+      if (f.quote) body += `<div style="font-size:11px;color:var(--text-secondary);border-left:3px solid #c4b5fd;padding-left:7px;margin:4px 0">“${_agEsc(f.quote)}” <span style="color:var(--text-tertiary)">p.${f.quotePage}${f.quoteOk === true ? ' · found on the page' : f.quoteOk === false ? ' · <b style="color:#b45309">not found on the page, check it</b>' : ''}</span></div>`;
+      if (f.suggestResult) body += `<div style="font-size:11.5px;margin:4px 0"><b>Suggested:</b> ${resWord(f.suggestResult)}${f.suggestExplanation ? ' — ' + _agEsc(f.suggestExplanation) : ''}</div>`;
+      body += `<div style="font-size:11px;color:var(--text-secondary);margin-bottom:5px">${_agEsc(f.why)}</div>`;
+      body += (f.signals || []).map(s => chip(s, '#f3f4f6', '#4b5563')).join('');
+    } else if (f.kind === 'class') {
+      body += `<div style="font-size:11.5px;margin-bottom:4px">Linked as ${(f.linked || []).map(l => _agEsc((l.ref || '?') + ' ' + l.type)).join(', ')} — reads more like a <b>${_agEsc(f.shouldBe)}</b>.</div><div style="font-size:11px;color:var(--text-secondary);margin-bottom:5px">${_agEsc(f.why)}</div>`;
+    } else {
+      body += `<div style="font-size:11.5px;margin-bottom:4px">${(f.cells || []).map(c => `<a href="#" onclick="_agGoto('${_agEsc(ref)}',${c.ai},${c.fi});return false" title="${_agEsc(c.note)}" style="display:inline-block;margin:0 4px 3px 0;padding:1px 6px;border-radius:9px;background:${c.added ? '#fef3c7' : '#ede9fe'};color:#4c1d95;text-decoration:none;font-size:10.5px">${_agEsc(c.label)}${c.added ? ' +' : ''}</a>`).join('')}</div>`;
+      if (f.cells.some(c => c.added)) body += `<div style="font-size:10.5px;color:var(--text-tertiary);margin-bottom:4px">“+” = not failed/changed yet, but the agent thinks it belongs.</div>`;
+      body += `<div style="font-size:11.5px;margin-bottom:3px"><b>Proposed:</b> ${f.result ? resWord(f.result) + ' — ' : ''}${_agEsc(f.explanation)}</div>`;
+      if (f.item && (f.item.existingRef || f.item.name)) body += `<div style="font-size:11px;color:var(--text-secondary);margin-bottom:3px">${f.item.existingRef ? 'Link to existing <b>' + _agEsc(f.item.existingRef) + '</b>' : 'New ' + _agEsc(f.item.type) + ': <b>' + _agEsc(f.item.name) + '</b> — ' + _agEsc(f.item.desc)}</div>`;
+      if ((f.exclude || []).length) body += `<div style="font-size:10.5px;color:var(--text-tertiary);margin-bottom:3px">Left out: ${f.exclude.map(x => _agEsc(x.key + ' (' + x.why + ')')).join('; ')}</div>`;
+      body += `<div style="font-size:11px;color:var(--text-secondary);margin-bottom:5px">${_agEsc(f.why)}</div>`;
+    }
+    const acts = f.status === 'dismissed'
+      ? `<div style="font-size:10.5px;color:var(--text-tertiary);margin-bottom:5px">Dismissed${f.dismissedBy ? ' by ' + _agEsc(f.dismissedBy) : ''}${f.dismissedWhy ? ': ' + _agEsc(f.dismissedWhy) : ''}</div>${btn('Reopen', `_agReopen('${_agEsc(ref)}','${f.id}')`)}`
+      : (f.kind === 'theme' ? btn('Review mass update', `_agMassUpdate('${_agEsc(ref)}','${f.id}')`, true) : btn('Go to cell', `_agGoto('${_agEsc(ref)}',${f.ai},${f.fi})`, true)) + btn('Dismiss', `_agDismiss('${_agEsc(ref)}','${f.id}')`);
+    return `<div style="border:1px solid rgba(0,0,0,0.12);border-radius:8px;padding:9px 11px;margin-bottom:9px">${head}${body}<div>${acts}</div></div>`;
+  };
+  const list = _agTab === 'dismissed' ? st.findings.filter(f => f.status === 'dismissed') : open(_agTab);
+  const empty = run.running ? '' : (st.runs.length ? 'Nothing in this list.' : 'No review has been run on this workpaper yet. Press Run review.');
+  const last = st.runs[st.runs.length - 1];
+  d.innerHTML = `<div style="padding:11px 14px;border-bottom:1px solid rgba(0,0,0,0.12);display:flex;align-items:center;gap:8px"><b style="font-size:13.5px;flex:1">Review Agent</b><button onclick="_agClose()" title="Close" style="border:none;background:transparent;font-size:18px;cursor:pointer;color:var(--text-secondary)">×</button></div>
+  <div style="padding:9px 14px;border-bottom:1px solid rgba(0,0,0,0.08)">
+    <div style="font-size:11px;color:var(--text-secondary);margin-bottom:7px;line-height:1.45">A second reviewer for this Testwork Grid. It looks for results that could have gone the other way, exceptions and findings that look misclassified, and repeated failures worth one mass update. It never changes anything itself.</div>
+    <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">${run.running ? btn('Stop', `_agCancel('${_agEsc(ref)}')`) : btn('Run review', `_agStart('${_agEsc(ref)}')`, true) + btn('Backtest', `_agBtRun('${_agEsc(ref)}')`)}
+      <label style="font-size:10.5px;color:var(--text-tertiary)">Theme at <input type="number" min="2" max="20" value="${_agSet.themeMin}" onchange="_agSet.themeMin=Math.max(2,Math.min(20,+this.value||3))" style="width:38px;font-size:10.5px"> or more cells</label>
+      <label style="font-size:10.5px;color:var(--text-tertiary)">Look closely at up to <input type="number" min="5" max="150" value="${_agSet.maxCands}" onchange="_agSet.maxCands=Math.max(5,Math.min(150,+this.value||40))" style="width:42px;font-size:10.5px"> cells</label></div>
+    <div style="font-size:11px;color:var(--text-secondary);margin-top:7px">${run.running ? '<b>' + _agEsc(run.phase) + '</b>' + (run.total ? ' — ' + run.done + ' of ' + run.total : '') + '<div style="height:4px;background:#e5e7eb;border-radius:2px;margin-top:4px"><div style="height:4px;border-radius:2px;background:#7c3aed;width:' + (run.total ? Math.round(100 * run.done / run.total) : 5) + '%"></div></div>' : _agEsc(run.msg || (last ? 'Last run ' + new Date(last.at).toLocaleString() + ': ' + last.found + ' new item(s) from ' + last.cells + ' cells.' : ''))}</div>${_agBt[ref] ? _agBtHtml(ref, _agBt[ref]) : ''}
+  </div>
+  <div style="display:flex;border-bottom:1px solid rgba(0,0,0,0.12)">${tabBtn('close', 'Close calls')}${tabBtn('class', 'Classification')}${tabBtn('theme', 'Themes')}${tabBtn('dismissed', 'Dismissed')}</div>
+  <div style="flex:1;overflow-y:auto;padding:11px 14px">${list.map(card).join('') || `<div style="font-size:11.5px;color:var(--text-tertiary)">${empty}</div>`}</div>`;
 }
 
 // ── Tick mark numbers (TM1, TM2, ...) ──────────────────────────────────────────────────────────────────────────────
@@ -36903,6 +37310,9 @@ For each mark also include:
 For each attribute also include:
 - "reasoning": your own explanation of how you reached this conclusion for THIS attribute — what you looked for, what you found (or didn't), and why that supports the mark(s) you gave it. Write this as your own account of the evaluation process, not a restatement of the note. A few sentences is fine; there's no strict length cap, but stay focused on this one attribute's reasoning specifically.
 
+- "conf": an integer 1-5 for how clear-cut THIS attribute's result is (5 = unambiguous; 3 = a genuine judgment call; 1 = could easily be the opposite result).
+- "close": only when "conf" is 3 or lower — at most 120 characters naming the decisive factor and the reading of the evidence that would flip the result. Use "" when the result is clear.
+
 Two more, separate, TOP-LEVEL arrays — siblings of "results", not nested inside any one attribute — for observations
 that are not themselves a pass/fail judgment on one attribute:
 - "findings": a genuine minor deviation you noticed (see the rule above) that does not rise to a formal exception.
@@ -36919,7 +37329,7 @@ omitted (or left as 1 and 0) when "sourceFile" is itself empty, since there's no
 array should ever duplicate something already fully captured by a mark's own pass/fail — these are for the
 genuinely separate observations described above.
 
-Format: {"results":[{"title":"<exact attribute title as provided>","marks":[{"result":"pass"|"fail","note":"<one concise sentence, max 80 chars>","sourceFile":"<exact document title, or \"\" if genuinely not found in any document>","page":1,"section":"<section heading or empty>","paragraph":2}],"reasoning":"<your explanation of how you evaluated this attribute>"}],"findings":[{"attributeTitle":"<exact title or \"\">","note":"<description>","sourceFile":"<exact document title or \"\">","page":1,"paragraph":2}],"recommendations":[{"attributeTitle":"<exact title or \"\">","note":"<description>","sourceFile":"<exact document title or \"\">","page":1,"paragraph":2}]}`;
+Format: {"results":[{"title":"<exact attribute title as provided>","marks":[{"result":"pass"|"fail","note":"<one concise sentence, max 80 chars>","sourceFile":"<exact document title, or \"\" if genuinely not found in any document>","page":1,"section":"<section heading or empty>","paragraph":2}],"reasoning":"<your explanation of how you evaluated this attribute>","conf":4,"close":"<decisive factor and the alternative reading, or empty>"}],"findings":[{"attributeTitle":"<exact title or \"\">","note":"<description>","sourceFile":"<exact document title or \"\">","page":1,"paragraph":2}],"recommendations":[{"attributeTitle":"<exact title or \"\">","note":"<description>","sourceFile":"<exact document title or \"\">","page":1,"paragraph":2}]}`;
 
   // Builds the row-specific portion of the prompt: a human-readable
   // description of exactly which sample this pass is testing, built from
@@ -37272,6 +37682,11 @@ Format: {"results":[{"title":"<exact attribute title as provided>","marks":[{"re
         r.page       = rep.page || 1;
         r.section    = rep.section || '';
         r.paragraph  = rep.paragraph || 0;
+        // How sure the AI was, and what decided it, travel with the cell's first tick mark (saved with the marks).
+        try {
+          const c0 = r.marks[0], cf = Math.round(Number(r.conf));
+          if (c0) { if (cf >= 1 && cf <= 5) c0.cf = cf; if (r.close) c0.cl = String(r.close).slice(0, 160); if (r.reasoning) c0.rs = String(r.reasoning).slice(0, 700); }
+        } catch (e) {}
       });
 
       if (!parsed.results?.length) throw new Error('No results in response');
@@ -39231,7 +39646,10 @@ function _annWhyNot(ref) {
   const f = _annFailAt['x|' + ref];
   if (f && Date.now() - f < 60000) return ' (the automatic update failed' + (_annFailMsg['x|' + ref] ? ': ' + _annFailMsg['x|' + ref] : '') + '; it will retry)';
   if (E && E.busy) return ' (updating now…)';
-  return ' (checking…)';
+  if (Date.now() - (_annOpenedAt[ref] || 0) < 10500) return ' (checking…)';
+  const wait = []; if (!_annFpLoaded[ref]) wait.push('saved file state'); if (!_annFilesLoaded[ref]) wait.push('attached files'); if (!(_wpAnalysisResults[ref] || []).length) wait.push('the grid results'); if (!Array.isArray(_attrSampleResultsCache[ref])) wait.push('reviewer changes');
+  if (wait.length) return ' (not updated yet: still waiting for ' + wait.join(', ') + ' to load. Press "update it" or reload the page)';
+  return ' (not updated yet. Press "update it")';
 }
 // The workpaper can change in many places, so re-check every few seconds while a tracked file exists.
 setInterval(() => { try { if (document.hidden || typeof getWPRef !== 'function') return; const r = getWPRef(); if (r) { if (_xlsxExportState[r]) _xlsxStaleRefresh(r); _annKick(r); } } catch (e) {} }, 5000);
@@ -39841,15 +40259,18 @@ async function _annRegenNow(ref) {
   E.busy = true;
   try {
     for (const src of _annStaleJobs(ref, false)) await _annRegenSource(ref, src);
-    if (_xlsxExportState[ref] && _xlsxIsStale(ref)) await _xlsxAutoRegen(ref);
+    if (_xlsxExportState[ref] && _xlsxIsStale(ref)) await _xlsxAutoRegen(ref, true);
   } finally { E.busy = false; E.sig = ''; refreshFileList(ref, 'sample'); refreshFileList(ref, 'workpaper'); _xlsxStaleRefresh(ref); }
 }
 // The results workbook is replaced in place (same file name) so its released versions line up.
-async function _xlsxAutoRegen(ref) {
+async function _xlsxAutoRegen(ref, recreate) {
   const st = _xlsxExportState[ref]; if (!st) return;
   const entry = (inMemoryFiles[ref] && inMemoryFiles[ref].workpaper || []).find(f => f.name === st.fileName);
-  if (!entry) return;
-  entry._regen = true; refreshFileList(ref, 'workpaper');
+  if (!entry && !recreate) { // the file this workpaper was last exported to is not attached any more: say so instead of waiting forever
+    _annFailAt['x|' + ref] = Date.now(); _annFailMsg['x|' + ref] = 'the results file "' + st.fileName + '" is no longer attached. Press "update it" to create it again'; _xlsxStaleRefresh(ref); return;
+  }
+  ensureFileStore(ref);
+  if (entry) entry._regen = true; refreshFileList(ref, 'workpaper');
   window._xlsxAuto = true; window._xlsxAutoName = st.fileName;
   try { await _exportAnalysisGridXlsx(ref, true); _annFailAt['x|' + ref] = 0; }
   catch (e) { console.error('[AutoUpdate] could not rebuild the results workbook:', e.message); _annFailAt['x|' + ref] = Date.now(); _annFailMsg['x|' + ref] = e.message; }
