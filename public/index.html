@@ -18226,6 +18226,37 @@ function _agRender() {
   <div style="flex:1;overflow-y:auto;padding:11px 14px">${list.map(card).join('') || `<div style="font-size:11.5px;color:var(--text-tertiary)">${empty}</div>`}</div>`;
 }
 
+// ── Hang tracer ──────────────────────────────────────────────────────────────────────────────────────────────────────
+// When the page freezes the console is lost with the tab. This keeps a short trail of which steps started and finished in
+// localStorage; the next time the app loads it says which step never finished.
+(function () {
+  const KEY = 'wfTrace', MAX = 60;
+  function read() { try { return JSON.parse(localStorage.getItem(KEY) || '[]'); } catch (e) { return []; } }
+  function put(arr) { try { localStorage.setItem(KEY, JSON.stringify(arr.slice(-MAX))); } catch (e) {} }
+  let buf = read(); window._wfTraceLog = buf;
+  function t(tag, name) { buf.push([Date.now(), tag, name]); if (buf.length > MAX) buf.shift(); put(buf); }
+  window._wfTrace = t;
+  // What was running when the last session stopped?
+  try {
+    const open = []; read().forEach(e => { if (e[1] === '>') open.push(e); else { for (let i = open.length - 1; i >= 0; i--) if (open[i][2] === e[2]) { open.splice(i, 1); break; } } });
+    if (open.length) {
+      const msg = 'The last session stopped while these steps were still running: ' + open.map(e => e[2]).join(' > ') + ' (started ' + new Date(open[0][0]).toLocaleTimeString() + ')';
+      console.warn('[Trace] ' + msg); window._wfLastHang = msg;
+      window.addEventListener('load', () => setTimeout(() => { try { _wfInfoToast(msg); } catch (e) {} }, 2500));
+    }
+  } catch (e) {}
+  buf = []; put(buf); window._wfTraceLog = buf;
+  window.addEventListener('load', () => {
+    ['_rqStart', '_wsOpen', '_wsRender', '_rqEnter', '_rqRenderBar', '_rqApplyToGrid', '_rqMarkCurrent', '_rqReviewParts', '_rqEntries', '_wsPdf', '_wsHead', '_openAttrResultsModal', '_renderCellNotesSection',
+      '_rvTickLayerMarks', '_rvRenderTickLayer', '_tmAssign', '_annKick', '_annRun', '_annRegenSource', '_xlsxAutoRegen', '_xlsxStaleRefresh', '_xlsxContentFingerprint', '_effectiveWpResultsAll',
+      '_buildCellItemIndex', '_rqUpdateFloat', '_wsBroadcastGoto', 'renderAnalysisResultsGrid', '_rqAfterGridRender', '_rqDockSoon', '_loadAttrSampleResults'].forEach(n => {
+      const o = window[n]; if (typeof o !== 'function' || o._wfTraced) return;
+      const w = function () { t('>', n); try { return o.apply(this, arguments); } finally { t('<', n); } };
+      w._wfTraced = true; window[n] = w;
+    });
+  });
+})();
+
 // ── Tick mark numbers (TM1, TM2, ...) ──────────────────────────────────────────────────────────────────────────────
 // Each tick mark carries a number (m.tm) handed out by the server per workpaper: never reused, unique across the whole
 // workpaper. It is shown ahead of the explanation but is not part of the explanation text, so it cannot be edited.
