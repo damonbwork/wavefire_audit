@@ -14574,7 +14574,7 @@ function _rqRenderBar(ref) {
       ${_rq.mode !== 'items' && curCell ? `<button type="button" class="btn-s" onclick="_rqMarkCur(false)" title="Mark this cell reviewed, or undo it (Space bar does the same)" style="margin-left:auto;font-size:10.5px;font-weight:600;padding:2px 10px;cursor:pointer;border:1px solid #1e3a8a;${curCell.inf.mine ? 'color:#1e3a8a;background:#eff6ff' : 'color:#fff;background:#1e3a8a'}">${curCell.inf.mine ? '✓ Reviewed by you (click to undo)' : 'Mark reviewed'}</button>` : ''}
     </div>
   </div>`;
-  const nr = document.getElementById('rq-ws-notes-recap'); if (nr) nr.innerHTML = _rqReviewParts(ref).notes;
+  const nr = document.getElementById('rq-ws-notes-recap'); if (nr) nr.innerHTML = _wsNotesRecap(ref);
 }
 function _rqToggle(g, v) {
   if (g === 'order') _rq.order = v;
@@ -15092,10 +15092,12 @@ document.addEventListener('keydown', _rqKey2, true);
 ══════════════════════════════════════ */
 const _ws = { on: false, autoOpen: true, mode: 'float', win: null, chan: null, key: null, cell: null, fromViewer: false, ph: {}, t: null, timer: null, savedPos: null };
 window._wsEmbedTarget = null;
+function _wsNotesRecap(ref) { return _rqReviewParts(ref).notes.replace(/^<b>Review Notes:<\/b>\s*/, ''); }
 // One header style for the two lower panes of the workspace (Modify Result, Review Notes). Neutral grey with a coloured top edge
 // so the two boxes read as separate. No blue: blue with a border is kept for the cell(s) the user has selected.
 function _wsPaneHead(title, accent) {
-  return `<div class="ws-pane-head" style="display:flex;align-items:center;gap:8px;padding:7px 14px;background:var(--bg-secondary);border-top:3px solid ${accent};border-bottom:1px solid var(--border);flex-shrink:0;font-size:12.5px;font-weight:700;color:var(--text-primary);letter-spacing:.2px">${escHtml(title)}</div>`;
+  const icon = title === 'Review Notes' ? 'ti-notes' : 'ti-edit';
+  return `<div class="ws-pane-head" style="display:flex;align-items:center;gap:9px;padding:9px 14px;background:${accent};color:#fff;border-bottom:3px solid rgba(0,0,0,0.28);box-shadow:inset 0 1px 0 rgba(255,255,255,0.25);flex-shrink:0"><i class="ti ${icon}" style="font-size:17px;opacity:.95"></i><span style="font-size:14px;font-weight:700;letter-spacing:.3px">${escHtml(title)}</span></div>`;
 }
 const _WS_ACC_CELL = '#0f766e', _WS_ACC_NOTES = '#7e22ce';
 // Called by the cell window and the mass update window as they are built: inside the workspace they fill the pane.
@@ -15244,7 +15246,7 @@ function _wsRender(force) {
     if (cell) {
       const rinf = _rqInfo(ref, cell.ai, cell.fi), mine = rinf.mine, others = rinf.reviewers.filter(r => r.by !== _rqMeKey());
       let head = _wsPaneHead('Review Notes', _WS_ACC_NOTES), bar = '';
-      notesEl.innerHTML = head + `<div id="rq-ws-notes-recap" style="font-size:11px;color:var(--text-secondary);margin:0 0 8px;padding:8px 14px 0">${_rqReviewParts(ref).notes}</div>` + bar + '<div id="rq-ws-notes-body" style="flex:1 1 auto;min-height:0;overflow-x:hidden;overflow-y:auto;padding:0 6px 28px 14px"></div>';
+      notesEl.innerHTML = head + `<div id="rq-ws-notes-recap" style="font-size:11px;color:var(--text-secondary);margin:0 0 8px;padding:8px 14px 0">${_wsNotesRecap(ref)}</div>` + bar + '<div id="rq-ws-notes-body" style="flex:1 1 auto;min-height:0;overflow-x:hidden;overflow-y:auto;padding:0 6px 28px 14px"></div>';
       _renderCellNotesSection(ref, cell.ai, cell.fi, notesEl.querySelector('#rq-ws-notes-body'), (() => { const o = { onChange: _rqNotesChanged, highlightFirst: true, highlightId: _rq.curNote || null }; o.onSelect = id => { o.highlightId = id; _rq.curNote = id; }; return o; })());
     } else if (_gridMulti.keys.size > 1) {
       notesEl.innerHTML = _wsPaneHead('Review Notes', _WS_ACC_NOTES) + `<div style="padding:12px 14px;font-size:12px;color:var(--text-secondary)">${_gridMulti.keys.size} cells are selected. Review notes show for a single cell; press Enter for the mass update.</div>`;
