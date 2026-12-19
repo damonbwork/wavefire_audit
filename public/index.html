@@ -15097,9 +15097,11 @@ function _wsNotesRecap(ref) { return _rqReviewParts(ref).notes.replace(/^<b>Revi
 // so the two boxes read as separate. No blue: blue with a border is kept for the cell(s) the user has selected.
 function _wsPaneHead(title, accent) {
   const icon = title === 'Review Notes' ? 'ti-notes' : 'ti-edit';
-  return `<div class="ws-pane-head" style="display:flex;align-items:center;gap:9px;padding:9px 14px;background:${accent};color:#fff;border-bottom:3px solid rgba(0,0,0,0.28);box-shadow:inset 0 1px 0 rgba(255,255,255,0.25);flex-shrink:0"><i class="ti ${icon}" style="font-size:17px;opacity:.95"></i><span style="font-size:14px;font-weight:700;letter-spacing:.3px">${escHtml(title)}</span></div>`;
+  // A slanted "tab" in the pane's own green sits on a darker hatched band: the band is the same colour as the separator bars, so the bars and headers read as one piece.
+  return `<div class="ws-pane-head" style="display:flex;align-items:stretch;background:${_WS_SEP};background-image:${_WS_HATCH};border-bottom:2px solid #8fb0d1;flex-shrink:0"><div style="display:flex;align-items:center;gap:9px;padding:9px 38px 9px 14px;background:${accent};color:#fff;clip-path:polygon(0 0,100% 0,calc(100% - 20px) 100%,0 100%)"><i class="ti ${icon}" style="font-size:17px;opacity:.95"></i><span style="font-size:14px;font-weight:700;letter-spacing:.3px">${escHtml(title)}</span></div></div>`;
 }
-const _WS_ACC_CELL = '#0f766e', _WS_ACC_NOTES = '#7e22ce';
+const _WS_SEP = '#2e5278', _WS_HATCH = 'repeating-linear-gradient(135deg,rgba(255,255,255,0.07) 0 6px,transparent 6px 12px)';
+const _WS_ACC_CELL = '#4a76a2', _WS_ACC_NOTES = '#5b86b1'; // slightly lighter than the PDF reviewer's header (#38628C)
 // Called by the cell window and the mass update window as they are built: inside the workspace they fill the pane.
 function _wsEmbed(overlay, modal) {
   const t = window._wsEmbedTarget; if (!t) return false;
@@ -15113,13 +15115,13 @@ function _wsEnsure() {
   let el = _wsEl('rq-ws'); if (el) return el;
   el = document.createElement('div'); el.id = 'rq-ws';
   el.style.cssText = 'position:fixed;inset:0;z-index:8500;background:var(--bg-secondary);display:none;flex-direction:column';
-  el.innerHTML = `<div id="rq-ws-head" style="display:flex;align-items:center;gap:10px;padding:6px 12px;background:#166534;border-bottom:3px solid #4ade80;color:#fff;font-size:12.5px;flex-shrink:0"></div>
+  el.innerHTML = `<div id="rq-ws-head" style="display:flex;align-items:center;gap:10px;padding:6px 12px;background:var(--wf-navy,#38628C);border-bottom:3px solid #8fb0d1;color:#fff;font-size:12.5px;flex-shrink:0"></div>
     <div id="rq-ws-barhost" style="flex-shrink:0"></div>
     <div id="rq-ws-grid" style="flex:0 0 auto;max-height:46%;min-height:110px;overflow:auto;background:var(--bg-primary)"></div>
-    <div id="rq-ws-sep" title="Drag to resize" style="height:10px;cursor:row-resize;background:#cbd5e1;border-top:1px solid #94a3b8;border-bottom:1px solid #94a3b8;flex-shrink:0"></div>
+    <div id="rq-ws-sep" title="Drag to resize" style="height:10px;cursor:row-resize;background:#2e5278;background-image:repeating-linear-gradient(135deg,rgba(255,255,255,0.07) 0 6px,transparent 6px 12px);border-top:1px solid #8fb0d1;border-bottom:1px solid #8fb0d1;flex-shrink:0"></div>
     <div id="rq-ws-split" style="flex:1;min-height:0;display:grid;grid-template-columns:minmax(0,1fr) 10px minmax(0,1fr);grid-template-rows:minmax(0,1fr)">
       <div id="rq-ws-cell" style="min-height:0;overflow:auto;background:var(--bg-primary);min-width:0;display:flex;flex-direction:column"></div>
-      <div id="rq-ws-vsep" style="background:#cbd5e1;border-left:1px solid #94a3b8;border-right:1px solid #94a3b8"></div>
+      <div id="rq-ws-vsep" style="background:#2e5278;background-image:repeating-linear-gradient(135deg,rgba(255,255,255,0.07) 0 6px,transparent 6px 12px);border-left:1px solid #8fb0d1;border-right:1px solid #8fb0d1"></div>
       <div id="rq-ws-notes" style="display:flex;flex-direction:column;overflow:hidden;background:var(--bg-primary);min-width:0;min-height:0;padding:0"></div>
     </div>`;
   if (!document.getElementById('rq-ws-sb-css')) { const st = document.createElement('style'); st.id = 'rq-ws-sb-css'; st.textContent = '#rq-ws-notes-body::-webkit-scrollbar{width:14px}#rq-ws-notes-body::-webkit-scrollbar-track{background:#eef2f7;border-left:1px solid #d5dce6}#rq-ws-notes-body::-webkit-scrollbar-thumb{background:#94a3b8;border-radius:7px;border:3px solid #eef2f7}#rq-ws-notes-body::-webkit-scrollbar-thumb:hover{background:#64748b}'; document.head.appendChild(st); }
@@ -15135,9 +15137,9 @@ function _wsEnsure() {
 function _wsHead() {
   const h = _wsEl('rq-ws-head'); if (!h) return;
   const w = (typeof WORKPAPERS !== 'undefined' && WORKPAPERS.find(x => x.ref === _rq.ref)) || {};
-  const b = (on) => `border:0.5px solid rgba(255,255,255,0.45);background:${on ? '#fff' : 'transparent'};color:${on ? '#166534' : '#fff'};border-radius:6px;padding:2px 10px;font-size:11.5px;cursor:pointer;font-family:inherit`;
+  const b = (on) => `border:0.5px solid rgba(255,255,255,0.45);background:${on ? '#fff' : 'transparent'};color:${on ? '#38628C' : '#fff'};border-radius:6px;padding:2px 10px;font-size:11.5px;cursor:pointer;font-family:inherit`;
   const second = _ws.mode === 'second';
-  h.innerHTML = `<b style="font-weight:600">Review workspace</b><span style="opacity:.8">${escHtml((w.ref || _rq.ref || '') + (w.name ? ' — ' + w.name : ''))}</span>
+  h.innerHTML = `<b style="font-weight:600">${escHtml(w.ref || _rq.ref || '')}</b>
     ${second ? `<span style="margin-left:auto;display:inline-flex;align-items:center;gap:8px"><span style="opacity:.85">PDF reviewer: on the second screen</span>
       <button type="button" style="${b(false)}" onclick="_wsFocusSecond()" title="Bring the reviewer window to the front">Bring window forward</button>
       <button type="button" style="${b(false)}" onclick="_wsSetMode('float')" title="Close the second window and float the reviewer over this workspace">Return to floating</button></span>` : ''}`;
