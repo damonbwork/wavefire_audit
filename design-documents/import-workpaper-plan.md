@@ -1,0 +1,139 @@
+# Design: Import workpaper — guided, section-by-section import
+
+Status: built (v1). This document describes what the import does and the decisions behind it.
+Everything below is implemented in `public/index.html`; the only server pieces used are the existing
+`import_sessions` routes and the normal workpaper, sample-data, risk and control save routes. No new tables.
+
+## Purpose
+
+Bring a prior-year or non-WaveFire workpaper into an audit as a **draft** WaveFire workpaper through a
+guided question-and-answer session. The agent searches the uploaded files, proposes values, and asks the
+user only what it must. The user confirms or edits every value. The agent never writes anything the user
+has not confirmed.
+
+Both modes (roll-forward, convert) bring in **structure only**: header, test attributes, procedures,
+narrative, controls (and through them risks), and optionally the sample list. They never bring in:
+- findings, exceptions, recommendations
+- tick marks, annotations, review notes, sign-offs
+- prior results or conclusions
+- the original source files (not attached to the new draft)
+- any link back to the prior workpaper (no "rolled from" reference)
+
+Mode changes defaults and wording only, not what is carried.
+
+## Session shell
+
+- Launched from the orange **Import workpaper** button on the "Workpapers" title bar of each audit's list.
+- Its **own full-screen modal**: chat on the left, source panel on the right.
+- **Back-and-forth chat.** The agent posts a request containing its form; the user answers it. The user
+  can scroll the whole history, but only the agent's current request is editable; earlier requests are
+  read-only summaries. The reply box and attach button are active only while the agent waits on the user.
+- **Multiple files** can be attached at any time. Adding files while a request is open re-runs that
+  request's search; values the user already edited are kept.
+- **Non-PDF files are converted to PDF** (same converter as sample-file uploads) for viewing. The PDF
+  copies live in the browser only. The native-text extraction is kept as a search aid, so every file is
+  searched as text and shown as pages. Files that cannot be converted say so and are still searched.
+- The agent **searches all attached files** for every field. Classification (what part of a workpaper
+  each file holds) only decides which files are read first.
+- **Source viewer** (right panel): "View pages" on each file, previous/next page, and every "Found in"
+  note in a form is a link. With a page number it opens that page; without one it finds the page that
+  contains the value; it highlights the matching text when it can.
+- The session is saved continuously in `import_sessions` and resumable. After a resume the PDF copies
+  are gone (files must be attached again to see pages); the confirmed work is not lost.
+- AI calls are **client-orchestrated** through `_callAI` to `/api/ai/analyze`; each call is stateless and
+  built from the section's prompt, the relevant file text, and what was already confirmed. The browser
+  stays open during a section's AI call.
+
+## Prompt model
+
+Every request is a form the user can type into. Each field is one of three kinds:
+
+| Kind | When | What the user sees |
+|------|------|--------------------|
+| **Gap** | Nothing found | Empty field, where it looked, "Not applicable" |
+| **Choose** | Several values found | Candidates as options, each with its source link, plus free entry |
+| **Confirm** | One proposed value | Pre-filled editable field with its source link |
+
+Any value the user types is shown back in the same form before it is saved. "Not applicable" is valid
+for any optional field and for whole sections. Typing a clue in the reply box ("the title is on the cover
+sheet") re-runs the search and posts an updated form; the previous form becomes read-only.
+
+## Sections (in order)
+
+The draft is built one section at a time; each confirmed section is written straight away.
+Sections that do not apply are skipped.
+
+1. **Workpaper information** (creates the draft). Title, type, description, population, sample method
+   and size, date started, plus the reference parts: **year** (defaults to the current year), **workpaper
+   code** and **reference number**. **Dates are proposed from what is found in the uploaded workpaper**, not
+   shifted by a fixed amount. Preparer, reviewers, status and sign-offs are never carried.
+   - **Reference:** `WP-<year>-<code>-<number>` (for example `WP-2026-FIN-021`), shown live under the form.
+   - **Code:** a select of your workpaper categories' codes (for example FIN), with "No code". If the source's
+     own reference contains a known code (for example `WP-2025-FIN-012`), that code is proposed and
+     the choice also sets the workpaper's category. New codes are created in Foundations.
+   - **Number:** suggested as the highest number already used for that year and code, plus one, across the
+     whole tenant; it updates when the year or code changes, until the user edits it. Duplicates are refused.
+   - Saved through the same routine New Workpaper uses.
+2. **Test attributes.** One card per attribute: reference, title, description, success and failure
+   criteria, additional information. Where a description has no reference the agent **suggests one**
+   continuing the source's numbering (1, 2, 3 or 1A, 1B); the card says it is suggested. Rows can be
+   edited, reordered, removed or added; references must be unique. Results and exceptions are ignored.
+3. **Test procedures and narrative.** Two large text boxes copied as written (numbering and line breaks
+   kept). Procedures save to the workpaper's Test Description, the narrative to its Narrative.
+4. **Sample list (conditional).** Only shown when a sample list is found. The user chooses **keep the
+   sample list** or **create without sample data**. If kept, an editable table appears: columns can be
+   ticked off and renamed, rows removed or edited. Columns that look like results (pass/fail, exceptions,
+   notes, tick marks, attribute results) are unticked by default. Saved through the sample-data route
+   (first 100 rows). Sample files (evidence) are never imported.
+5. **Risks.** Each proposed risk is matched to the risk library by id, then by name similarity (enough to
+   propose). A match of 80% or more is preselected; weaker matches must be chosen; the user can also pick
+   any library item, add it as new, or leave it out.
+6. **Controls.** Same matching against the control library, with frequency, type and the risks the
+   source ties each control to. **Several controls can be linked to the one workpaper.** Controls matched
+   to the library are linked to the draft immediately.
+7. **Add to the RCM library (separate step, only if something is new).** Lists the new risks and
+   controls, re-checks the library for look-alikes at that moment, and lets the user edit each one or use
+   an existing item instead. Creates risks first (`RSK-USER-nnn`), then controls (`CTRL-nn`, category
+   Operations, no owners), links new controls to the draft and to their risks, and saves. If a save fails
+   partway, items already created are kept and not created twice on retry. The library is never written
+   without this step.
+
+A workpaper links to **controls**; its risks come through each control's links in the library. That is why
+risks are confirmed before controls but only take effect through the controls.
+
+The import ends with a summary and **Open** / **Close import** buttons. A partly built draft shows in the
+workpaper list as a draft until the session finishes; abandoning an import offers to delete it.
+
+## Data
+
+`import_sessions.state` holds the stage, files, hints, each section's rows and decisions, the pending
+request and the draft's reference. Large source text is in `import_sessions.source`; chat is capped at the
+last 200 messages. The draft's reference is kept in the session state (`workpapers.import_session_id`
+exists but is not written by this version).
+
+## Guardrails
+
+- Nothing is created before the header is confirmed; the library is written only in step 7.
+- Every proposal shows its source; values with no source are labelled as suggested.
+- Prior results, exceptions, findings, notes, tick marks and sign-offs are excluded in every AI prompt
+  and, for the sample list, by the result-column filter.
+- Import sessions are per user; deleting one clears its source text.
+- The file text sent to the AI is treated as untrusted data in every prompt.
+
+## Known limits
+
+- Scanned pages with no text layer are flagged and cannot be searched or read (no OCR).
+- Sample lists are capped at 100 rows; attribute, risk and control lists share one AI response each
+  (6,000 tokens), so very long lists may come back short.
+- New controls are created with default category and no owners, objective or entities; complete them in
+  Foundations.
+- The duplicate-reference check uses the workpapers loaded in the browser; the server saves with insert-or-update on the reference, so a reference created elsewhere after the page loaded could be overwritten (New Workpaper has the same exposure).
+- The PDF copies and the source highlight depend on PDF.js and the PDF converter loading in the browser.
+- Excel-to-PDF can split wide sheets across pages; the native text keeps the search accurate.
+
+## Testing done
+
+Stubbed-AI browser tests cover every section's confirm, edit, validation, go-on and failure paths, the
+mid-section file and clue re-runs, the viewer and its source links, and the library step end to end.
+Not yet done: runs on real prior-year workpapers with the real AI, real Word/Excel conversion, and
+resuming an interrupted import.
