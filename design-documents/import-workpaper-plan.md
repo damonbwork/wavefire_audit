@@ -11,7 +11,7 @@ guided question-and-answer session. The agent searches the uploaded files, propo
 user only what it must. The user confirms or edits every value. The agent never writes anything the user
 has not confirmed.
 
-Both modes (roll-forward, convert) bring in **structure only**: header, test attributes, procedures,
+Both modes (roll-forward, convert) bring in **structure only**: header, test attributes, test description,
 narrative, controls (and through them risks), and optionally the sample list. They never bring in:
 - findings, exceptions, recommendations
 - tick marks, annotations, review notes, sign-offs
@@ -78,8 +78,9 @@ Sections that do not apply are skipped.
    criteria, additional information. Where a description has no reference the agent **suggests one**
    continuing the source's numbering (1, 2, 3 or 1A, 1B); the card says it is suggested. Rows can be
    edited, reordered, removed or added; references must be unique. Results and exceptions are ignored.
-3. **Test procedures and narrative.** Two large text boxes copied as written (numbering and line breaks
-   kept). Procedures save to the workpaper's Test Description, the narrative to its Narrative.
+3. **Test description and narrative.** Two text boxes copied as written (line breaks kept). The test
+   description is the high-level description of the test (objective, scope, approach); the specific steps
+   are the test attributes and are not put here. It saves to the workpaper's Test Description, the narrative to its Narrative.
 4. **Sample list (conditional).** Only shown when a sample list is found. The user chooses **keep the
    sample list** or **create without sample data**. If kept, an editable table appears: columns can be
    ticked off and renamed, rows removed or edited. Columns that look like results (pass/fail, exceptions,
