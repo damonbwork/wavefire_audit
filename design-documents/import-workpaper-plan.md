@@ -105,6 +105,28 @@ risks are confirmed before controls but only take effect through the controls.
 The import ends with a summary and **Open** / **Close import** buttons. A partly built draft shows in the
 workpaper list as a draft until the session finishes; abandoning an import offers to delete it.
 
+### Source preview
+
+Every "Found in" note is a link. Clicking opens the full page in the side panel. Pointing at it (after a short
+delay) shows a glimpse: the page cropped around the value, with the value marked in yellow, and the file name
+and page number. If the note names no page, the page is found by searching the converted pages for the value.
+Files that could not be converted to PDF show no preview.
+
+### Back
+
+Every section form after the first has a **Back** button next to Confirm. It re-opens the previous section's
+form (a new current form; the old one stays in the history) with the answers already given. When the user
+confirms it again, each later section comes up again with its earlier answers kept; nothing is searched for
+again unless the user types a clue.
+
+- **Workpaper information:** the reference (year, code, number) is fixed once the draft exists; the other
+  fields can be changed and are saved to the same draft. No second workpaper is created.
+- **Test attributes, test description and narrative:** confirming again replaces what was saved.
+- **Sample list:** choosing "Create without sample data" after a list was saved removes the saved list.
+- **Controls:** controls linked by this import are unlinked and linked again from the new answers.
+- **Not available:** on the first form, and on the finished card. Once the
+  library step has added items to the RCM library, the import cannot be rewound past it.
+
 ## Data
 
 `import_sessions.state` holds the stage, files, hints, each section's rows and decisions, the pending

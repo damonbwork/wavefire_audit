@@ -50465,6 +50465,7 @@ function closeImportWorkpaper(force) {
 
 function _impRender() {
   const box = document.getElementById('imp-chat'); if (!box || !_imp) return;
+  _impHidePreview();
   const stick = box.scrollHeight - box.scrollTop - box.clientHeight < 80;
   box.innerHTML = _imp.chat.map((m, i) => {
     const mine = m.role === 'user';
@@ -50551,7 +50552,65 @@ async function _impPageNorm(fid, p) {
 }
 function _impSrcLink(src, hl) {
   if (!src) return '';
-  return `<a href="#" data-imp-src="${escAttr(src)}" data-imp-hl="${escAttr(String(hl || '').slice(0, 300))}" style="color:#1d4ed8;text-decoration:underline;cursor:pointer" title="Show this page">${escHtml(src)}</a>`;
+  return `<a href="#" data-imp-src="${escAttr(src)}" data-imp-hl="${escAttr(String(hl || '').slice(0, 300))}" style="color:#1d4ed8;text-decoration:underline;cursor:pointer" title="Click to open this page. Point at it for a preview.">${escHtml(src)}</a>`;
+}
+// Hover glimpse: pointing at a "Found in" link shows the page, cropped around the value, with the value marked.
+var _impPrevTok = 0, _impPrevTimer = null;
+function _impFindFile(src) {
+  const low = String(src || '').toLowerCase();
+  let f = _imp.files.filter(x => low.includes(x.name.toLowerCase())).sort((a, b) => b.name.length - a.name.length)[0];
+  if (!f) f = _imp.files.find(x => low.includes(x.name.toLowerCase().replace(/\.[^.]+$/, ''))) || (_imp.files.filter(x => _impPdf[x.id]).length === 1 ? _imp.files.find(x => _impPdf[x.id]) : null);
+  return f || null;
+}
+function _impHidePreview() { clearTimeout(_impPrevTimer); _impPrevTok++; const b = document.getElementById('imp-prev'); if (b) b.remove(); }
+async function _impPreview(a) {
+  const tok = ++_impPrevTok; if (!_imp) return;
+  const src = a.dataset.impSrc || '', hl = a.dataset.impHl || '', f = _impFindFile(src);
+  if (!f || !_impPdf[f.id]) return;
+  const old = document.getElementById('imp-prev'); if (old) old.remove();
+  const box = document.createElement('div'); box.id = 'imp-prev';
+  box.style.cssText = 'position:fixed;z-index:100001;width:480px;background:#fff;color:#111;border:1px solid #8db8ea;border-radius:8px;box-shadow:0 6px 24px rgba(0,0,0,.25);overflow:hidden;font-size:11px;pointer-events:none';
+  box.innerHTML = '<div id="imp-prev-h" style="padding:5px 8px;background:#e8f1fc;font-weight:700;white-space:nowrap;overflow:hidden;text-overflow:ellipsis"></div><div id="imp-prev-v" style="position:relative;height:240px;overflow:hidden;background:#f3f4f6"><div id="imp-prev-n" style="padding:8px;color:#6b7280">Loading the page…</div></div><div style="padding:4px 8px;color:#6b7280">Click the link to open the full page.</div>';
+  const r = a.getBoundingClientRect(); let top = r.bottom + 6; if (top + 300 > window.innerHeight) top = Math.max(8, r.top - 306);
+  box.style.left = Math.max(8, Math.min(r.left, window.innerWidth - 488)) + 'px'; box.style.top = top + 'px';
+  document.body.appendChild(box);
+  try {
+    const doc = await _impDoc(f.id); if (tok !== _impPrevTok) return;
+    let page = 0; const m = /(?:page|pg\.?|p\.)\s*(\d+)/i.exec(src); if (m) page = +m[1];
+    if (!page && hl) {
+      const want = _impNormTxt(hl).split(' ').slice(0, 8).join(' ');
+      if (want.length >= 6) for (let p = 1; p <= doc.numPages; p++) { if ((await _impPageNorm(f.id, p)).includes(want)) { page = p; break; } if (tok !== _impPrevTok) return; }
+    }
+    page = Math.min(Math.max(1, page || 1), doc.numPages);
+    box.querySelector('#imp-prev-h').textContent = f.name + ' · page ' + page + ' of ' + doc.numPages;
+    const pg = await doc.getPage(page); if (tok !== _impPrevTok) return;
+    const W = 480, v1 = pg.getViewport({ scale: 1 }), scale = W / v1.width, dpr = Math.min(2, window.devicePixelRatio || 1), vp = pg.getViewport({ scale: scale * dpr }), css = pg.getViewport({ scale });
+    const host = box.querySelector('#imp-prev-v'); host.innerHTML = '<div id="imp-prev-pg" style="position:relative;width:' + W + 'px"><canvas style="display:block;width:' + W + 'px"></canvas><div id="imp-prev-hl" style="position:absolute;left:0;top:0;width:100%;height:100%"></div></div>';
+    const cv = host.querySelector('canvas'); cv.width = vp.width; cv.height = vp.height; cv.style.height = (vp.height / dpr) + 'px';
+    await Promise.race([pg.render({ canvasContext: cv.getContext('2d'), viewport: vp }).promise, new Promise((_, rj) => setTimeout(() => rj(new Error('The page took too long to draw.')), 15000))]);
+    if (tok !== _impPrevTok) return;
+    const hlEl = host.querySelector('#imp-prev-hl'), snip = _impNormTxt(hl).slice(0, 400); let firstTop = null;
+    if (snip.length >= 4) {
+      const tc = await pg.getTextContent(), U = window.pdfjsLib.Util;
+      tc.items.forEach(it => {
+        const n = _impNormTxt(it.str); if (n.length < 4 || !snip.includes(n)) return;
+        const t = U.transform(css.transform, it.transform), h = Math.hypot(t[2], t[3]) || 10, wd = it.width * scale, y = t[5] - h * 0.9;
+        const d = document.createElement('div'); d.style.cssText = 'position:absolute;left:' + t[4] + 'px;top:' + y + 'px;width:' + wd + 'px;height:' + (h * 1.15) + 'px;background:rgba(250,204,21,.45);border-radius:2px';
+        hlEl.appendChild(d); if (firstTop == null || y < firstTop) firstTop = y;
+      });
+    }
+    host.querySelector('#imp-prev-pg').style.marginTop = -Math.max(0, Math.min((firstTop == null ? 0 : firstTop) - 80, (vp.height / dpr) - 240)) + 'px';
+    if (firstTop == null && hl) { const n = document.createElement('div'); n.style.cssText = 'position:absolute;left:0;right:0;bottom:0;padding:3px 8px;background:rgba(255,255,255,.9);color:#6b7280'; n.textContent = 'The exact text could not be marked on this page.'; host.appendChild(n); }
+  } catch (e) { const n = box.querySelector('#imp-prev-v'); if (n && tok === _impPrevTok) n.innerHTML = '<div style="padding:8px;color:#b45309">Could not show a preview: ' + escHtml(e && e.message || String(e)) + '</div>'; }
+}
+if (!window.__impPrevWired) {
+  window.__impPrevWired = true;
+  document.addEventListener('mouseover', e => {
+    const a = e.target && e.target.closest ? e.target.closest('a[data-imp-src]') : null; if (!a || !_imp) return;
+    clearTimeout(_impPrevTimer); _impPrevTimer = setTimeout(() => _impPreview(a), 350);
+  });
+  document.addEventListener('mouseout', e => { const a = e.target && e.target.closest ? e.target.closest('a[data-imp-src]') : null; if (a) _impHidePreview(); });
+  document.addEventListener('click', e => { if (e.target && e.target.closest && e.target.closest('a[data-imp-src]')) _impHidePreview(); }, true);
 }
 // Opens the file and page a "Found in" note points to, and finds the value on the page when no page number is given.
 async function _impShowSource(src, hl) {
@@ -50632,7 +50691,7 @@ async function _impAddFiles(files) {
   if (_imp.mode && _ss && !_ss.done && _imp.pending) { await _impSaveNow(true); await _impStartSamples(true); return; }
   for (const sc of ['risks', 'controls']) { const x = _imp.sec[sc]; if (_imp.mode && x && !x.done && _imp.pending) { await _impSaveNow(true); await _impProposeRows(sc, true); return; } }
   if (_imp.mode && !_hs) { await _impSaveNow(true); await _impStartHeader(); return; }
-  if (!_imp.mode) _impPush('assistant', 'Should this be a roll-forward (carry over the risks, controls and attributes and leave samples and results blank for the new period) or a conversion (bring everything over, including samples and results)?', { type: 'mode' });
+  if (!_imp.mode) _impPush('assistant', 'Should this be a roll-forward (attempt to map and carry over the risks, internal controls and test attributes but not the samples, sample files and results) or a conversion (bring everything over, including samples and results)?', { type: 'mode' });
   await _impSaveNow(true);
 }
 
@@ -50756,6 +50815,11 @@ async function _impAct(act, arg) {
     _impPush('assistant', 'Understood. I will go through the workpaper one section at a time, starting with the workpaper information. Every value is shown for you to confirm or change, and nothing is saved to WaveFire until you confirm it.');
     await _impSaveNow(true);
     await _impStartHeader();
+  } else if (act === 'back') {
+    if (_imp.busy) return;
+    const pc = _imp.pending && _imp.chat.slice().reverse().find(m => m.card && m.card.type === 'form' && m.card.id === _imp.pending);
+    const prev = pc ? _impPrevKey(pc.card.section || 'header') : '';
+    if (prev) { _impPush('user', 'Back to the ' + (_IMP_SECNAME[prev] || prev) + '.'); await _impReopen(prev, false); }
   } else if (act === 'resume') {
     await _impResume(arg);
   } else if (act === 'hdrSubmit') {
@@ -50828,6 +50892,49 @@ async function _impDeleteDraft() {
 
 // ── Prompt forms (the agent asks; the user answers in the form) ─────────────────────────────────
 // Each field is one of three kinds: "gap" (nothing found), "choose" (several found), "confirm" (one proposed).
+// ── Back: revisit an earlier section ───────────────────────────────────────────────────────────────
+// Back re-opens the previous section's form with the answers already given. After the user confirms it, the
+// later sections are shown again with their earlier answers kept (they are not searched for again).
+// Not offered once the library step has added items, or on the finished card.
+var _IMP_ORDER = ['header', 'attrs', 'proc', 'samples', 'risks', 'controls', 'library'];
+var _IMP_SECNAME = { header: 'workpaper information', attrs: 'test attributes', proc: 'test description and narrative', samples: 'sample list', risks: 'risks', controls: 'controls' };
+function _impPrevKey(cur) {
+  if (!_imp || !_imp.draftRef) return '';
+  for (let i = _IMP_ORDER.indexOf(cur) - 1; i >= 0; i--) {
+    const k = _IMP_ORDER[i], sc = _imp.sec[k];
+    if (sc && !sc.none) return k;
+  }
+  return '';
+}
+function _impBackBtn(c) {
+  return c && _impPrevKey(c.section || 'header') ? '<button class="btn-s" data-imp-act="back" style="font-size:12px;margin-right:8px">&larr; Back</button>' : '';
+}
+async function _impReopen(key, fwd) {
+  const sc = _imp.sec[key]; if (!sc) return;
+  sc.done = false; if (key === 'samples') sc.phase = 'ask';
+  _imp.chat.forEach(m => { if (m.card && m.card.type === 'form' && !m.card.answered) m.card.superseded = true; });
+  const id = 'bk' + Date.now().toString(36);
+  _imp.pending = id; _imp.stage = key;
+  const nm = _IMP_SECNAME[key] || key;
+  _impPush('assistant', fwd ? 'Here is the ' + nm + ' again with the answers you gave before. Check it, change anything, and confirm.'
+    : 'Back to the ' + nm + '. Your earlier answers are filled in. Change anything and confirm; the later sections will come up again with your answers kept.', { type: 'form', section: key, id });
+  await _impSaveNow(false);
+}
+async function _impGo(key) {
+  if (key === 'library') return _impStartLibrary();
+  const sc = _imp.sec[key];
+  if (sc && sc.none) return _impGo(_IMP_ORDER[_IMP_ORDER.indexOf(key) + 1]);
+  if (sc) return _impReopen(key, true);
+  if (key === 'attrs') return _impStartAttrs();
+  if (key === 'proc') return _impStartProc();
+  if (key === 'samples') return _impStartSamples(false);
+  return _impProposeRows(key, false);
+}
+function _impUnlinkControl(w, id) {
+  if (wpLinkedControls[w.ref]) wpLinkedControls[w.ref].delete(id);
+  w.linkedControls = (w.linkedControls || []).filter(x => x !== id);
+  try { if (w.auditName && auditLinkedControls[w.auditName] && !WORKPAPERS.some(o => o !== w && o.auditName === w.auditName && (o.linkedControls || []).includes(id))) auditLinkedControls[w.auditName].delete(id); } catch (e) {}
+}
 var _IMP_HDR = [
   { key: 'name', label: 'Workpaper title', input: 'text', required: true, max: 50 },
   { key: 'type', label: 'Workpaper type', input: 'select' },
@@ -50885,7 +50992,8 @@ function _impFormHtml(c) {
   const sec = _imp.sec[c.section]; if (!sec) return '';
   const live = _imp.pending === c.id && !_imp.busy;
   const rows = sec.fields.map(f => {
-    const dis = !live || f.na ? 'disabled' : '';
+    const lockRef = !!_imp.draftRef && c.section === 'header' && (f.key === 'year' || f.key === 'code' || f.key === 'seq');
+    const dis = !live || f.na || lockRef ? 'disabled' : '';
     const base = 'width:100%;font-size:13px;padding:6px 8px;border:1px solid ' + (f.err ? '#dc2626' : 'rgba(0,0,0,0.2)') + ';border-radius:6px;font-family:inherit;background:#fff;color:#111;box-sizing:border-box';
     let inp;
     if (f.input === 'textarea') inp = `<textarea data-imp-f="${f.key}" rows="${f.rows || 3}" ${dis} style="${base};resize:vertical">${escHtml(f.value || '')}</textarea>`;
@@ -50894,9 +51002,9 @@ function _impFormHtml(c) {
     const cands = f.kind === 'choose' ? '<div style="margin:4px 0 6px">' + f.cands.map((cd, i) =>
       `<label style="display:block;font-size:12px;margin:2px 0;cursor:pointer"><input type="radio" name="imp-pick-${f.key}" data-imp-pick="${f.key}" data-i="${i}" ${dis} ${cd.v === f.value ? 'checked' : ''}> ${escHtml(String(cd.v).slice(0, 200))}${cd.src ? ` <span style="color:var(--text-tertiary)">· ${_impSrcLink(cd.src, cd.v)}</span>` : ''}</label>`).join('') + '</div>' : '';
     const src = f.kind === 'confirm' && f.src ? `<div style="font-size:11px;color:var(--text-tertiary);margin-top:2px">Found in: ${_impSrcLink(f.src, f.value)}</div>` : (f.note ? `<div style="font-size:11px;color:var(--text-tertiary);margin-top:2px">${escHtml(f.note)}</div>` : '');
-    return `<div style="margin-bottom:12px"><div style="font-size:12px;font-weight:700;margin-bottom:3px">${escHtml(f.label)}${f.required ? ' *' : ''}${_impKindChip(f.kind)}${f.required || f.key === 'template' || f.key === 'code' ? '' : `<label style="float:right;font-weight:400;font-size:11px;color:var(--text-tertiary);cursor:pointer"><input type="checkbox" data-imp-na="${f.key}" ${f.na ? 'checked' : ''} ${live ? '' : 'disabled'}> Not applicable</label>`}</div>${cands}${inp}${src}${f.key === 'seq' ? `<div id="imp-refprev" style="font-size:12px;font-weight:700;margin-top:4px">Reference: ${escHtml(_impRefOf(sec.fields).ref)}</div>` : ''}${f.err ? `<div style="font-size:11px;color:#dc2626;margin-top:2px">${escHtml(f.err)}</div>` : ''}</div>`;
+    return `<div style="margin-bottom:12px"><div style="font-size:12px;font-weight:700;margin-bottom:3px">${escHtml(f.label)}${f.required ? ' *' : ''}${_impKindChip(f.kind)}${f.required || f.key === 'template' || f.key === 'code' ? '' : `<label style="float:right;font-weight:400;font-size:11px;color:var(--text-tertiary);cursor:pointer"><input type="checkbox" data-imp-na="${f.key}" ${f.na ? 'checked' : ''} ${live ? '' : 'disabled'}> Not applicable</label>`}</div>${cands}${inp}${src}${f.key === 'seq' ? `<div id="imp-refprev" style="font-size:12px;font-weight:700;margin-top:4px">Reference: ${escHtml(_imp.draftRef || _impRefOf(sec.fields).ref)}${_imp.draftRef ? ' <span style="font-weight:400;color:var(--text-tertiary)">(fixed once the draft is created)</span>' : ''}</div>` : ''}${f.err ? `<div style="font-size:11px;color:#dc2626;margin-top:2px">${escHtml(f.err)}</div>` : ''}</div>`;
   }).join('');
-  return `<div style="margin-top:10px;white-space:normal;color:#111;border-radius:8px;padding:12px 14px;${live ? 'margin-left:22px;background:#e8f1fc;border:1px solid #8db8ea;box-shadow:0 1px 4px rgba(37,99,235,.18)' : 'background:#fff;border:0.5px solid var(--border-light)'}">${rows}${live ? `<button class="btn-p" data-imp-act="${c.section === 'proc' ? 'procSubmit' : 'hdrSubmit'}" style="font-size:12px">Confirm and save this section</button>` : ''}</div>`;
+  return `<div style="margin-top:10px;white-space:normal;color:#111;border-radius:8px;padding:12px 14px;${live ? 'margin-left:22px;background:#e8f1fc;border:1px solid #8db8ea;box-shadow:0 1px 4px rgba(37,99,235,.18)' : 'background:#fff;border:0.5px solid var(--border-light)'}">${rows}${live ? `${_impBackBtn(c)}<button class="btn-p" data-imp-act="${c.section === 'proc' ? 'procSubmit' : 'hdrSubmit'}" style="font-size:12px">Confirm and save this section</button>` : ''}</div>`;
 }
 
 // ── Section 1: workpaper information ───────────────────────────────────────────────────────────────
@@ -50997,6 +51105,28 @@ async function _impSubmitHeader() {
   sec.fields.forEach(f => f.err = '');
   const F = k => sec.fields.find(x => x.key === k);
   if (!g('name')) F('name').err = 'A title is required.';
+  const exW = _imp.draftRef && WORKPAPERS.find(x => x.ref === _imp.draftRef);
+  if (exW) {
+    if (sec.fields.some(f => f.err)) { _impRender(); return; }
+    await _loadWorkpaperTemplates();
+    const tpl0 = g('template') || 'Workpaper-Long Template';
+    const keepOld = { name: exW.name, type: exW.type, wpStyle: exW.wpStyle, templateUsed: exW.templateUsed, description: exW.description, dateStarted: exW.dateStarted, sampleSize: exW.sampleSize, sampleMethod: exW.sampleMethod, population: exW.population };
+    Object.assign(exW, { name: g('name'), type: g('type') || 'Other', wpStyle: _layoutKeyForTemplate(tpl0), templateUsed: tpl0, description: g('description'), dateStarted: g('date_started'),
+      sampleSize: parseInt(g('sample_size') || '0', 10) || null, sampleMethod: g('sample_method') || 'N/A', population: g('population') || '—' });
+    _imp.busy = true; _imp.busyText = 'Saving ' + exW.ref + '…'; _impRender();
+    const ok0 = await _saveWorkpaperToDB(exW);
+    _imp.busy = false;
+    if (!ok0) { Object.assign(exW, keepOld); _impPush('assistant', 'I could not save the changes (see the message at the bottom of the screen). Nothing was changed. Please try Confirm again.'); return; }
+    sec.done = true; _imp.pending = ''; _imp.stage = 'header-done';
+    const card0 = _imp.chat.slice().reverse().find(m => m.card && m.card.type === 'form' && m.card.section === 'header' && !m.card.answered && !m.card.superseded);
+    if (card0) { card0.card.answered = true; card0.card.snapshot = sec.fields.map(f => ({ label: f.label, value: f.value, na: f.na })); }
+    _impPush('user', 'Confirmed the workpaper information.');
+    _impPush('assistant', 'Updated ' + exW.ref + '.');
+    try { renderWorkpapers(); } catch (e) {}
+    await _impSaveNow(false);
+    await _impGo('attrs');
+    return;
+  }
   const cinfo = _impCodeOf(sec.fields), code = cinfo.abbr, seqN = parseInt(g('seq'), 10), yr = g('year');
   if (!/^\d{4}$/.test(yr)) F('year').err = 'Enter a four-digit year.';
   if (!(seqN > 0)) F('seq').err = 'Enter a number greater than zero.';
@@ -51023,7 +51153,7 @@ async function _impSubmitHeader() {
   _impPush('assistant', 'Saved as ' + ref + ', a draft in this audit. Findings, exceptions, notes and results from the source are not brought in.');
   try { renderWorkpapers(); } catch (e) {}
   await _impSaveNow(false);
-  await _impStartAttrs();
+  await _impGo('attrs');
 }
 
 
@@ -51065,10 +51195,10 @@ async function _impStartSamples(isUpdate) {
     _imp.pending = '';
     _impPush('assistant', failed ? 'I could not check these files for a sample list, so the workpaper will be created without sample data.' : 'I did not find a sample list in these files, so the workpaper has no sample data. (If there is one, attach it and I will look again.)');
     await _impSaveNow(false);
-    await _impProposeRows('risks', false);
+    await _impGo('risks');
     return;
   }
-  _imp.sec.samples = { phase: 'ask', done: false, kept: false, where: String(found.where || '').slice(0, 120), truncated: !!found.truncated, cols: cols.map(t => ({ title: t, keep: !_IMP_RESULTCOL.test(t), suspect: _IMP_RESULTCOL.test(t) })), rows };
+  _imp.sec.samples = { phase: 'ask', done: false, kept: !!(_imp.sec.samples && _imp.sec.samples.kept), where: String(found.where || '').slice(0, 120), truncated: !!found.truncated, cols: cols.map(t => ({ title: t, keep: !_IMP_RESULTCOL.test(t), suspect: _IMP_RESULTCOL.test(t) })), rows };
   _imp.chat.forEach(m => { if (m.card && m.card.type === 'form' && !m.card.answered) m.card.superseded = true; });
   const id = 'smp' + Date.now().toString(36);
   _imp.pending = id;
@@ -51085,7 +51215,7 @@ function _impSamplesHtml(c) {
   if (sm.phase === 'ask') {
     const prev = sm.rows.slice(0, 3).map(r => '<tr>' + sm.cols.slice(0, 6).map((_, i) => `<td style="padding:2px 8px;border-bottom:0.5px solid var(--border-light)">${escHtml(String(r[i] || '').slice(0, 40))}</td>`).join('') + '</tr>').join('');
     return `<div style="margin-top:10px;white-space:normal;color:#111;border-radius:8px;padding:12px 14px;${live ? 'margin-left:22px;background:#e8f1fc;border:1px solid #8db8ea;box-shadow:0 1px 4px rgba(37,99,235,.18)' : 'background:#fff;border:0.5px solid var(--border-light)'}"><div style="overflow-x:auto"><table style="font-size:12px;border-collapse:collapse"><tr>${sm.cols.slice(0, 6).map(c => `<th style="text-align:left;padding:2px 8px;border-bottom:1px solid var(--border-light)">${escHtml(c.title)}</th>`).join('')}</tr>${prev}</table></div>${sm.cols.length > 6 || sm.rows.length > 3 ? '<div style="font-size:11px;color:var(--text-tertiary);margin-top:2px">Preview of the first rows and columns.</div>' : ''}${src}
-      <div style="margin-top:10px">${live ? '<button class="btn-p" data-imp-act="smpRetain" style="font-size:12px;margin-right:8px">Keep the sample list</button><button class="btn-s" data-imp-act="smpSkip" style="font-size:12px">Create without sample data</button>' : ''}</div></div>`;
+      <div style="margin-top:10px">${live ? _impBackBtn(c) + '<button class="btn-p" data-imp-act="smpRetain" style="font-size:12px;margin-right:8px">Keep the sample list</button><button class="btn-s" data-imp-act="smpSkip" style="font-size:12px">Create without sample data</button>' : ''}</div></div>`;
   }
   const sus = sm.cols.filter(c => c.suspect).map(c => c.title);
   const head = sm.cols.map((c, i) => `<th style="padding:2px 4px;vertical-align:bottom;min-width:110px"><label style="font-weight:400;font-size:11px;display:block;cursor:pointer"><input type="checkbox" data-imp-sk="${i}" ${c.keep ? 'checked' : ''} ${dis}> Keep</label><input data-imp-s="t:${i}" value="${escAttr(c.title)}" ${dis} style="${cell};font-weight:700"></th>`).join('');
@@ -51093,12 +51223,20 @@ function _impSamplesHtml(c) {
   return `<div style="margin-top:10px;white-space:normal;color:#111;border-radius:8px;padding:12px 14px;${live ? 'margin-left:22px;background:#e8f1fc;border:1px solid #8db8ea;box-shadow:0 1px 4px rgba(37,99,235,.18)' : 'background:#fff;border:0.5px solid var(--border-light)'}">
     ${sus.length ? `<div style="font-size:12px;color:#b45309;margin-bottom:8px">These columns look like results, so they are unticked: ${escHtml(sus.join(', '))}. Tick Keep only if they describe the sample item.</div>` : ''}
     <div style="overflow:auto;max-height:420px"><table style="border-collapse:collapse"><tr>${head}${live ? '<th></th>' : ''}</tr>${body}</table></div>${src}
-    <div style="margin-top:10px">${live ? '<button class="btn-p" data-imp-act="smpSubmit" style="font-size:12px;margin-right:8px">Confirm and save the sample list</button><button class="btn-s" data-imp-act="smpSkip" style="font-size:12px">Create without sample data</button>' : ''}</div></div>`;
+    <div style="margin-top:10px">${live ? _impBackBtn(c) + '<button class="btn-p" data-imp-act="smpSubmit" style="font-size:12px;margin-right:8px">Confirm and save the sample list</button><button class="btn-s" data-imp-act="smpSkip" style="font-size:12px">Create without sample data</button>' : ''}</div></div>`;
 }
 async function _impFinishSamples(save) {
   const sm = _imp.sec.samples; if (!sm || sm.done || _imp.busy) return;
   const w = WORKPAPERS.find(x => x.ref === _imp.draftRef);
   let summary = 'Created without sample data.', kept = false;
+  if (!save && w && sm.kept) {   // the user came back and now wants none: remove the list saved earlier
+    _imp.busy = true; _imp.busyText = 'Removing the sample list…'; _impRender();
+    let ok1 = false;
+    try { const r1 = await fetch('/api/sample-data/' + encodeURIComponent(w.ref), { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ columns: [], rows: [] }) }); ok1 = r1.ok; } catch (e) {}
+    _imp.busy = false;
+    if (!ok1) { _impPush('assistant', 'I could not remove the sample list that was saved earlier. Nothing was changed. Please try again.'); return; }
+    delete wpSampleData[w.ref];
+  }
   if (save) {
     const keepIdx = sm.cols.map((c, i) => c.keep && c.title.trim() ? i : -1).filter(i => i >= 0);
     if (!w) { _impPush('assistant', 'I cannot find the draft in this audit, so nothing was saved.'); return; }
@@ -51121,11 +51259,10 @@ async function _impFinishSamples(save) {
   sm.done = true; sm.kept = kept; _imp.pending = ''; _imp.stage = 'samples-done';
   const card = _imp.chat.slice().reverse().find(m => m.card && m.card.type === 'form' && m.card.section === 'samples' && !m.card.answered && !m.card.superseded);
   if (card) { card.card.answered = true; card.card.summary = summary; }
-  sm.rows = kept ? [] : sm.rows; if (kept) sm.cols = sm.cols.map(c => ({ title: c.title, keep: c.keep }));   // the saved list lives in the workpaper now
   _impPush('user', kept ? 'Keep the sample list.' : 'Create without sample data.');
   _impPush('assistant', kept ? 'Saved the sample list to ' + w.ref + '.' : 'Understood. The workpaper will have no sample data.');
   await _impSaveNow(false);
-  await _impProposeRows('risks', false);
+  await _impGo('risks');
 }
 
 // ── Section: test description and narrative ───────────────────────────────────────────────────────
@@ -51189,7 +51326,7 @@ async function _impSubmitProc() {
   _impPush('user', 'Confirmed the test description and narrative.');
   _impPush('assistant', 'Saved to ' + w.ref + '.');
   await _impSaveNow(false);
-  await _impStartSamples(false);
+  await _impGo('samples');
 }
 
 // ── Section 2: test attributes ─────────────────────────────────────────────────────────────────
@@ -51283,7 +51420,7 @@ function _impAttrsHtml(c) {
   return `<div style="margin-top:10px;white-space:normal;color:#111;border-radius:8px;padding:12px 14px;${live ? 'margin-left:22px;background:#e8f1fc;border:1px solid #8db8ea;box-shadow:0 1px 4px rgba(37,99,235,.18)' : 'background:#fff;border:0.5px solid var(--border-light)'}">
     <label style="font-size:12px;cursor:pointer;display:block;margin-bottom:10px"><input type="checkbox" data-imp-ana="1" ${sec.na ? 'checked' : ''} ${dis}> This workpaper has no test attributes (not applicable)</label>
     ${sec.na ? '' : rows}
-    <div>${live && !sec.na ? '<button class="btn-s" data-imp-act="attrAdd" style="font-size:12px;margin-right:8px">Add an attribute</button>' : ''}${live ? '<button class="btn-p" data-imp-act="attrSubmit" style="font-size:12px">Confirm and save this section</button>' : ''}</div></div>`;
+    <div>${live ? _impBackBtn(c) : ''}${live && !sec.na ? '<button class="btn-s" data-imp-act="attrAdd" style="font-size:12px;margin-right:8px">Add an attribute</button>' : ''}${live ? '<button class="btn-p" data-imp-act="attrSubmit" style="font-size:12px">Confirm and save this section</button>' : ''}</div></div>`;
 }
 async function _impSubmitAttrs() {
   const sec = _imp.sec.attrs; if (!sec || sec.done || _imp.busy) return;
@@ -51314,7 +51451,7 @@ async function _impSubmitAttrs() {
   _impPush('user', sec.na ? 'No test attributes.' : 'Confirmed ' + rows.length + ' test attribute' + (rows.length === 1 ? '' : 's') + '.');
   _impPush('assistant', sec.na ? 'Skipped the test attributes.' : 'Saved ' + rows.length + ' test attribute' + (rows.length === 1 ? '' : 's') + ' to ' + w.ref + '.');
   await _impSaveNow(false);
-  await _impStartProc();
+  await _impGo('proc');
 }
 
 
@@ -51385,7 +51522,7 @@ async function _impProposeRows(sc, isUpdate) {
     rows = rows.map(r => kept.find(k => same(k, r)) || r).concat(kept.filter(k => !rows.some(r => same(k, r))));
   }
   if (!rows.length) rows = [_impBlankRow(sc)];
-  _imp.sec[sc] = { rows, na: !!(_imp.sec[sc] && _imp.sec[sc].na), done: false };
+  _imp.sec[sc] = { rows, na: !!(_imp.sec[sc] && _imp.sec[sc].na), done: false, linkedIds: (_imp.sec[sc] && _imp.sec[sc].linkedIds) || [] };
   _imp.chat.forEach(m => { if (m.card && m.card.type === 'form' && !m.card.answered) m.card.superseded = true; });
   const id = sc.slice(0, 3) + Date.now().toString(36);
   _imp.pending = id; _imp.busy = false;
@@ -51434,7 +51571,7 @@ function _impRowsHtml(c) {
   return `<div style="margin-top:10px;white-space:normal;color:#111;border-radius:8px;padding:12px 14px;${live ? 'margin-left:22px;background:#e8f1fc;border:1px solid #8db8ea;box-shadow:0 1px 4px rgba(37,99,235,.18)' : 'background:#fff;border:0.5px solid var(--border-light)'}">
     ${lib ? '' : `<label style="font-size:12px;cursor:pointer;display:block;margin-bottom:10px"><input type="checkbox" data-imp-rna="${sc}" ${sec.na ? 'checked' : ''} ${dis}> This workpaper has no ${sc} (not applicable)</label>`}
     ${sec.na ? '' : rows}
-    <div>${live && !sec.na && !lib ? `<button class="btn-s" data-imp-act="rowAdd" data-arg="${sc}" style="font-size:12px;margin-right:8px">Add ${sc === 'risks' ? 'a risk' : 'a control'}</button>` : ''}${live ? `<button class="btn-p" data-imp-act="rowSubmit" data-arg="${sc}" style="font-size:12px">${lib ? 'Add to the library and link' : 'Confirm and save this section'}</button>` : ''}</div></div>`;
+    <div>${live ? _impBackBtn(c) : ''}${live && !sec.na && !lib ? `<button class="btn-s" data-imp-act="rowAdd" data-arg="${sc}" style="font-size:12px;margin-right:8px">Add ${sc === 'risks' ? 'a risk' : 'a control'}</button>` : ''}${live ? `<button class="btn-p" data-imp-act="rowSubmit" data-arg="${sc}" style="font-size:12px">${lib ? 'Add to the library and link' : 'Confirm and save this section'}</button>` : ''}</div></div>`;
 }
 
 function _impLinkControl(w, id) {
@@ -51458,22 +51595,25 @@ async function _impSubmitRows(sc) {
     rows = rows.filter(r => r.decision !== 'skip' || true);
   }
   let linked = [];
-  if (sc === 'controls' && !sec.na) {
+  if (sc === 'controls') {
+    const prevIds = sec.linkedIds || [];
     const before = { set: new Set(wpLinkedControls[w.ref] || []), lc: (w.linkedControls || []).slice() };
-    rows.forEach(r => { if (!['new', 'skip'].includes(r.decision)) { _impLinkControl(w, r.decision); linked.push(r.decision); } });
-    if (linked.length) {
+    prevIds.forEach(id => _impUnlinkControl(w, id));   // when this step is confirmed again after Back, start from a clean slate
+    if (!sec.na) rows.forEach(r => { if (!['new', 'skip'].includes(r.decision)) { _impLinkControl(w, r.decision); linked.push(r.decision); } });
+    if (linked.length || prevIds.length) {
       _imp.busy = true; _imp.busyText = 'Linking the controls…'; _impRender();
       const ok = await _saveWorkpaperToDB(w);
       _imp.busy = false;
       if (!ok) { wpLinkedControls[w.ref] = before.set; w.linkedControls = before.lc; _impPush('assistant', 'I could not save the control links (see the message at the bottom of the screen). Nothing was changed. Please try Confirm again.'); return; }
     }
+    sec.linkedIds = linked.slice();
   }
   sec.done = true; _imp.pending = ''; _imp.stage = sc + '-done';
   const card = _imp.chat.slice().reverse().find(m => m.card && m.card.type === 'form' && m.card.section === sc && !m.card.answered && !m.card.superseded);
   if (card) { card.card.answered = true; card.card.skipped = !!sec.na; card.card.snapshot = rows.map(r => ({ name: r.name, result: _impResultText(r) })); }
   const nNew = rows.filter(r => r.decision === 'new').length, nEx = rows.filter(r => !['new', 'skip'].includes(r.decision)).length;
   _impPush('user', sec.na ? 'No ' + sc + '.' : 'Confirmed the ' + sc + ': ' + nEx + ' from the library, ' + nNew + ' new, ' + rows.filter(r => r.decision === 'skip').length + ' left out.');
-  if (sc === 'risks') { _impPush('assistant', sec.na ? 'Skipped the risks.' : 'Saved the risk choices. Risks reach the workpaper through its controls, so they take effect when the controls are linked.'); await _impSaveNow(false); await _impProposeRows('controls', false); return; }
+  if (sc === 'risks') { _impPush('assistant', sec.na ? 'Skipped the risks.' : 'Saved the risk choices. Risks reach the workpaper through its controls, so they take effect when the controls are linked.'); await _impSaveNow(false); await _impGo('controls'); return; }
   _impPush('assistant', sec.na ? 'Skipped the controls.' : (linked.length ? 'Linked ' + linked.length + ' control' + (linked.length === 1 ? '' : 's') + ' to ' + w.ref + '.' : 'No existing controls were linked.'));
   await _impSaveNow(false);
   await _impStartLibrary();
