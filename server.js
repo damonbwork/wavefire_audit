@@ -7062,7 +7062,7 @@ const _impId = id => typeof id === 'string' && /^[A-Za-z0-9_-]{6,64}$/.test(id);
 app.get('/api/import-sessions', async (req, res) => {
   if (!pool) return res.json([]);
   try {
-    const r = await pool.query(`SELECT id, audit_name, title, mode, status, draft_ref, created_at, updated_at FROM import_sessions
+    const r = await pool.query(`SELECT id, audit_name, title, mode, status, COALESCE(NULLIF(draft_ref,''), state->>'draftRef') AS draft_ref, state->>'stage' AS stage, created_at, updated_at FROM import_sessions
       WHERE tenant_id=$1 AND created_by=$2 AND status<>'deleted' ORDER BY updated_at DESC LIMIT 100`, [req.currentTenantId, _impKey(req)]);
     res.json(r.rows);
   } catch (err) { return fail(res, err, 'GET /api/import-sessions:'); }

@@ -105,6 +105,29 @@ risks are confirmed before controls but only take effect through the controls.
 The import ends with a summary and **Open** / **Close import** buttons. A partly built draft shows in the
 workpaper list as a draft until the session finishes; abandoning an import offers to delete it.
 
+### File status table
+
+Attaching files shows one table that updates live, one row per file, with three status columns:
+**Text read** (what was read as text: sheets and rows, and for spreadsheets the formulas, cell comments and hidden
+sheets, which do not appear in a PDF; for Word the comments and footnotes), **PDF copy** (converted, or the
+exact reason it was not, then whether the PDF is readable: how many pages have text, and a warning for scanned
+pages) and **What it looks like** (the classification, or why there is none). A step that failed is shown as
+failed with its reason, and the file's text is still used for the questions.
+
+The converted files can be **viewed or downloaded**: the PDF copy (View pages, Download PDF copy) and the text that
+was read (Download text, a .txt with the values, formulas and comments). The buttons are in the table and in the
+Source files panel; the page viewer also has a Download PDF button. PDF copies live in the browser only, so after
+resuming an import only the text download is available until the file is attached again.
+
+### Earlier imports
+
+The opening message lists the user's own earlier imports (the server only returns imports the same user
+started), most recent first, up to 12. Each shows the title, the **audit name**, the workpaper reference
+it created, whether it is **Imported** (finished) or **In progress**, and the date. Finished imports can be
+opened to look back through the chat. A workpaper deleted since then is marked "no longer exists". Imports
+whose draft was deleted from the leave prompt are not listed. The list query reads the reference and stage
+from the saved state, so imports saved before this change are covered too.
+
 ### Source preview
 
 Every "Found in" note is a link. Clicking opens the full page in the side panel. Pointing at it (after a short
