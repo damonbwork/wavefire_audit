@@ -50406,18 +50406,20 @@ function _impPush(role, text, card) { _imp.chat.push({ role, text: text || '', c
 async function openImportWorkpaper() {
   _impBlobs = {}; _impPdf = {}; _impDocs = {}; _impPageText = {}; _impStaged = [];
   _imp = _impNew();
+  { const xb = document.getElementById('imp-close'); if (xb) { xb.textContent = 'Exit'; xb.disabled = false; } }
   let ov = document.getElementById('imp-overlay');
   if (!ov) {
     ov = document.createElement('div'); ov.id = 'imp-overlay';
     ov.style.cssText = 'position:fixed;inset:0;z-index:10040;background:var(--bg-secondary,#f4f5f7);display:flex;flex-direction:column;font-size:15px';
     ov.innerHTML = `
+      <style>#imp-overlay button:disabled[data-imp-act]{opacity:.4;filter:grayscale(1);cursor:not-allowed}</style>
       <div style="background:var(--wf-navy);color:#fff;padding:12px 18px;display:flex;align-items:center;gap:12px;flex-shrink:0">
         <div style="font-size:16px;font-weight:700">Import workpaper</div>
         <div id="imp-sub" style="font-size:14px;opacity:.75"></div>
         <span id="imp-mode" style="display:none;font-size:13px;font-weight:700;padding:2px 9px;border-radius:10px;background:rgba(255,255,255,.18)"></span>
         <span style="flex:1"></span>
         <button class="btn-s" id="imp-second" title="Move the right panel to its own browser window, for a second monitor" style="font-size:14px">Second screen</button>
-        <button class="btn-s" id="imp-close" style="font-size:14px">Close</button>
+        <button class="btn-s" id="imp-close" title="Save your progress and leave the import. You can pick it up later from the list of earlier imports." style="font-size:14px;font-weight:700">Exit</button>
       </div>
       <div id="imp-banner" style="display:none;flex-shrink:0;align-items:center;gap:8px;flex-wrap:wrap;padding:7px 18px;background:#fff;border-bottom:1px solid var(--border-light);max-height:92px;overflow-y:auto;box-shadow:0 2px 4px rgba(0,0,0,.05)"></div>
       <div style="flex:1;min-height:0;display:flex">
@@ -50435,7 +50437,7 @@ async function openImportWorkpaper() {
           <input type="file" id="imp-file" multiple accept=".xlsx,.xlsm,.xls,.csv,.docx,.pdf,.txt,.md" style="display:none">
         </div>
         <div id="imp-split" title="Drag to resize the right panel" style="width:7px;flex-shrink:0;cursor:col-resize;background:transparent;border-left:0.5px solid var(--border-light);touch-action:none"></div>
-        <div id="imp-sidebox" style="width:min(520px,42vw);flex-shrink:0;display:flex;flex-direction:column;background:var(--bg-primary)">
+        <div id="imp-sidebox" style="width:min(680px,50vw);flex-shrink:0;display:flex;flex-direction:column;background:var(--bg-primary)">
           <div id="imp-side-head" style="display:flex;align-items:center;flex-wrap:wrap;gap:6px;padding:8px 10px 8px 14px;border-bottom:0.5px solid var(--border-light);flex-shrink:0;user-select:none">
             <div id="imp-side-title" style="flex:1;min-width:0;font-size:14px;font-weight:700"></div>
             <span style="display:flex;gap:4px;align-items:center;flex-shrink:0">
@@ -50449,7 +50451,7 @@ async function openImportWorkpaper() {
         </div>
       </div>`;
     document.body.appendChild(ov);
-    ov.querySelector('#imp-close').onclick = closeImportWorkpaper;
+    ov.querySelector('#imp-close').onclick = () => _impExit();
     _impPanelInit(ov);
     ov.querySelector('#imp-attach').onclick = () => document.getElementById('imp-file').click();
     ov.querySelector('#imp-file').onchange = e => { const fl = Array.from(e.target.files || []); e.target.value = ''; if (fl.length) _impStage(fl); };
@@ -50482,8 +50484,21 @@ async function openImportWorkpaper() {
   try {
     const r = await fetch('/api/import-sessions'); const list = r.ok ? await r.json() : [];
     const mine = (list || []).filter(x => (x.status === 'open' || x.status === 'done') && x.title && x.stage !== 'abandoned');
-    if (mine.length) _impPush('assistant', 'Your earlier imports (only imports you started are listed). Pick one to continue it, or to look back at a finished one:', { type: 'resume', items: mine.slice(0, 12) });
+    if (mine.length) _impPush('assistant', 'Your earlier imports (only imports you started are listed). Select one and press Continue to carry on with it, or to look back at a finished one:', { type: 'resume', items: mine.slice(0, 50) });
   } catch (e) {}
+}
+// Exit: save the whole import (state, chat and the text read from the files) to the database, then leave.
+async function _impExit() {
+  const btn = document.getElementById('imp-close');
+  if (!_imp) { closeImportWorkpaper(true); return; }
+  if (_imp.exitFail) { _imp.exitFail = false; if (btn) btn.textContent = 'Exit'; closeImportWorkpaper(true); return; }
+  if (_imp.busy) { _impPush('assistant', 'A step is still running. Wait for it to finish, then press Exit so nothing is lost.'); return; }
+  if (btn) { btn.disabled = true; btn.textContent = 'Saving…'; }
+  clearTimeout(_impSaveTimer);
+  const ok = await _impSaveNow(true);
+  if (btn) btn.disabled = false;
+  if (ok) { if (btn) btn.textContent = 'Exit'; closeImportWorkpaper(true); return; }
+  _imp.exitFail = true; if (btn) { btn.textContent = 'Exit without saving'; btn.title = 'The save failed. Press again to leave anyway; this import will not be in the list of earlier imports.'; }
 }
 function closeImportWorkpaper(force) {
   if (force !== true && _imp && _imp.draftRef && _imp.stage !== 'done' && !_imp.busy) { _impLeavePrompt(); return; }
@@ -50549,6 +50564,8 @@ function _impStagedAct(act, arg) {
   _impSyncInput();
 }
 function _impRenderStaged() {
+  const needNow = !(_imp && _imp.files && _imp.files.length) && !_impStaged.length;
+  document.querySelectorAll('[data-imp-needfile]').forEach(b => { b.disabled = needNow; b.title = needNow ? 'Attach at least one file first' : ''; });
   const el = document.getElementById('imp-staged'); if (!el) return;
   if (!_impStaged.length || !_imp || _imp.files.length) { el.style.display = 'none'; el.innerHTML = ''; return; }
   const kb = n => n >= 1048576 ? (n / 1048576).toFixed(1) + ' MB' : Math.max(1, Math.round(n / 1024)) + ' KB';
@@ -50588,11 +50605,18 @@ function _impSyncInput() {
 }
 function _impCardHtml(c, idx) {
   const btn = (act, arg, label, primary) => `<button class="${primary ? 'btn-p' : 'btn-s'}" data-imp-act="${act}" data-arg="${escAttr(arg == null ? '' : String(arg))}" style="font-size:14px;margin:6px 6px 0 0">${escHtml(label)}</button>`;
-  if (c.type === 'resume') return '<div style="margin-top:6px">' + c.items.map(s => {
-    const gone = s.draft_ref && typeof WORKPAPERS !== 'undefined' && !WORKPAPERS.some(w => w.ref === s.draft_ref);
-    const bits = [s.audit_name ? 'Audit: ' + s.audit_name : 'No audit', s.draft_ref ? 'Workpaper ' + s.draft_ref + (gone ? ' (no longer exists)' : '') : 'No workpaper created yet', s.stage === 'done' ? 'Imported' : 'In progress', new Date(s.updated_at).toLocaleDateString()];
-    return `<button class="btn-s" data-imp-act="resume" data-arg="${escAttr(s.id)}" style="display:block;width:100%;text-align:left;font-size:14px;margin:6px 0 0;padding:7px 10px;white-space:normal"><b>${escHtml(s.title || 'Import')}</b><div style="font-size:13px;color:var(--text-tertiary);margin-top:2px">${bits.map(escHtml).join(' · ')}</div></button>`;
-  }).join('') + '</div>';
+  if (c.type === 'resume') {
+    const sel = _imp.resumeSel || '';
+    const rows = c.items.map(s => {
+      const gone = s.draft_ref && typeof WORKPAPERS !== 'undefined' && !WORKPAPERS.some(w => w.ref === s.draft_ref);
+      const bits = [s.audit_name ? 'Audit: ' + s.audit_name : 'No audit', s.draft_ref ? 'Workpaper ' + s.draft_ref + (gone ? ' (no longer exists)' : '') : 'No workpaper created yet', s.stage === 'done' ? 'Imported' : 'In progress', new Date(s.updated_at).toLocaleDateString()];
+      const on = s.id === sel;
+      return `<button class="btn-s" data-imp-act="resumePick" data-arg="${escAttr(s.id)}" aria-pressed="${on}" style="display:block;width:100%;text-align:left;font-size:14px;margin:0 0 6px;padding:7px 10px;white-space:normal;${on ? 'background:#e8f1fc;border:2px solid var(--wf-navy)' : ''}"><b>${escHtml(s.title || 'Import')}</b><div style="font-size:13px;color:var(--text-tertiary);margin-top:2px">${bits.map(escHtml).join(' · ')}</div></button>`;
+    }).join('');
+    const picked = c.items.find(s => s.id === sel);
+    return `<div style="margin-top:6px"><div id="imp-resume-grid" style="max-height:330px;overflow-y:auto;padding-right:4px">${rows}</div>` +
+      `<div style="display:flex;align-items:center;gap:10px;margin-top:8px;padding:8px 10px;border:1px solid var(--border-light);border-radius:8px;background:#fff"><button class="btn-p" data-imp-act="resumeGo" ${picked ? '' : 'disabled'} style="font-size:14px">Continue</button><span style="font-size:13px;color:var(--text-tertiary)">${picked ? escHtml(picked.title || 'Import') : 'Select an earlier import above to continue it.'}</span></div></div>`;
+  }
   if (c.type === 'inventory') {
     const ic = (st, msg) => { const col = st === 'ok' ? '#15803d' : st === 'warn' ? '#b45309' : st === 'busy' ? '#6b7280' : '#b91c1c', ch = st === 'ok' ? '&#10003;' : st === 'warn' ? '!' : st === 'busy' ? '&hellip;' : '&#10007;'; return `<div style="display:flex;gap:5px"><span style="color:${col};font-weight:700;flex-shrink:0">${ch}</span><span>${msg}</span></div>`; };
     const rows = (_imp.files || []).map(f => {
@@ -50618,7 +50642,9 @@ function _impCardHtml(c, idx) {
   if (c.type === 'mode') {
     const on = !c.answered && (_imp.modeCard === c.id || !_imp.mode);
     const err = on && _imp.modeErr ? `<div style="margin-top:6px;color:#b91c1c;font-size:14px;font-weight:600">${escHtml(_imp.modeErr)}</div>` : '';
-    return `<div style="margin-top:6px">${btn('mode', 'rollforward', 'Roll-forward', on)}${btn('mode', 'convert', 'Convert', on)}</div>${err}`;
+    const need = !(_imp.files && _imp.files.length) && !_impStaged.length;   // nothing to roll forward or convert yet
+    const mb = (arg, label) => btn('mode', arg, label, on).replace('<button ', '<button data-imp-needfile="1" ' + (need ? 'disabled title="Attach at least one file first" ' : ''));
+    return `<div style="margin-top:6px">${mb('rollforward', 'Roll-forward')}${mb('convert', 'Convert')}</div>${err}`;
   }
   if (c.type === 'form') return _impFormHtml(c);
   if (c.type === 'done') return `<div style="margin-top:6px">${btn('open', c.ref, 'Open ' + c.ref, true)}${btn('closeimp', '', 'Close import')}</div>`;
@@ -50655,7 +50681,7 @@ function _impFileAct(act, fid) {
 var _impPanel = { mode: 'dock', w: 0, rect: null, win: null, poll: 0 };
 var _impPz = { fit: true, z: 1, eff: 1 };
 try { const sv = JSON.parse(localStorage.getItem('imp_panel') || 'null'); if (sv) { _impPanel.w = +sv.w || 0; _impPanel.userW = !!_impPanel.w; _impPanel.rect = sv.rect || null; } } catch (e) {}
-function _impSideAuto(mode) { if (_impPanel.userW || _impPanel.mode !== 'dock') return; const sb = _impById('imp-sidebox'); if (sb) sb.style.width = mode === 'wf' ? 'min(780px,52vw)' : 'min(520px,42vw)'; }
+function _impSideAuto(mode) { /* the panel keeps its size when the view changes */ }
 function _impPanelSave() { try { localStorage.setItem('imp_panel', JSON.stringify({ w: _impPanel.w, rect: _impPanel.rect })); } catch (e) {} }
 function _impById(id) { const w = _impPanel.win; if (w && !w.closed) { try { const e = w.document.getElementById(id); if (e) return e; } catch (x) {} } return document.getElementById(id); }
 function _impFitZ(el, kind) { const cw = el.clientWidth || 520; return kind === 'pdf' ? Math.max(.25, (cw - 6) / 640) : Math.min(2.2, Math.max(.45, (cw - 28) / (el.querySelector('.imp-wpnode') ? 720 : 520))); }
@@ -50698,7 +50724,7 @@ function _impApplyPanel() {
     sb.style.cssText = base + 'position:static;width:100vw;height:100vh;resize:none';
     if (sp) sp.style.display = 'none';
   } else {
-    const w = _impPanel.userW ? Math.min(Math.max(280, _impPanel.w), Math.max(300, window.innerWidth * 0.8)) + 'px' : (_imp && _imp.pv && _imp.pv.mode === 'wf' ? 'min(780px,52vw)' : 'min(520px,42vw)');
+    const w = _impPanel.userW ? Math.min(Math.max(280, _impPanel.w), Math.max(300, window.innerWidth * 0.8)) + 'px' : 'min(680px,50vw)';
     sb.style.cssText = base + `position:static;flex-shrink:0;width:${w};resize:none`;
     if (sp) sp.style.display = '';
   }
@@ -50804,7 +50830,7 @@ function _impSnapProps() {
 var _IMP_PVSEC = [['header', 'Workpaper information'], ['attrs', 'Test attributes'], ['proc', 'Test description and narrative'], ['samples', 'Sample list'], ['risks', 'Risks'], ['controls', 'Controls']];
 function _impMockHtml(k, dm) {
   const sc = _imp.sec[k]; if (!sc) return '';
-  const T = { wf: 'background:#e8f1fc;border-bottom:2px solid #60a5fa', user: 'background:#fff1e0;border-bottom:2px solid #f59e0b' };
+  const T = { wf: '', user: '' };
   const dash = '<span style="color:#9ca3af">&mdash;</span>';
   // one value: cur is on screen now, prop is what WaveFire proposed
   const val = (cur, prop) => {
@@ -50871,7 +50897,7 @@ function _impTextViewHtml(v) {
 // it as is: same cards, headers, labels, fields and tables. Ids and handlers are stripped and every control is
 // read-only. Returns null if the workpaper page's markup is not found (the text mock-up is used then).
 var _IMP_HL = { wf: ['#e8f1fc', '#60a5fa'], user: ['#fff1e0', '#f59e0b'] };
-function _impPvMark(n, o) { if (!n || !_IMP_HL[o]) return; n.style.background = _IMP_HL[o][0]; n.style.boxShadow = 'inset 0 -2px 0 ' + _IMP_HL[o][1]; n.style.borderRadius = '3px'; }
+function _impPvMark(n, o) { return; n.style.background = _IMP_HL[o][0]; n.style.boxShadow = 'inset 0 -2px 0 ' + _IMP_HL[o][1]; n.style.borderRadius = '3px'; }
 // One value in the chosen view: combined (what is on screen), proposed (what WaveFire proposed), user (only your changes).
 function _impPvPick(cur, prop, dm) {
   const c = cur == null ? '' : String(cur), p = prop == null ? '' : String(prop), org = c === p ? (c ? 'wf' : '') : 'user';
@@ -51076,6 +51102,9 @@ function _impWpPreview(k, dm) {
   wrap.className = 'wpd-group';
   wrap.style.cssText = 'display:flex;flex-direction:column;gap:16px;font-size:14px;line-height:1.5;color:var(--text-primary);background:var(--bg-tertiary);padding:14px;border-radius:8px;min-width:0';
   parts.forEach(p => { if (p) { p.style.display = p.style.display === 'none' ? '' : p.style.display; wrap.appendChild(p); } });
+  // The mock-up always shows every part open, whatever folds the real workpaper page has saved.
+  wrap.querySelectorAll('.wpd-folded, .sub-folded, .wpd-hdr-folded').forEach(n => n.classList.remove('wpd-folded', 'sub-folded', 'wpd-hdr-folded'));
+  wrap.querySelectorAll('[aria-expanded="false"]').forEach(n => n.setAttribute('aria-expanded', 'true'));
   return _impPvInert(wrap);
 }
 function _impRenderSide() {
@@ -51096,7 +51125,7 @@ function _impRenderSide() {
       ? (pickable.length ? `<select id="imp-pv-file" title="Which source file" style="${sty}">${pickable.map(x => opt(x.id, x.name, x.id === curFid)).join('')}</select>` : '')
       : (avail.length > 1 ? `<select id="imp-pv-sec" title="Which workpaper section" style="${sty}">${avail.map(([k, t]) => opt(k, t, k === pv.sec)).join('')}</select>`
         : avail.length ? `<span style="font-weight:400">${escHtml(avail[0][1])}</span>` : '');
-    const h = '<div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center">' + first + second + '</div>';
+    const h = '<div style="font-size:13px;font-weight:700;color:var(--text-tertiary);margin-bottom:3px">View:</div><div style="display:flex;flex-direction:column;gap:6px;align-items:flex-start">' + first + second + '</div>';
     if (tt.dataset.sig !== h) {
       tt.dataset.sig = h; tt.innerHTML = h;
       const g = id => tt.querySelector('#' + id);
@@ -51111,8 +51140,8 @@ function _impRenderSide() {
     if (!avail.length) { const m = '<div style="color:var(--text-tertiary)">The preview of the WaveFire workpaper appears here once the first section has been proposed. It updates as you type.</div>'; if (el.dataset.sig !== 'e' + m) { el.dataset.sig = 'e' + m; el.innerHTML = m; } return; }
     if (!avail.some(([k]) => k === pv.sec)) pv.sec = avail[avail.length - 1][0];
     const opt = (v, t, sel) => `<option value="${v}"${sel ? ' selected' : ''}>${t}</option>`;
-    const ctl = `<div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:8px"><select id="imp-pv-data" style="font-size:12px;padding:3px 6px">${opt('combined', 'WaveFire and your entries', pv.data === 'combined')}${opt('proposed', 'WaveFire proposed only', pv.data === 'proposed')}${opt('user', 'Your entries only', pv.data === 'user')}</select></div>` +
-      `<div style="font-size:13px;color:#6b7280;margin-bottom:8px"><span style="background:#e8f1fc;border-bottom:2px solid #60a5fa;padding:1px 4px">proposed by WaveFire</span> &nbsp; <span style="background:#fff1e0;border-bottom:2px solid #f59e0b;padding:1px 4px">entered or changed by you</span> &nbsp; This part of the workpaper as it will look, built from the data on screen.</div>`;
+    const ctl = '';   // the mock-up shows only the current data, as on screen at the left
+    pv.data = 'combined';
     const sig = 'w' + JSON.stringify([pv.sec, pv.data, _imp.sec, _imp.draftRef]);
     if (el.dataset.sig === sig) return;
     const top = el.scrollTop; el.dataset.sig = sig;
@@ -51124,7 +51153,6 @@ function _impRenderSide() {
       node.querySelectorAll('textarea').forEach(t => { t.style.height = 'auto'; t.style.height = (t.scrollHeight + 2) + 'px'; });
     }
     el.scrollTop = top;
-    el.querySelector('#imp-pv-data').onchange = e => { pv.data = e.target.value; el.dataset.sig = ''; _impRenderSide(); };
     _impWrapZoom(el);
     return;
   }
@@ -51578,6 +51606,10 @@ async function _impAct(act, arg) {
     const prev = pc ? _impPrevKey(pc.card.section || 'header') : '';
     if (prev === 'mode') { _imp.stage = 'mode'; _impPush('user', 'Back to the first step.'); await _impReopenMode(); }
     else if (prev) { _imp.stage = prev; _impPush('user', 'Back to the ' + (_IMP_SECNAME[prev] || prev) + '.'); await _impReopen(prev, false); }
+  } else if (act === 'resumePick') {
+    _imp.resumeSel = arg; const g = document.getElementById('imp-resume-grid'), top = g ? g.scrollTop : 0; _impRender(); const g2 = document.getElementById('imp-resume-grid'); if (g2) g2.scrollTop = top;
+  } else if (act === 'resumeGo') {
+    if (_imp.resumeSel) await _impResume(_imp.resumeSel);
   } else if (act === 'resume') {
     await _impResume(arg);
   } else if (act === 'hdrSubmit') {
@@ -52465,7 +52497,7 @@ var _impSaveTimer = null;
 function _impSaveSoon() { clearTimeout(_impSaveTimer); _impSaveTimer = setTimeout(() => _impSaveNow(false), 1500); }
 async function _impSaveNow(withSource) {
   clearTimeout(_impSaveTimer);
-  if (!_imp || !_imp.files.length) return;
+  if (!_imp || !_imp.files.length) return true;
   try {
     const st = { stage: _imp.stage, files: _imp.files, hints: _imp.hints, sec: _imp.sec, pending: _imp.pending, draftRef: _imp.draftRef };
     const r = await fetch('/api/import-sessions/' + encodeURIComponent(_imp.id), { method: 'PUT', headers: { 'Content-Type': 'application/json' },
@@ -52475,7 +52507,8 @@ async function _impSaveNow(withSource) {
       const r2 = await fetch('/api/import-sessions/' + encodeURIComponent(_imp.id) + '/source', { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ units: _imp.units }) });
       if (!r2.ok) throw new Error('could not save the file text (' + r2.status + ')');
     }
-  } catch (e) { console.warn('[Import] ' + e.message); if (withSource) _impPush('assistant', 'Note: I could not save this import yet (' + e.message + '). You can keep working; it will retry on the next change.'); }
+    return true;
+  } catch (e) { console.warn('[Import] ' + e.message); if (withSource) _impPush('assistant', 'Note: I could not save this import yet (' + e.message + '). You can keep working; it will retry on the next change.'); return false; }
 }
 </script>
 </body></html>
