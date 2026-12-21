@@ -50400,14 +50400,15 @@ async function openImportWorkpaper() {
   let ov = document.getElementById('imp-overlay');
   if (!ov) {
     ov = document.createElement('div'); ov.id = 'imp-overlay';
-    ov.style.cssText = 'position:fixed;inset:0;z-index:10040;background:var(--bg-secondary,#f4f5f7);display:flex;flex-direction:column';
+    ov.style.cssText = 'position:fixed;inset:0;z-index:10040;background:var(--bg-secondary,#f4f5f7);display:flex;flex-direction:column;font-size:15px';
     ov.innerHTML = `
       <div style="background:var(--wf-navy);color:#fff;padding:12px 18px;display:flex;align-items:center;gap:12px;flex-shrink:0">
-        <div style="font-size:14px;font-weight:700">Import workpaper</div>
-        <div id="imp-sub" style="font-size:12px;opacity:.75"></div>
-        <span id="imp-mode" style="display:none;font-size:11px;font-weight:700;padding:2px 9px;border-radius:10px;background:rgba(255,255,255,.18)"></span>
+        <div style="font-size:16px;font-weight:700">Import workpaper</div>
+        <div id="imp-sub" style="font-size:14px;opacity:.75"></div>
+        <span id="imp-mode" style="display:none;font-size:13px;font-weight:700;padding:2px 9px;border-radius:10px;background:rgba(255,255,255,.18)"></span>
         <span style="flex:1"></span>
-        <button class="btn-s" id="imp-close" style="font-size:12px">Close</button>
+        <button class="btn-s" id="imp-second" title="Move the right panel to its own browser window, for a second monitor" style="font-size:14px">Second screen</button>
+        <button class="btn-s" id="imp-close" style="font-size:14px">Close</button>
       </div>
       <div id="imp-banner" style="display:none;flex-shrink:0;align-items:center;gap:8px;flex-wrap:wrap;padding:7px 18px;background:#fff;border-bottom:1px solid var(--border-light);max-height:92px;overflow-y:auto;box-shadow:0 2px 4px rgba(0,0,0,.05)"></div>
       <div style="flex:1;min-height:0;display:flex">
@@ -50424,13 +50425,23 @@ async function openImportWorkpaper() {
           </div>
           <input type="file" id="imp-file" multiple accept=".xlsx,.xlsm,.xls,.csv,.docx,.pdf,.txt,.md" style="display:none">
         </div>
-        <div id="imp-sidecol" style="width:min(520px,42vw);flex-shrink:0;display:flex;flex-direction:column;background:var(--bg-primary)">
-          <div id="imp-side-title" style="padding:8px 14px;font-size:12px;font-weight:700;border-bottom:0.5px solid var(--border-light)"></div>
-          <div id="imp-side" style="flex:1;overflow-y:auto;padding:12px 14px;font-size:12px"></div>
+        <div id="imp-split" title="Drag to resize the right panel" style="width:7px;flex-shrink:0;cursor:col-resize;background:transparent;border-left:0.5px solid var(--border-light);touch-action:none"></div>
+        <div id="imp-sidebox" style="width:min(520px,42vw);flex-shrink:0;display:flex;flex-direction:column;background:var(--bg-primary)">
+          <div id="imp-side-head" style="display:flex;align-items:center;flex-wrap:wrap;gap:6px;padding:8px 10px 8px 14px;border-bottom:0.5px solid var(--border-light);flex-shrink:0;user-select:none">
+            <div id="imp-side-title" style="flex:1;min-width:0;font-size:14px;font-weight:700"></div>
+            <span style="display:flex;gap:4px;align-items:center;flex-shrink:0">
+              <button class="btn-s" id="imp-z-out" title="Zoom out" style="font-size:14px;padding:3px 8px">&minus;</button>
+              <button class="btn-s" id="imp-z-lab" title="Fit to the panel width" style="font-size:14px;padding:3px 8px;min-width:64px">Fit</button>
+              <button class="btn-s" id="imp-z-in" title="Zoom in" style="font-size:14px;padding:3px 8px">+</button>
+              <button class="btn-s" id="imp-pop" title="Float this panel over the page. Drag its header to move it, drag the lower right corner to resize it." style="font-size:14px;padding:3px 8px">Pop out</button>
+            </span>
+          </div>
+          <div id="imp-side" style="flex:1;overflow:auto;padding:12px 14px;font-size:14px"></div>
         </div>
       </div>`;
     document.body.appendChild(ov);
     ov.querySelector('#imp-close').onclick = closeImportWorkpaper;
+    _impPanelInit(ov);
     ov.querySelector('#imp-attach').onclick = () => document.getElementById('imp-file').click();
     ov.querySelector('#imp-file').onchange = e => { const fl = Array.from(e.target.files || []); e.target.value = ''; if (fl.length) _impStage(fl); };
     ov.querySelector('#imp-staged').addEventListener('click', e => { const t = e.target.closest('[data-imp-stg]'); if (!t) return; _impStagedAct(t.dataset.impStg, t.dataset.arg); });
@@ -50468,6 +50479,7 @@ async function openImportWorkpaper() {
 function closeImportWorkpaper(force) {
   if (force !== true && _imp && _imp.draftRef && _imp.stage !== 'done' && !_imp.busy) { _impLeavePrompt(); return; }
   const lv = document.getElementById('imp-leave'); if (lv) lv.remove();
+  try { _impDock(); } catch (e) {}
   const ov = document.getElementById('imp-overlay'); if (ov) ov.style.display = 'none';
   _impSaveNow();
   if (_imp && _imp.draftRef) { try { renderWorkpapers(); } catch (e) {} }
@@ -50486,7 +50498,7 @@ function _impRender() {
     const mine = m.role === 'user';
     const hdr = m.card && m.card.type === 'resume' ? '<div style="font-size:17px;font-weight:700;color:var(--wf-navy);margin:6px 0 -4px">Continue Prior Workpaper Import</div>' : '';
     const wide = m.card && (m.card.type === 'form' || m.card.type === 'inventory');
-    const bub = hdr + `<div style="max-width:${wide ? '94%' : '78%'};${wide ? 'width:94%;' : ''}align-self:${mine ? 'flex-end' : 'flex-start'};background:${mine ? 'var(--wf-navy)' : 'var(--bg-secondary,#f1f2f4)'};color:${mine ? '#fff' : 'var(--text-primary)'};padding:9px 12px;border-radius:10px;font-size:13px;line-height:1.5;white-space:pre-wrap">${escHtml(m.text)}${m.card ? _impCardHtml(m.card, i) : ''}</div>`;
+    const bub = hdr + `<div style="max-width:${wide ? '94%' : '78%'};${wide ? 'width:94%;' : ''}align-self:${mine ? 'flex-end' : 'flex-start'};background:${mine ? 'var(--wf-navy)' : 'var(--bg-secondary,#f1f2f4)'};color:${mine ? '#fff' : 'var(--text-primary)'};padding:9px 12px;border-radius:10px;font-size:15px;line-height:1.5;white-space:pre-wrap">${escHtml(m.text)}${m.card ? _impCardHtml(m.card, i) : ''}</div>`;
     return bub;
   });
   // First screen: earlier imports first, then the upload area (header + bar), then the roll-forward / convert question and the rest.
@@ -50494,7 +50506,7 @@ function _impRender() {
   const chatHtml = first && bar
     ? parts.filter((h, i) => isResume(i)).join('') + '<div id="imp-bar-slot"></div>' + parts.filter((h, i) => !isResume(i)).join('')
     : parts.join('');
-  box.innerHTML = chatHtml + (_imp.busy ? '<div style="font-size:12px;color:var(--text-tertiary)"><i class="ti ti-loader-2" style="animation:spin 1s linear infinite"></i> ' + escHtml(_imp.busyText || 'Working…') + '</div>' : '');
+  box.innerHTML = chatHtml + (_imp.busy ? '<div style="font-size:14px;color:var(--text-tertiary)"><i class="ti ti-loader-2" style="animation:spin 1s linear infinite"></i> ' + escHtml(_imp.busyText || 'Working…') + '</div>' : '');
   if (bar) {
     const slot = document.getElementById('imp-bar-slot'), uh = document.getElementById('imp-upl-hdr');
     if (first && slot) { slot.replaceWith(bar); bar.style.borderTop = 'none'; bar.style.padding = '2px 0 0'; if (uh) uh.style.display = ''; }
@@ -50530,24 +50542,24 @@ function _impRenderStaged() {
   if (!_impStaged.length || !_imp || _imp.files.length) { el.style.display = 'none'; el.innerHTML = ''; return; }
   const kb = n => n >= 1048576 ? (n / 1048576).toFixed(1) + ' MB' : Math.max(1, Math.round(n / 1024)) + ' KB';
   const nSel = _impStaged.filter(s => s.sel).length, all = nSel === _impStaged.length;
-  const sb = (act, label, extra) => `<button class="btn-s" data-imp-stg="${act}" style="font-size:11px;padding:3px 9px${extra || ''}">${label}</button>`;
+  const sb = (act, label, extra) => `<button class="btn-s" data-imp-stg="${act}" style="font-size:13px;padding:3px 9px${extra || ''}">${label}</button>`;
   el.style.display = 'block';
   el.innerHTML = `<div style="border:1px solid var(--border-light);border-radius:8px;background:var(--bg-secondary,#f6f7f9);padding:8px 10px">
     <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:4px">
-      <div style="font-size:12px;font-weight:700">${_impStaged.length} file${_impStaged.length === 1 ? '' : 's'} to import</div>
+      <div style="font-size:14px;font-weight:700">${_impStaged.length} file${_impStaged.length === 1 ? '' : 's'} to import</div>
       <span style="flex:1"></span>
       ${sb('all', all ? 'Unselect all' : 'Select all')}
       ${sb('rmSel', 'Remove selected' + (nSel ? ' (' + nSel + ')' : ''), nSel ? ';color:#b91c1c' : ';opacity:.5;pointer-events:none')}
       ${sb('clear', 'Remove all', ';color:#b91c1c')}
     </div>
-    ${_impStaged.map((s, i) => `<div style="display:flex;align-items:center;gap:8px;padding:4px 6px;border-radius:6px;background:${s.sel ? '#dbe7f7' : '#fff'};margin-top:3px;font-size:12px">
+    ${_impStaged.map((s, i) => `<div style="display:flex;align-items:center;gap:8px;padding:4px 6px;border-radius:6px;background:${s.sel ? '#dbe7f7' : '#fff'};margin-top:3px;font-size:14px">
       <input type="checkbox" data-imp-stsel="${i}" ${s.sel ? 'checked' : ''} title="Tick to remove with Remove selected">
       <i class="ti ti-file" style="color:var(--text-tertiary)"></i>
       <span style="flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap" title="${escAttr(s.file.name)}">${escHtml(s.file.name)}</span>
       <span style="color:var(--text-tertiary);flex-shrink:0">${kb(s.file.size || 0)}</span>
-      <button class="btn-s" data-imp-stg="rm" data-arg="${i}" title="Remove ${escAttr(s.file.name)}" style="font-size:13px;padding:1px 8px;color:#b91c1c;flex-shrink:0">&times;</button>
+      <button class="btn-s" data-imp-stg="rm" data-arg="${i}" title="Remove ${escAttr(s.file.name)}" style="font-size:15px;padding:1px 8px;color:#b91c1c;flex-shrink:0">&times;</button>
     </div>`).join('')}
-    <div style="font-size:11px;color:var(--text-tertiary);margin-top:6px">All files listed here are imported. Add more with the paperclip, remove any you do not want, then choose Roll-forward or Convert below.</div>
+    <div style="font-size:13px;color:var(--text-tertiary);margin-top:6px">All files listed here are imported. Add more with the paperclip, remove any you do not want, then choose Roll-forward or Convert below.</div>
   </div>`;
 }
 // The reply box works only while the agent is waiting on the user; earlier requests are read-only.
@@ -50564,11 +50576,11 @@ function _impSyncInput() {
   ta.placeholder = open ? 'Optional: tell me where to look (for example: the title is on the cover sheet) and I will update the form…' : (_imp.busy ? 'Working…' : 'Nothing to answer right now.');
 }
 function _impCardHtml(c, idx) {
-  const btn = (act, arg, label, primary) => `<button class="${primary ? 'btn-p' : 'btn-s'}" data-imp-act="${act}" data-arg="${escAttr(arg == null ? '' : String(arg))}" style="font-size:12px;margin:6px 6px 0 0">${escHtml(label)}</button>`;
+  const btn = (act, arg, label, primary) => `<button class="${primary ? 'btn-p' : 'btn-s'}" data-imp-act="${act}" data-arg="${escAttr(arg == null ? '' : String(arg))}" style="font-size:14px;margin:6px 6px 0 0">${escHtml(label)}</button>`;
   if (c.type === 'resume') return '<div style="margin-top:6px">' + c.items.map(s => {
     const gone = s.draft_ref && typeof WORKPAPERS !== 'undefined' && !WORKPAPERS.some(w => w.ref === s.draft_ref);
     const bits = [s.audit_name ? 'Audit: ' + s.audit_name : 'No audit', s.draft_ref ? 'Workpaper ' + s.draft_ref + (gone ? ' (no longer exists)' : '') : 'No workpaper created yet', s.stage === 'done' ? 'Imported' : 'In progress', new Date(s.updated_at).toLocaleDateString()];
-    return `<button class="btn-s" data-imp-act="resume" data-arg="${escAttr(s.id)}" style="display:block;width:100%;text-align:left;font-size:12px;margin:6px 0 0;padding:7px 10px;white-space:normal"><b>${escHtml(s.title || 'Import')}</b><div style="font-size:11px;color:var(--text-tertiary);margin-top:2px">${bits.map(escHtml).join(' · ')}</div></button>`;
+    return `<button class="btn-s" data-imp-act="resume" data-arg="${escAttr(s.id)}" style="display:block;width:100%;text-align:left;font-size:14px;margin:6px 0 0;padding:7px 10px;white-space:normal"><b>${escHtml(s.title || 'Import')}</b><div style="font-size:13px;color:var(--text-tertiary);margin-top:2px">${bits.map(escHtml).join(' · ')}</div></button>`;
   }).join('') + '</div>';
   if (c.type === 'inventory') {
     const ic = (st, msg) => { const col = st === 'ok' ? '#15803d' : st === 'warn' ? '#b45309' : st === 'busy' ? '#6b7280' : '#b91c1c', ch = st === 'ok' ? '&#10003;' : st === 'warn' ? '!' : st === 'busy' ? '&hellip;' : '&#10007;'; return `<div style="display:flex;gap:5px"><span style="color:${col};font-weight:700;flex-shrink:0">${ch}</span><span>${msg}</span></div>`; };
@@ -50586,15 +50598,15 @@ function _impCardHtml(c, idx) {
         if (stg === 'done') { const bt = _impFileBtns(f, 'chat'); if (bt) pdf += '<div>' + bt.replace(/<button[^>]*dlTxt[^>]*>.*?<\/button>/, '') + '</div>'; if (_imp.units.some(u => u.f === f.id)) text += '<div>' + bt.match(/<button[^>]*dlTxt[^>]*>.*?<\/button>/) + '</div>'; }
       }
       if (stg !== 'done') look = ic('busy', stg === 'classifying' ? 'Working out what this file holds…' : 'Waiting…');
-      else if (f.role) look = ic('ok', '<b>' + escHtml(f.role) + '</b>' + (f.summary ? `<div style="color:var(--text-tertiary);font-size:11px">${escHtml(f.summary)}</div>` : ''));
+      else if (f.role) look = ic('ok', '<b>' + escHtml(f.role) + '</b>' + (f.summary ? `<div style="color:var(--text-tertiary);font-size:13px">${escHtml(f.summary)}</div>` : ''));
       else look = ic('warn', escHtml(f.classNote || 'Not classified. The text is still searched for every question.'));
       return `<tr><td style="padding:4px 10px 4px 0;vertical-align:top;white-space:normal;overflow:visible"><b>${escHtml(f.name)}</b></td><td style="padding:4px 10px;vertical-align:top;white-space:normal;overflow:visible">${pdf}</td><td style="padding:4px 10px;vertical-align:top;white-space:normal;overflow:visible">${text}</td><td style="padding:4px 0;vertical-align:top;white-space:normal;overflow:visible">${look}</td></tr>`;
     }).join('');
-    return `<table style="margin-top:8px;font-size:12px;border-collapse:collapse;white-space:normal;width:100%;table-layout:fixed;word-break:break-word"><colgroup><col style="width:15%"><col style="width:28%"><col style="width:31%"><col style="width:26%"></colgroup><tr style="color:var(--text-tertiary);text-align:left"><th style="padding:0 10px 4px 0">File</th><th style="padding:0 10px 4px">PDF Version of Source File</th><th style="padding:0 10px 4px">Extracted Text (to capture field values and formulas)</th><th style="padding:0 0 4px">Summary of Located Workpaper Elements</th></tr>${rows}</table>`;
+    return `<table style="margin-top:8px;font-size:14px;border-collapse:collapse;white-space:normal;width:100%;table-layout:fixed;word-break:break-word"><colgroup><col style="width:15%"><col style="width:28%"><col style="width:31%"><col style="width:26%"></colgroup><tr style="color:var(--text-tertiary);text-align:left"><th style="padding:0 10px 4px 0">File</th><th style="padding:0 10px 4px">PDF Version of Source File</th><th style="padding:0 10px 4px">Extracted Text (to capture field values and formulas)</th><th style="padding:0 0 4px">Summary of Located Workpaper Elements</th></tr>${rows}</table>`;
   }
   if (c.type === 'mode') {
     const on = !c.answered && (_imp.modeCard === c.id || !_imp.mode);
-    const err = on && _imp.modeErr ? `<div style="margin-top:6px;color:#b91c1c;font-size:12px;font-weight:600">${escHtml(_imp.modeErr)}</div>` : '';
+    const err = on && _imp.modeErr ? `<div style="margin-top:6px;color:#b91c1c;font-size:14px;font-weight:600">${escHtml(_imp.modeErr)}</div>` : '';
     return `<div style="margin-top:6px">${btn('mode', 'rollforward', 'Roll-forward', on)}${btn('mode', 'convert', 'Convert', on)}</div>${err}`;
   }
   if (c.type === 'form') return _impFormHtml(c);
@@ -50619,14 +50631,131 @@ function _impDlTxt(fid) {
   _impDownload(new Blob([t], { type: 'text/plain;charset=utf-8' }), ((rec ? rec.name : 'file').replace(/\.[^.]+$/, '')) + '_extracted_text.txt');
 }
 function _impFileBtns(f, cls) {
-  const b = (act, label) => `<button class="btn-s" data-imp-${cls}="${act}" data-arg="${escAttr(f.id)}" style="font-size:11px;padding:3px 8px;margin:4px 6px 0 0">${label}</button>`;
+  const b = (act, label) => `<button class="btn-s" data-imp-${cls}="${act}" data-arg="${escAttr(f.id)}" style="font-size:13px;padding:3px 8px;margin:4px 6px 0 0">${label}</button>`;
   return (_impPdf[f.id] ? b('viewPdf', 'View pages') + b('dlPdf', f.converted ? 'Download PDF copy' : 'Download PDF') : '') + (_imp.units.some(u => u.f === f.id) ? b('dlTxt', 'Download text (.txt)') : '');
 }
 function _impFileAct(act, fid) {
-  if (act === 'viewPdf' || act === 'viewFile') { _imp.pv.mode = 'src'; _imp.view = { fid, page: 1, hl: '', text: !_impPdf[fid] }; const el = document.getElementById('imp-side'); if (el) el.dataset.sig = ''; _impRenderSide(); }
+  if (act === 'viewPdf' || act === 'viewFile') { _imp.pv.mode = 'src'; _imp.view = { fid, page: 1, hl: '', text: !_impPdf[fid] }; const el = _impById('imp-side'); if (el) el.dataset.sig = ''; _impRenderSide(); }
   else if (act === 'dlPdf') _impDlPdf(fid);
   else if (act === 'dlTxt') _impDlTxt(fid);
 }
+
+// ── Right panel: drag to resize, zoom, float, second screen ───────────────────────────────────────
+var _impPanel = { mode: 'dock', w: 0, rect: null, win: null, poll: 0 };
+var _impPz = { fit: true, z: 1, eff: 1 };
+try { const sv = JSON.parse(localStorage.getItem('imp_panel') || 'null'); if (sv) { _impPanel.w = +sv.w || 0; _impPanel.userW = !!_impPanel.w; _impPanel.rect = sv.rect || null; } } catch (e) {}
+function _impSideAuto(mode) { if (_impPanel.userW || _impPanel.mode !== 'dock') return; const sb = _impById('imp-sidebox'); if (sb) sb.style.width = mode === 'wf' ? 'min(780px,52vw)' : 'min(520px,42vw)'; }
+function _impPanelSave() { try { localStorage.setItem('imp_panel', JSON.stringify({ w: _impPanel.w, rect: _impPanel.rect })); } catch (e) {} }
+function _impById(id) { const w = _impPanel.win; if (w && !w.closed) { try { const e = w.document.getElementById(id); if (e) return e; } catch (x) {} } return document.getElementById(id); }
+function _impFitZ(el, kind) { const cw = el.clientWidth || 520; return kind === 'pdf' ? Math.max(.25, (cw - 6) / 640) : Math.min(2.2, Math.max(.45, (cw - 28) / (el.querySelector('.imp-wpnode') ? 720 : 520))); }
+function _impEffZ(el, kind) { const e = _impPz.fit ? _impFitZ(el, kind) : _impPz.z; _impPz.eff = e; return e; }
+function _impZoomLabel() { const b = _impById('imp-z-lab'); if (b) b.textContent = _impPz.fit ? 'Fit ' + Math.round(_impPz.eff * 100) + '%' : Math.round(_impPz.z * 100) + '%'; }
+function _impIsPdfView() { return !!(_imp && _imp.pv && _imp.pv.mode === 'src' && _imp.view && !_imp.view.text && _impPdf[_imp.view.fid]); }
+function _impApplyZoom() {
+  const el = _impById('imp-side'); if (!el) return;
+  const zw = el.querySelector('.imp-zw');
+  if (zw) zw.style.zoom = _impEffZ(el, 'html'); else if (_impIsPdfView()) _impEffZ(el, 'pdf');
+  _impZoomLabel();
+}
+function _impWrapZoom(el) {
+  if (!(el.firstElementChild && el.firstElementChild.classList.contains('imp-zw'))) {
+    const zw = el.ownerDocument.createElement('div'); zw.className = 'imp-zw';
+    while (el.firstChild) zw.appendChild(el.firstChild); el.appendChild(zw);
+  }
+  _impApplyZoom();
+}
+var _impZTimer = 0;
+function _impZoomRefresh(now) {
+  clearTimeout(_impZTimer);
+  const go = () => { if (!_imp) return; const el = _impById('imp-side'); if (!el) return; if (_impIsPdfView()) { el.dataset.sig = ''; _impRenderSide(); } else _impApplyZoom(); _impZoomLabel(); };
+  if (now) go(); else _impZTimer = setTimeout(go, 120);
+}
+function _impZoomBy(f) { const el = _impById('imp-side'); if (el) _impEffZ(el, _impIsPdfView() ? 'pdf' : 'html'); _impPz.z = Math.min(4, Math.max(.3, _impPz.eff * f)); _impPz.fit = false; _impZoomRefresh(true); }
+function _impZoomFit() { _impPz.fit = true; _impZoomRefresh(true); }
+// Lays the panel out for its mode: docked (resizable column), floating (movable window) or in a second browser window.
+function _impApplyPanel() {
+  const sb = _impById('imp-sidebox'), sp = document.getElementById('imp-split'); if (!sb) return;
+  const base = 'display:flex;flex-direction:column;background:var(--bg-primary);';
+  const pop = _impById('imp-pop'), sec = document.getElementById('imp-second');
+  if (_impPanel.mode === 'float') {
+    const r = _impPanel.rect = _impPanel.rect || { x: Math.max(20, window.innerWidth - 640), y: 100, w: 600, h: Math.min(640, window.innerHeight - 140) };
+    r.w = Math.min(Math.max(320, r.w), window.innerWidth - 10); r.h = Math.min(Math.max(240, r.h), window.innerHeight - 10);
+    r.x = Math.min(Math.max(0, r.x), window.innerWidth - 80); r.y = Math.min(Math.max(0, r.y), window.innerHeight - 40);
+    sb.style.cssText = base + `position:fixed;z-index:10050;left:${r.x}px;top:${r.y}px;width:${r.w}px;height:${r.h}px;min-width:320px;min-height:240px;resize:both;overflow:hidden;border:1px solid #8db8ea;border-radius:8px;box-shadow:0 10px 36px rgba(0,0,0,.35)`;
+    if (sp) sp.style.display = 'none';
+  } else if (_impPanel.mode === 'second') {
+    sb.style.cssText = base + 'position:static;width:100vw;height:100vh;resize:none';
+    if (sp) sp.style.display = 'none';
+  } else {
+    const w = _impPanel.userW ? Math.min(Math.max(280, _impPanel.w), Math.max(300, window.innerWidth * 0.8)) + 'px' : (_imp && _imp.pv && _imp.pv.mode === 'wf' ? 'min(780px,52vw)' : 'min(520px,42vw)');
+    sb.style.cssText = base + `position:static;flex-shrink:0;width:${w};resize:none`;
+    if (sp) sp.style.display = '';
+  }
+  const hd = _impById('imp-side-head'); if (hd) hd.style.cursor = _impPanel.mode === 'float' ? 'move' : 'default';
+  if (pop) pop.textContent = _impPanel.mode === 'dock' ? 'Pop out' : 'Dock';
+  if (pop) pop.title = _impPanel.mode === 'dock' ? 'Float this panel over the page. Drag its header to move it, drag the lower right corner to resize it.' : 'Put the panel back at the right of the page';
+  if (sec) sec.textContent = _impPanel.mode === 'second' ? 'Bring panel back' : 'Second screen';
+  _impZoomRefresh(false);
+}
+function _impPop() { if (_impPanel.mode === 'second') { _impDock(); return; } _impPanel.mode = _impPanel.mode === 'float' ? 'dock' : 'float'; _impApplyPanel(); }
+function _impDock() {
+  const w = _impPanel.win; clearInterval(_impPanel.poll); _impPanel.poll = 0;
+  if (w) {
+    const sb = (() => { try { return w.document.getElementById('imp-sidebox'); } catch (e) { return null; } })(), sp = document.getElementById('imp-split');
+    if (sb && sp && sb.ownerDocument !== document) sp.after(document.adoptNode(sb));
+    _impPanel.win = null; try { if (!w.closed) w.close(); } catch (e) {}
+  }
+  if (_impPanel.mode === 'second') _impPanel.mode = 'dock';
+  _impApplyPanel();
+  if (_imp) { const el = document.getElementById('imp-side'); if (el) el.dataset.sig = ''; _impRenderSide(); }
+}
+function _impSecond() {
+  if (_impPanel.mode === 'second') { _impDock(); return; }
+  const w = window.open('', 'wf_import_second', 'popup=yes,width=1100,height=900');
+  if (!w) { _impPush('assistant', 'The browser blocked the second window. Allow pop-ups for this site, then press Second screen again.'); _impRender(); return; }
+  const d = w.document; d.open(); d.write('<!doctype html><html><head><meta charset="utf-8"><base href="' + escAttr(document.baseURI) + '"><title>WaveFire import: second screen</title></head><body style="margin:0"></body></html>'); d.close();
+  Array.from(document.head.querySelectorAll('link[rel="stylesheet"],style')).forEach(n => d.head.appendChild(n.cloneNode(true)));
+  Array.from(document.documentElement.attributes).forEach(a => { try { d.documentElement.setAttribute(a.name, a.value); } catch (e) {} });
+  d.body.className = document.body.className; d.body.style.margin = '0'; d.body.style.background = 'var(--bg-primary)'; d.body.style.fontFamily = getComputedStyle(document.body).fontFamily;
+  const sb = document.getElementById('imp-sidebox'); if (!sb) return;
+  d.body.appendChild(d.adoptNode(sb));
+  _impPanel.win = w; _impPanel.mode = 'second';
+  w.addEventListener('pagehide', () => { if (_impPanel.win === w) _impDock(); });
+  w.addEventListener('resize', () => _impZoomRefresh(false));
+  clearInterval(_impPanel.poll); _impPanel.poll = setInterval(() => { if (_impPanel.win && _impPanel.win.closed) _impDock(); }, 1000);
+  _impPanelWire(d);
+  _impApplyPanel(); const el = _impById('imp-side'); if (el) el.dataset.sig = ''; _impRenderSide();
+}
+// Buttons and the header drag live inside the panel, so they are wired again if the panel moves to another document.
+function _impPanelWire(d) {
+  const g = id => d.getElementById(id);
+  g('imp-z-out').onclick = () => _impZoomBy(0.8); g('imp-z-in').onclick = () => _impZoomBy(1.25); g('imp-z-lab').onclick = _impZoomFit; g('imp-pop').onclick = _impPop;
+  const hd = g('imp-side-head'); if (!hd) return;
+  hd.onpointerdown = e => {
+    if (_impPanel.mode !== 'float' || (e.target.closest && e.target.closest('button,select,input'))) return;
+    const r = _impPanel.rect, dx = e.clientX - r.x, dy = e.clientY - r.y; hd.setPointerCapture(e.pointerId);
+    hd.onpointermove = m => { r.x = Math.min(Math.max(0, m.clientX - dx), window.innerWidth - 80); r.y = Math.min(Math.max(0, m.clientY - dy), window.innerHeight - 40); const sb = _impById('imp-sidebox'); sb.style.left = r.x + 'px'; sb.style.top = r.y + 'px'; };
+    hd.onpointerup = () => { hd.onpointermove = null; hd.onpointerup = null; _impPanelSave(); };
+  };
+}
+function _impPanelInit(ov) {
+  _impPanelWire(document);
+  ov.querySelector('#imp-second').onclick = _impSecond;
+  const sp = ov.querySelector('#imp-split');
+  sp.onpointerdown = e => {
+    if (_impPanel.mode !== 'dock') return; e.preventDefault(); sp.setPointerCapture(e.pointerId); sp.style.background = 'rgba(37,99,235,.25)';
+    sp.onpointermove = m => { _impPanel.userW = true; _impPanel.w = Math.round(Math.min(Math.max(280, window.innerWidth - m.clientX), window.innerWidth * 0.8)); const sb = document.getElementById('imp-sidebox'); if (sb) sb.style.width = _impPanel.w + 'px'; _impZoomRefresh(false); };
+    sp.onpointerup = () => { sp.onpointermove = null; sp.onpointerup = null; sp.style.background = 'transparent'; _impPanelSave(); _impZoomRefresh(true); };
+  };
+  sp.onmouseenter = () => { if (!sp.onpointermove) sp.style.background = 'rgba(37,99,235,.15)'; }; sp.onmouseleave = () => { if (!sp.onpointermove) sp.style.background = 'transparent'; };
+  const side = ov.querySelector('#imp-side'), sb = ov.querySelector('#imp-sidebox');
+  if (window.ResizeObserver) {
+    new ResizeObserver(() => { _impZoomRefresh(false); if (_impPanel.mode === 'float' && _impPanel.rect) { const r = sb.getBoundingClientRect(); if (r.width > 100) { _impPanel.rect.w = Math.round(r.width); _impPanel.rect.h = Math.round(r.height); clearTimeout(_impPanel._st); _impPanel._st = setTimeout(_impPanelSave, 400); } } }).observe(side);
+  }
+  window.addEventListener('resize', () => { if (_impPanel.mode === 'dock') _impApplyPanel(); });
+  _impApplyPanel();
+}
+
 // ── Frozen banner with the source files ─────────────────────────────────────────────────────────────
 function _impRenderBanner() {
   const bn = document.getElementById('imp-banner'); if (!bn || !_imp) return;
@@ -50635,10 +50764,10 @@ function _impRenderBanner() {
   const chips = _imp.files.map(f => {
     const k = st(f), col = k === 'ok' ? '#15803d' : k === 'warn' ? '#b45309' : k === 'busy' ? '#6b7280' : '#b91c1c', ch = k === 'ok' ? '&#10003;' : k === 'warn' ? '!' : k === 'busy' ? '&hellip;' : '&#10007;';
     const tip = [f.textStatus, f.pdfStatus].filter(Boolean).join(' | ');
-    const b = (act, label, t) => `<button class="btn-s" data-imp-ban="${act}" data-arg="${escAttr(f.id)}" title="${escAttr(t)}" style="font-size:11px;padding:2px 7px">${label}</button>`;
-    return `<div style="display:flex;align-items:center;gap:6px;border:1px solid var(--border-light);border-radius:16px;padding:3px 6px 3px 10px;background:#f8fafc" title="${escAttr(tip)}"><span style="color:${col};font-weight:700">${ch}</span><span style="display:flex;flex-direction:column;line-height:1.2;max-width:260px"><span title="${escAttr(f.path || 'The browser does not tell this page the folder the file came from')}" style="font-size:10px;color:var(--text-tertiary);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;direction:rtl;text-align:left"><bdi>${escHtml(f.path ? f.path.replace(/[\\/][^\\/]*$/, '') || f.path : 'Folder not shared by the browser')}</bdi></span><b style="font-size:12px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${escHtml(f.name)}</b></span>${b('viewFile', '&#128065; Preview', 'Preview the whole file in the panel on the right')}${_impPdf[f.id] ? b('dlPdf', 'PDF', 'Download the PDF copy') : ''}${_imp.units.some(u => u.f === f.id) ? b('dlTxt', 'Text', 'Download the text that was read') : ''}</div>`;
+    const b = (act, label, t) => `<button class="btn-s" data-imp-ban="${act}" data-arg="${escAttr(f.id)}" title="${escAttr(t)}" style="font-size:13px;padding:2px 7px">${label}</button>`;
+    return `<div style="display:flex;align-items:center;gap:6px;border:1px solid var(--border-light);border-radius:16px;padding:3px 6px 3px 10px;background:#f8fafc" title="${escAttr(tip)}"><span style="color:${col};font-weight:700">${ch}</span><span style="display:flex;flex-direction:column;line-height:1.2;max-width:260px"><span title="${escAttr(f.path || 'The browser does not tell this page the folder the file came from')}" style="font-size:12px;color:var(--text-tertiary);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;direction:rtl;text-align:left"><bdi>${escHtml(f.path ? f.path.replace(/[\\/][^\\/]*$/, '') || f.path : 'Folder not shared by the browser')}</bdi></span><b style="font-size:14px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${escHtml(f.name)}</b></span>${b('viewFile', '&#128065; Preview', 'Preview the whole file in the panel on the right')}${_impPdf[f.id] ? b('dlPdf', 'PDF', 'Download the PDF copy') : ''}${_imp.units.some(u => u.f === f.id) ? b('dlTxt', 'Text', 'Download the text that was read') : ''}</div>`;
   }).join('');
-  const html = '<span style="font-size:11px;font-weight:700;color:var(--text-tertiary);text-transform:uppercase;letter-spacing:.04em">Source files</span>' + chips;
+  const html = '<span style="font-size:13px;font-weight:700;color:var(--text-tertiary);text-transform:uppercase;letter-spacing:.04em">Source files</span>' + chips;
   bn.style.display = 'flex';
   if (bn.dataset.sig === html) return;
   bn.dataset.sig = html; bn.innerHTML = html;
@@ -50672,26 +50801,26 @@ function _impMockHtml(k, dm) {
     const t = dm === 'proposed' ? p : (dm === 'user' ? (org === 'user' ? c : '') : c), o = dm === 'proposed' ? (p ? 'wf' : '') : org;
     return t ? `<span style="${T[o] || ''};padding:1px 3px;border-radius:2px;white-space:pre-wrap;word-break:break-word">${escHtml(t)}</span>` : dash;
   };
-  const card = (title, body) => `<div style="border:1px solid #d6dbe3;border-radius:6px;background:#fff;overflow:hidden;margin-bottom:10px"><div style="background:var(--wf-navy);color:#fff;padding:6px 10px;font-weight:700;font-size:12px">${escHtml(title)}</div><div style="padding:8px 10px">${body}</div></div>`;
-  const th = 'text-align:left;padding:4px 6px;background:#f1f3f6;border-bottom:1px solid #d6dbe3;font-size:11px', td = 'padding:4px 6px;border-bottom:1px solid #eceff3;vertical-align:top';
+  const card = (title, body) => `<div style="border:1px solid #d6dbe3;border-radius:6px;background:#fff;overflow:hidden;margin-bottom:10px"><div style="background:var(--wf-navy);color:#fff;padding:6px 10px;font-weight:700;font-size:14px">${escHtml(title)}</div><div style="padding:8px 10px">${body}</div></div>`;
+  const th = 'text-align:left;padding:4px 6px;background:#f1f3f6;border-bottom:1px solid #d6dbe3;font-size:13px', td = 'padding:4px 6px;border-bottom:1px solid #eceff3;vertical-align:top';
   if (k === 'header') {
     const pf = key => (sc.prop && sc.prop.fields.find(x => x.key === key)) || {};
     const fld = key => { const f = sc.fields.find(x => x.key === key); return f ? (f.na ? 'Not applicable' : f.value) : ''; };
     const row = (label, key) => `<tr><td style="${td};width:34%;color:#6b7280">${escHtml(label)}</td><td style="${td}">${val(fld(key), pf(key).na ? 'Not applicable' : pf(key).value)}</td></tr>`;
     const r = _imp.draftRef || _impRefOf(sc.fields).ref, cat = _impCodeOf(sc.fields).name;
-    return card('Workpaper information', `<table style="width:100%;border-collapse:collapse;font-size:12px"><tr><td style="${td};width:34%;color:#6b7280">Reference</td><td style="${td}"><b>${escHtml(r)}</b></td></tr>${row('Title', 'name')}${row('Type', 'type')}<tr><td style="${td};color:#6b7280">Category</td><td style="${td}">${cat ? escHtml(cat) : dash}</td></tr>${row('Description', 'description')}${row('Population', 'population')}${row('Sample method', 'sample_method')}${row('Sample size', 'sample_size')}${row('Date started', 'date_started')}<tr><td style="${td};color:#6b7280">Layout</td><td style="${td}">Workpaper-Long Template</td></tr><tr><td style="${td};color:#6b7280">Status</td><td style="${td}">Draft</td></tr></table>`);
+    return card('Workpaper information', `<table style="width:100%;border-collapse:collapse;font-size:14px"><tr><td style="${td};width:34%;color:#6b7280">Reference</td><td style="${td}"><b>${escHtml(r)}</b></td></tr>${row('Title', 'name')}${row('Type', 'type')}<tr><td style="${td};color:#6b7280">Category</td><td style="${td}">${cat ? escHtml(cat) : dash}</td></tr>${row('Description', 'description')}${row('Population', 'population')}${row('Sample method', 'sample_method')}${row('Sample size', 'sample_size')}${row('Date started', 'date_started')}<tr><td style="${td};color:#6b7280">Layout</td><td style="${td}">Workpaper-Long Template</td></tr><tr><td style="${td};color:#6b7280">Status</td><td style="${td}">Draft</td></tr></table>`);
   }
   if (k === 'proc') {
     const pf = key => (sc.prop && sc.prop.fields.find(x => x.key === key)) || {};
     const fld = key => { const f = sc.fields.find(x => x.key === key); return f ? (f.na ? 'Not applicable' : f.value) : ''; };
-    return card('Test description', `<div style="font-size:12px">${val(fld('test_desc'), pf('test_desc').na ? 'Not applicable' : pf('test_desc').value)}</div>`) + card('Narrative', `<div style="font-size:12px">${val(fld('narrative'), pf('narrative').na ? 'Not applicable' : pf('narrative').value)}</div>`);
+    return card('Test description', `<div style="font-size:14px">${val(fld('test_desc'), pf('test_desc').na ? 'Not applicable' : pf('test_desc').value)}</div>`) + card('Narrative', `<div style="font-size:14px">${val(fld('narrative'), pf('narrative').na ? 'Not applicable' : pf('narrative').value)}</div>`);
   }
   if (k === 'attrs') {
     if (sc.na && dm !== 'proposed') return card('Test attributes', '<i>Marked not applicable.</i>');
     const props = (sc.prop && sc.prop.rows) || [], byId = id => props.find(x => x.rid === id) || null;
     const list = dm === 'proposed' ? props.map(p => ({ cur: p, prop: p })) : sc.rows.map(r => ({ cur: r, prop: byId(r.rid) }));
     const body = list.map((x, i) => { const c = x.cur, p = x.prop || {}; return `<tr><td style="${td}">${i + 1}</td><td style="${td}">${val(c.ref, p.ref)}${c.refSuggested && dm !== 'proposed' && c.ref === p.ref ? ' <i style="color:#6b7280">(suggested)</i>' : ''}</td><td style="${td}">${val(c.title, p.title)}</td><td style="${td}">${val(c.desc, p.desc)}</td><td style="${td}">${val(c.additional, p.additional)}</td></tr>`; }).join('');
-    return card('Test attributes', list.length ? `<table style="width:100%;border-collapse:collapse;font-size:12px"><tr><th style="${th}">#</th><th style="${th}">Attribute ref</th><th style="${th}">Title</th><th style="${th}">Description</th><th style="${th}">Additional information</th></tr>${body}</table>` : '<i>No attributes yet.</i>');
+    return card('Test attributes', list.length ? `<table style="width:100%;border-collapse:collapse;font-size:14px"><tr><th style="${th}">#</th><th style="${th}">Attribute ref</th><th style="${th}">Title</th><th style="${th}">Description</th><th style="${th}">Additional information</th></tr>${body}</table>` : '<i>No attributes yet.</i>');
   }
   if (k === 'samples') {
     if (sc.none) return card('Sample list', '<i>No sample list was found, so the workpaper has no sample data.</i>');
@@ -50700,7 +50829,7 @@ function _impMockHtml(k, dm) {
     const useP = dm === 'proposed', cols = useP ? pc.map((t, i) => ({ title: t, i })) : sc.cols.map((c, i) => ({ title: c.title, i, keep: c.keep })).filter(c => c.keep), rows = useP ? pr : sc.rows;
     const cell = (r, c) => { const pRow = pr.find(x => x[0] === r[0]) || null, o = useP ? 'wf' : (pRow && pRow[c.i] === r[c.i] ? 'wf' : 'user'); if (dm === 'user' && o !== 'user') return dash; const t = r[c.i] || ''; return t ? `<span style="${T[o]};padding:1px 3px;border-radius:2px">${escHtml(String(t).slice(0, 60))}</span>` : dash; };
     const body = rows.slice(0, 12).map(r => '<tr>' + cols.map(c => `<td style="${td};white-space:nowrap">${cell(r, c)}</td>`).join('') + '</tr>').join('');
-    return card('Sample list' + (sc.done || sc.phase === 'edit' ? '' : ' (if kept)'), `<div style="overflow-x:auto"><table style="border-collapse:collapse;font-size:12px"><tr>${cols.map(c => `<th style="${th};white-space:nowrap">${escHtml(c.title)}</th>`).join('')}</tr>${body}</table></div>${rows.length > 12 ? `<div style="color:#6b7280;margin-top:4px">&hellip; and ${rows.length - 12} more row${rows.length - 12 === 1 ? '' : 's'}</div>` : ''}<div style="color:#6b7280;margin-top:4px">${rows.length} item${rows.length === 1 ? '' : 's'}, ${cols.length} column${cols.length === 1 ? '' : 's'}. Test results are left blank for the new period.</div>`);
+    return card('Sample list' + (sc.done || sc.phase === 'edit' ? '' : ' (if kept)'), `<div style="overflow-x:auto"><table style="border-collapse:collapse;font-size:14px"><tr>${cols.map(c => `<th style="${th};white-space:nowrap">${escHtml(c.title)}</th>`).join('')}</tr>${body}</table></div>${rows.length > 12 ? `<div style="color:#6b7280;margin-top:4px">&hellip; and ${rows.length - 12} more row${rows.length - 12 === 1 ? '' : 's'}</div>` : ''}<div style="color:#6b7280;margin-top:4px">${rows.length} item${rows.length === 1 ? '' : 's'}, ${cols.length} column${cols.length === 1 ? '' : 's'}. Test results are left blank for the new period.</div>`);
   }
   if (k === 'risks' || k === 'controls') {
     const isC = k === 'controls', ttl = isC ? 'Controls' : 'Risks';
@@ -50711,7 +50840,7 @@ function _impMockHtml(k, dm) {
     const dec = d => d === 'skip' ? 'Left out' : d === 'new' ? 'New (added to the library at the end)' : d ? 'Existing: ' + nm(d) : 'No match chosen';
     const body = list.map(x => { const c = x.cur, p = x.prop || {}, left = c.decision === 'skip' && dm !== 'proposed';
       return `<tr style="${left ? 'opacity:.5;text-decoration:line-through' : ''}"><td style="${td}">${val(c.name, p.name)}</td><td style="${td}">${val(c.desc, p.desc)}</td>${isC ? `<td style="${td}">${val(c.freq, p.freq)}</td>` : ''}<td style="${td}">${val(dec(c.decision), dec(p.decision))}</td></tr>`; }).join('');
-    return card(ttl, list.length ? `<table style="width:100%;border-collapse:collapse;font-size:12px"><tr><th style="${th}">${isC ? 'Control' : 'Risk'}</th><th style="${th}">Description</th>${isC ? `<th style="${th}">Frequency</th>` : ''}<th style="${th}">Library</th></tr>${body}</table>` : '<i>None yet.</i>');
+    return card(ttl, list.length ? `<table style="width:100%;border-collapse:collapse;font-size:14px"><tr><th style="${th}">${isC ? 'Control' : 'Risk'}</th><th style="${th}">Description</th>${isC ? `<th style="${th}">Frequency</th>` : ''}<th style="${th}">Library</th></tr>${body}</table>` : '<i>None yet.</i>');
   }
   return '';
 }
@@ -50723,7 +50852,7 @@ function _impTextViewHtml(v) {
   for (const n of [8, 4, 2]) { const want = words.slice(0, n).join(' '); if (want.length < 4) continue; for (const u of us) { const i = (u.t || '').split('\n').findIndex(l => _impNormTxt(l).includes(want)); if (i >= 0) { hit = { u, i }; break; } } if (hit) break; }
   return us.map(u => {
     const lines = (u.t || '').split('\n'), lab = u.s ? 'sheet "' + u.s + '"' : u.p ? 'page ' + u.p : u.k === 'docx-notes' ? 'notes' : 'text';
-    return `<div style="font-weight:700;margin:10px 0 3px">${escHtml(lab)}</div><div style="border:1px solid #e5e7eb;border-radius:4px;background:#fff">${lines.slice(0, 1500).map((l, i) => { const h = hit && hit.u === u && hit.i === i; return `<div ${h ? 'id="imp-hit"' : ''} style="padding:1px 8px;white-space:pre-wrap;word-break:break-word;font-family:Consolas,monospace;font-size:11px;${h ? 'background:rgba(250,204,21,.5)' : ''}">${escHtml(l.slice(0, 600))}</div>`; }).join('')}${lines.length > 1500 ? '<div style="padding:3px 8px;color:#6b7280">&hellip; more lines not shown (download the text to see all)</div>' : ''}</div>`;
+    return `<div style="font-weight:700;margin:10px 0 3px">${escHtml(lab)}</div><div style="border:1px solid #e5e7eb;border-radius:4px;background:#fff">${lines.slice(0, 1500).map((l, i) => { const h = hit && hit.u === u && hit.i === i; return `<div ${h ? 'id="imp-hit"' : ''} style="padding:1px 8px;white-space:pre-wrap;word-break:break-word;font-family:Consolas,monospace;font-size:13px;${h ? 'background:rgba(250,204,21,.5)' : ''}">${escHtml(l.slice(0, 600))}</div>`; }).join('')}${lines.length > 1500 ? '<div style="padding:3px 8px;color:#6b7280">&hellip; more lines not shown (download the text to see all)</div>' : ''}</div>`;
   }).join('');
 }
 // ── Workpaper-look preview: the real workpaper page's sections, cloned and filled with this import's values ──
@@ -50825,15 +50954,15 @@ function _impPvAttrs(dm) {
     const ref = _impPvPick(x.c.ref, x.p.ref, dm), ti = _impPvPick(x.c.title, x.p.title, dm), de = _impPvPick(x.c.desc, x.p.desc, dm), ad = _impPvPick(x.c.additional, x.p.additional, dm);
     return `<div class="attr-row" style="display:flex;border-bottom:0.5px solid var(--border-light);align-items:start">
       <div style="flex-shrink:0;width:24px;min-width:24px;padding:9px 2px 6px;text-align:center"><input type="checkbox" style="width:13px;height:13px;accent-color:var(--wf-navy)"></div>
-      <div style="flex-shrink:0;width:36px;padding:9px 8px 6px;text-align:center;font-size:12px;color:var(--text-tertiary);font-weight:500;user-select:none">${i + 1}</div>
-      <div class="attr-cell" data-col="attrRef" style="flex-shrink:0;width:var(--attr-col-attrRef,80px);padding:6px 10px;min-width:50px"><input class="attr-ref-input" type="text" value="${escAttr(ref.t)}"${o(ref)} style="width:100%;font-size:12px;font-weight:600;text-align:center;border:none;outline:none;background:transparent"></div>
+      <div style="flex-shrink:0;width:36px;padding:9px 8px 6px;text-align:center;font-size:14px;color:var(--text-tertiary);font-weight:500;user-select:none">${i + 1}</div>
+      <div class="attr-cell" data-col="attrRef" style="flex-shrink:0;width:var(--attr-col-attrRef,80px);padding:6px 10px;min-width:50px"><input class="attr-ref-input" type="text" value="${escAttr(ref.t)}"${o(ref)} style="width:100%;font-size:14px;font-weight:600;text-align:center;border:none;outline:none;background:transparent"></div>
       <div class="attr-cell" data-col="title" style="flex-shrink:0;width:var(--attr-col-title,180px);padding:6px 12px;min-width:80px"><input class="attr-input" type="text" value="${escAttr(ti.t)}"${o(ti)}></div>
       <div class="attr-cell" data-col="desc" style="flex:2;min-width:100px;padding:6px 12px"><textarea class="attr-input attr-desc"${o(de)} style="width:100%;resize:none;overflow:hidden;min-height:24px">${escHtml(de.t)}</textarea></div>
-      <div class="attr-cell" data-col="addl" style="flex:1.5;min-width:80px;padding:6px 12px"><textarea class="attr-input attr-additional"${o(ad)} style="width:100%;resize:none;overflow:hidden;min-height:24px;font-size:12px">${escHtml(ad.t)}</textarea></div>
+      <div class="attr-cell" data-col="addl" style="flex:1.5;min-width:80px;padding:6px 12px"><textarea class="attr-input attr-additional"${o(ad)} style="width:100%;resize:none;overflow:hidden;min-height:24px;font-size:14px">${escHtml(ad.t)}</textarea></div>
       <div class="attr-cell attr-criteria-col" data-col="success" style="display:none;flex-shrink:0;width:160px;padding:6px 12px"></div>
       <div class="attr-cell attr-criteria-col" data-col="failure" style="display:none;flex-shrink:0;width:160px;padding:6px 12px"></div>
       <div class="attr-cell" style="flex-shrink:0;width:26px;padding:6px 2px"></div>
-      <div class="attr-cell" style="flex-shrink:0;width:44px;padding:6px 4px;align-self:flex-start"><button class="icon-btn" style="width:24px;height:24px;font-size:12px">&#x00D7;</button></div>
+      <div class="attr-cell" style="flex-shrink:0;width:44px;padding:6px 4px;align-self:flex-start"><button class="icon-btn" style="width:24px;height:24px;font-size:14px">&#x00D7;</button></div>
     </div>`;
   }).join('');
   card.querySelectorAll('.attr-criteria-col').forEach(n => { n.style.display = 'none'; });
@@ -50854,9 +50983,9 @@ function _impPvSamples(dm) {
   const W = 150;
   cols.forEach(c => {
     const th = document.createElement('th');
-    th.style.cssText = 'width:' + W + 'px;min-width:' + W + 'px;position:relative;font-size:10px;font-weight:600;padding:5px 8px;text-align:center;border-right:0.5px solid var(--border-light);box-sizing:border-box;vertical-align:top';
+    th.style.cssText = 'width:' + W + 'px;min-width:' + W + 'px;position:relative;font-size:12px;font-weight:600;padding:5px 8px;text-align:center;border-right:0.5px solid var(--border-light);box-sizing:border-box;vertical-align:top';
     const ta = document.createElement('textarea'); ta.className = 'sd-col-hdr-input'; ta.rows = 1; ta.value = c.title;
-    ta.style.cssText = 'width:100%;display:block;resize:none;overflow:hidden;border:none;background:transparent;outline:none;font-size:11px;font-weight:600;font-family:inherit;color:var(--text-primary);text-transform:none;letter-spacing:normal;line-height:1.3;text-align:center';
+    ta.style.cssText = 'width:100%;display:block;resize:none;overflow:hidden;border:none;background:transparent;outline:none;font-size:13px;font-weight:600;font-family:inherit;color:var(--text-primary);text-transform:none;letter-spacing:normal;line-height:1.3;text-align:center';
     th.appendChild(ta); hr.appendChild(th);
   });
   body.innerHTML = '';
@@ -50865,14 +50994,14 @@ function _impPvSamples(dm) {
     const ck = document.createElement('td'); ck.style.cssText = 'width:24px;min-width:24px;text-align:center;padding:6px 2px;border-right:0.5px solid var(--border-light);vertical-align:top';
     const cb = document.createElement('input'); cb.type = 'checkbox'; cb.style.cssText = 'width:13px;height:13px;accent-color:var(--wf-navy)'; ck.appendChild(cb); tr.appendChild(ck);
     const nm = document.createElement('td'); nm.textContent = i + 1;
-    nm.style.cssText = 'width:30px;min-width:30px;text-align:center;font-size:12px;padding:6px 8px;border-right:0.5px solid var(--border-light);background:var(--bg-secondary);vertical-align:top;color:var(--text-tertiary)';
+    nm.style.cssText = 'width:30px;min-width:30px;text-align:center;font-size:14px;padding:6px 8px;border-right:0.5px solid var(--border-light);background:var(--bg-secondary);vertical-align:top;color:var(--text-tertiary)';
     tr.appendChild(nm);
     const pRow = pr.find(x => x[0] === r[0]) || null;
     cols.forEach(c => {
       const o = useP ? 'wf' : (pRow && pRow[c.i] === r[c.i] ? 'wf' : 'user'), t = dm === 'user' && o !== 'user' ? '' : String(r[c.i] == null ? '' : r[c.i]);
       const td = document.createElement('td'); td.style.cssText = 'width:' + W + 'px;min-width:' + W + 'px;padding:0;border-right:0.5px solid var(--border-light);box-sizing:border-box;vertical-align:top';
       const ta = document.createElement('textarea'); ta.className = 'sd-cell-input'; ta.rows = 1; ta.value = t;
-      ta.style.cssText = 'width:100%;display:block;resize:none;overflow:hidden;border:none;background:transparent;outline:none;font-size:12px;font-family:inherit;line-height:1.4;color:var(--text-primary);padding:6px 8px;box-sizing:border-box';
+      ta.style.cssText = 'width:100%;display:block;resize:none;overflow:hidden;border:none;background:transparent;outline:none;font-size:14px;font-family:inherit;line-height:1.4;color:var(--text-primary);padding:6px 8px;box-sizing:border-box';
       if (t) _impPvMark(ta, o);
       td.appendChild(ta); tr.appendChild(td);
     });
@@ -50881,14 +51010,14 @@ function _impPvSamples(dm) {
   const tb = card.querySelector('#sd-table'); if (tb) tb.style.width = 'auto';
   const hint = card.querySelector('#sd-empty-hint'); if (hint) hint.style.display = cols.length ? 'none' : '';
   const out = [card];
-  if (rows.length > 100) { const m = document.createElement('div'); m.style.cssText = 'font-size:11px;color:var(--text-tertiary)'; m.textContent = 'Showing the first 100 of ' + rows.length + ' rows.'; out.push(m); }
+  if (rows.length > 100) { const m = document.createElement('div'); m.style.cssText = 'font-size:13px;color:var(--text-tertiary)'; m.textContent = 'Showing the first 100 of ' + rows.length + ' rows.'; out.push(m); }
   return out;
 }
 // Risks & controls card: each kept risk with the controls tied to it, the way the workpaper's table shows them.
 function _impPvRC(dm) {
   const card = _impPvClone(document.getElementById('sect-risks-controls')); if (!card) return null;
-  const ent = card.querySelector('#wpd-scope-entities'); if (ent) ent.innerHTML = '<span style="font-size:12px;color:var(--text-tertiary);font-style:italic">No entities linked — click Add / edit to link assessment entities to this workpaper.</span>';
-  const fs = card.querySelector('#wpd-fs-accounts'); if (fs) fs.innerHTML = '<span style="font-size:12px;color:var(--text-tertiary);font-style:italic">None linked — click "Add / edit" to link accounts or footnotes.</span>';
+  const ent = card.querySelector('#wpd-scope-entities'); if (ent) ent.innerHTML = '<span style="font-size:14px;color:var(--text-tertiary);font-style:italic">No entities linked — click Add / edit to link assessment entities to this workpaper.</span>';
+  const fs = card.querySelector('#wpd-fs-accounts'); if (fs) fs.innerHTML = '<span style="font-size:14px;color:var(--text-tertiary);font-style:italic">None linked — click "Add / edit" to link accounts or footnotes.</span>';
   const rowsOf = k => {
     const sc = _imp.sec[k]; if (!sc || (sc.na && dm !== 'proposed')) return [];
     const props = (sc.prop && sc.prop.rows) || [], byId = id => props.find(x => x.rid === id) || {};
@@ -50911,10 +51040,10 @@ function _impPvRC(dm) {
   const rowHtml = (riskCell, cs) => `<tr style="border-bottom:0.5px solid var(--border-light)"><td style="padding:9px 12px;vertical-align:top">${riskCell}</td><td style="padding:9px 12px;vertical-align:top"><div style="display:flex;flex-wrap:wrap;gap:4px">${cs.map(c => tag('ctrl-tag', escHtml(cLabel(c)), c.o)).join('')}</div></td></tr>`;
   let html = risks.map(r => {
     const cs = ctrls.filter(c => tied(c, r)); cs.forEach(c => used.add(c));
-    return rowHtml(tag('risk-tag', `<span style="font-size:10px;font-weight:700;opacity:0.7;margin-right:5px">${escHtml(r.id || 'New')}</span>${escHtml(rLabel(r))}`, r.o), cs);
+    return rowHtml(tag('risk-tag', `<span style="font-size:12px;font-weight:700;opacity:0.7;margin-right:5px">${escHtml(r.id || 'New')}</span>${escHtml(rLabel(r))}`, r.o), cs);
   }).join('');
   const loose = ctrls.filter(c => !used.has(c));
-  if (loose.length) html += rowHtml('<span style="font-size:12px;color:var(--text-tertiary);font-style:italic">No linked risk</span>', loose);
+  if (loose.length) html += rowHtml('<span style="font-size:14px;color:var(--text-tertiary);font-style:italic">No linked risk</span>', loose);
   const tb = card.querySelector('#risks-tbody'), table = card.querySelector('#risks-table'), em = card.querySelector('#risks-empty-msg');
   if (tb) tb.innerHTML = html;
   if (table) table.style.display = html ? '' : 'none';
@@ -50939,24 +51068,23 @@ function _impWpPreview(k, dm) {
   return _impPvInert(wrap);
 }
 function _impRenderSide() {
-  const el = document.getElementById('imp-side'), tt = document.getElementById('imp-side-title'); if (!el || !_imp) return;
+  const el = _impById('imp-side'), tt = _impById('imp-side-title'); if (!el || !_imp) return;
   _impSnapProps();
   const pv = _imp.pv || (_imp.pv = { mode: 'wf', sec: '', data: 'combined' });
   const cur = _impCurSec(); if (cur && pv.lastCur !== cur) { pv.lastCur = cur; pv.sec = cur; }
   if (tt) {
-    const tab = (m, label) => `<button class="btn-s" data-imp-tab="${m}" style="font-size:12px;padding:4px 10px;${pv.mode === m ? 'background:var(--wf-navy);color:#fff;border-color:var(--wf-navy)' : ''}">${label}</button>`;
+    const tab = (m, label) => `<button class="btn-s" data-imp-tab="${m}" style="font-size:14px;padding:4px 10px;${pv.mode === m ? 'background:var(--wf-navy);color:#fff;border-color:var(--wf-navy)' : ''}">${label}</button>`;
     const h = '<div style="display:flex;gap:6px">' + tab('wf', 'WaveFire workpaper') + tab('src', 'Source file') + '</div>';
     if (tt.dataset.sig !== h) { tt.dataset.sig = h; tt.innerHTML = h; tt.querySelectorAll('[data-imp-tab]').forEach(b => b.onclick = () => { pv.mode = b.dataset.impTab; el.dataset.sig = ''; _impRenderSide(); }); }
   }
-  const col = document.getElementById('imp-sidecol');   // wider while it shows the workpaper, so the page layout is not squeezed
-  if (col) col.style.width = pv.mode === 'wf' ? 'min(780px,52vw)' : 'min(520px,42vw)';
+  _impSideAuto(pv.mode);   // wider while it shows the workpaper, until the user drags the separator
   if (pv.mode === 'wf') {
     const avail = _IMP_PVSEC.filter(([k]) => _imp.sec[k]);
     if (!avail.length) { const m = '<div style="color:var(--text-tertiary)">The preview of the WaveFire workpaper appears here once the first section has been proposed. It updates as you type.</div>'; if (el.dataset.sig !== 'e' + m) { el.dataset.sig = 'e' + m; el.innerHTML = m; } return; }
     if (!avail.some(([k]) => k === pv.sec)) pv.sec = avail[avail.length - 1][0];
     const opt = (v, t, sel) => `<option value="${v}"${sel ? ' selected' : ''}>${t}</option>`;
     const ctl = `<div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:8px"><select id="imp-pv-sec" style="font-size:12px;padding:3px 6px">${avail.map(([k, t]) => opt(k, t, k === pv.sec)).join('')}</select><select id="imp-pv-data" style="font-size:12px;padding:3px 6px">${opt('combined', 'WaveFire and your entries', pv.data === 'combined')}${opt('proposed', 'WaveFire proposed only', pv.data === 'proposed')}${opt('user', 'Your entries only', pv.data === 'user')}</select></div>` +
-      `<div style="font-size:11px;color:#6b7280;margin-bottom:8px"><span style="background:#e8f1fc;border-bottom:2px solid #60a5fa;padding:1px 4px">proposed by WaveFire</span> &nbsp; <span style="background:#fff1e0;border-bottom:2px solid #f59e0b;padding:1px 4px">entered or changed by you</span> &nbsp; This part of the workpaper as it will look, built from the data on screen.</div>`;
+      `<div style="font-size:13px;color:#6b7280;margin-bottom:8px"><span style="background:#e8f1fc;border-bottom:2px solid #60a5fa;padding:1px 4px">proposed by WaveFire</span> &nbsp; <span style="background:#fff1e0;border-bottom:2px solid #f59e0b;padding:1px 4px">entered or changed by you</span> &nbsp; This part of the workpaper as it will look, built from the data on screen.</div>`;
     const sig = 'w' + JSON.stringify([pv.sec, pv.data, _imp.sec, _imp.draftRef]);
     if (el.dataset.sig === sig) return;
     const top = el.scrollTop; el.dataset.sig = sig;
@@ -50964,34 +51092,34 @@ function _impRenderSide() {
     el.innerHTML = ctl + (node ? '' : _impMockHtml(pv.sec, pv.data));
     if (node) {
       el.appendChild(node);
-      const W = 720, room = el.clientWidth - 28;   // narrower than the page needs: lay it out at 720px and scale it down to fit
-      if (room > 0 && room < W) { node.style.width = W + 'px'; node.style.zoom = String(room / W); }
+      node.style.width = '720px'; node.classList.add('imp-wpnode');   // laid out at 720px; the panel zoom (Fit by default) scales it
       node.querySelectorAll('textarea').forEach(t => { t.style.height = 'auto'; t.style.height = (t.scrollHeight + 2) + 'px'; });
     }
     el.scrollTop = top;
     el.querySelector('#imp-pv-sec').onchange = e => { pv.sec = e.target.value; pv.lastCur = _impCurSec(); el.dataset.sig = ''; _impRenderSide(); };
     el.querySelector('#imp-pv-data').onchange = e => { pv.data = e.target.value; el.dataset.sig = ''; _impRenderSide(); };
+    _impWrapZoom(el);
     return;
   }
   // source file
   const v = _imp.view;
   if (!v) { const m = '<div style="color:var(--text-tertiary)">Choose a file in the banner above to preview all of it, or click a "Found in" link (or its eye) to see where a value came from.</div>'; if (el.dataset.sig !== 's' + m) { el.dataset.sig = 's' + m; el.innerHTML = m; } return; }
-  const sig = JSON.stringify(['v', v.fid, v.page, v.hl || '', !!v.text, v.src || '', _imp.units.length]);
+  const sig = JSON.stringify(['v', v.fid, v.page, v.hl || '', !!v.text, v.src || '', _imp.units.length, _impPz.fit ? Math.round((el.clientWidth || 0) / 6) : -1, _impPz.fit ? 0 : _impPz.z]);
   if (el.dataset.sig === sig) return;
   el.dataset.sig = sig;
   const f = _imp.files.find(x => x.id === v.fid) || { name: '', id: '' };
   const pickable = _imp.files.filter(x => _impPdf[x.id] || _imp.units.some(u => u.f === x.id));
-  const fileSel = `<select id="imp-v-file" style="font-size:12px;padding:3px 6px;max-width:190px">${pickable.map(x => `<option value="${escAttr(x.id)}"${x.id === v.fid ? ' selected' : ''}>${escHtml(x.name)}</option>`).join('')}</select>`;
+  const fileSel = `<select id="imp-v-file" style="font-size:14px;padding:3px 6px;max-width:190px">${pickable.map(x => `<option value="${escAttr(x.id)}"${x.id === v.fid ? ' selected' : ''}>${escHtml(x.name)}</option>`).join('')}</select>`;
   const bindFile = () => { const s2 = el.querySelector('#imp-v-file'); if (s2) s2.onchange = e => { _imp.view = { fid: e.target.value, page: 1, hl: '', text: !_impPdf[e.target.value] }; el.dataset.sig = ''; _impRenderSide(); }; };
   if (v.text || !_impPdf[v.fid]) {
     const why = f.pdfStatus && f.pdfOk !== 'ok' ? f.pdfStatus : (f.pdfOk === 'ok' ? 'The PDF pages are not kept after resuming; attach the file again to see them.' : '');
-    el.innerHTML = `<div style="display:flex;align-items:center;gap:6px;margin-bottom:8px">${fileSel}<button class="btn-s" id="imp-v-dltxt" style="font-size:12px">Download text</button>${_impPdf[v.fid] ? '<button class="btn-s" id="imp-v-aspages" style="font-size:12px">Show pages</button>' : ''}</div><div style="padding:6px 8px;background:#fffbeb;color:#b45309;border-radius:4px;margin-bottom:6px">${v.forced ? 'Showing the text that was read instead of the pages' : 'No page images for this file' + (why ? ' (' + escHtml(why.slice(0, 160)) + ')' : '')}. This is the text that was read${v.hl ? '; the line with the value is marked' : ''}.</div>${_impTextViewHtml(v)}`;
-    bindFile(); const d = el.querySelector('#imp-v-dltxt'); if (d) d.onclick = () => _impDlTxt(v.fid);
+    el.innerHTML = `<div style="display:flex;align-items:center;gap:6px;margin-bottom:8px">${fileSel}<button class="btn-s" id="imp-v-dltxt" style="font-size:14px">Download text</button>${_impPdf[v.fid] ? '<button class="btn-s" id="imp-v-aspages" style="font-size:14px">Show pages</button>' : ''}</div><div style="padding:6px 8px;background:#fffbeb;color:#b45309;border-radius:4px;margin-bottom:6px">${v.forced ? 'Showing the text that was read instead of the pages' : 'No page images for this file' + (why ? ' (' + escHtml(why.slice(0, 160)) + ')' : '')}. This is the text that was read${v.hl ? '; the line with the value is marked' : ''}.</div>${_impTextViewHtml(v)}`;
+    bindFile(); _impWrapZoom(el); const d = el.querySelector('#imp-v-dltxt'); if (d) d.onclick = () => _impDlTxt(v.fid);
     const ap = el.querySelector('#imp-v-aspages'); if (ap) ap.onclick = () => { _imp.view = { fid: v.fid, page: 1, hl: v.hl || '', find: !!v.hl }; el.dataset.sig = ''; _impRenderSide(); };
     const hit = el.querySelector('#imp-hit'); if (hit) hit.scrollIntoView({ block: 'center' });
     return;
   }
-  el.innerHTML = `<div style="display:flex;align-items:center;gap:6px;margin-bottom:8px;flex-wrap:wrap">${fileSel}<button class="btn-s" id="imp-v-prev" style="font-size:12px">&lsaquo;</button><span id="imp-v-pg" style="font-size:12px"></span><button class="btn-s" id="imp-v-next" style="font-size:12px">&rsaquo;</button><button class="btn-s" id="imp-v-dl" style="font-size:12px">Download PDF</button><button class="btn-s" id="imp-v-astext" style="font-size:12px" title="Use this if the pages look blank or unreadable">Show as text</button>${f.converted ? '<span style="font-size:11px;color:var(--text-tertiary)">PDF copy of the original</span>' : ''}</div><div id="imp-v-note" style="font-size:12px;color:var(--text-tertiary)"></div><div id="imp-v-wrap" style="position:relative;display:inline-block;max-width:100%"><canvas id="imp-v-cv" style="display:block;max-width:100%;background:#fff;border:1px solid #d6dbe3"></canvas><div id="imp-v-hl" style="position:absolute;left:0;top:0;width:100%;height:100%;pointer-events:none"></div></div>`;
+  el.innerHTML = `<div style="display:flex;align-items:center;gap:6px;margin-bottom:8px;flex-wrap:wrap">${fileSel}<button class="btn-s" id="imp-v-prev" style="font-size:14px">&lsaquo;</button><span id="imp-v-pg" style="font-size:14px"></span><button class="btn-s" id="imp-v-next" style="font-size:14px">&rsaquo;</button><button class="btn-s" id="imp-v-dl" style="font-size:14px">Download PDF</button><button class="btn-s" id="imp-v-astext" style="font-size:14px" title="Use this if the pages look blank or unreadable">Show as text</button>${f.converted ? '<span style="font-size:13px;color:var(--text-tertiary)">PDF copy of the original</span>' : ''}</div><div id="imp-v-note" style="font-size:14px;color:var(--text-tertiary)"></div><div id="imp-v-wrap" style="position:relative;display:inline-block;max-width:none"><canvas id="imp-v-cv" style="display:block;max-width:none;background:#fff;border:1px solid #d6dbe3"></canvas><div id="imp-v-hl" style="position:absolute;left:0;top:0;width:100%;height:100%;pointer-events:none"></div></div>`;
   bindFile();
   el.querySelector('#imp-v-dl').onclick = () => _impDlPdf(v.fid);
   el.querySelector('#imp-v-astext').onclick = () => { _imp.view = { fid: v.fid, text: true, src: '', hl: v.hl || '', forced: true }; el.dataset.sig = ''; _impRenderSide(); };
@@ -51080,7 +51208,7 @@ function _impGlimpse(src, hl) {
   if (!best) { best = order[0]; at = 0; }
   const lines = (best.t || '').split('\n'), from = Math.max(0, at - 3), to = Math.min(lines.length, at + 9);
   const where = best.s ? 'sheet "' + best.s + '"' : best.p ? 'page ' + best.p : 'text';
-  const body = lines.slice(from, to).map((l, k) => `<div style="padding:1px 8px;white-space:pre-wrap;word-break:break-word;font-family:Consolas,monospace;font-size:11px;${found && from + k === at ? 'background:rgba(250,204,21,.45)' : ''}">${escHtml(l.slice(0, 400))}</div>`).join('');
+  const body = lines.slice(from, to).map((l, k) => `<div style="padding:1px 8px;white-space:pre-wrap;word-break:break-word;font-family:Consolas,monospace;font-size:13px;${found && from + k === at ? 'background:rgba(250,204,21,.45)' : ''}">${escHtml(l.slice(0, 400))}</div>`).join('');
   return { head: (f ? f.name + ' \u00b7 ' : '') + where + (found ? '' : ' (value not located)'), html: '<div style="padding:4px 0">' + body + '</div>', found };
 }
 async function _impPreview(a) {
@@ -51088,7 +51216,7 @@ async function _impPreview(a) {
   const src = a.dataset.impSrc || '', hl = a.dataset.impHl || '', f = _impFindFile(src);
   const old = document.getElementById('imp-prev'); if (old) old.remove();
   const box = document.createElement('div'); box.id = 'imp-prev';
-  box.style.cssText = 'position:fixed;z-index:100001;width:640px;background:#fff;color:#111;border:1px solid #8db8ea;border-radius:8px;box-shadow:0 6px 24px rgba(0,0,0,.25);overflow:hidden;font-size:11px;pointer-events:none';
+  box.style.cssText = 'position:fixed;z-index:100001;width:640px;background:#fff;color:#111;border:1px solid #8db8ea;border-radius:8px;box-shadow:0 6px 24px rgba(0,0,0,.25);overflow:hidden;font-size:13px;pointer-events:none';
   box.innerHTML = '<div id="imp-prev-h" style="padding:5px 8px;background:#e8f1fc;font-weight:700;white-space:nowrap;overflow:hidden;text-overflow:ellipsis"></div><div id="imp-prev-v" style="position:relative;height:360px;overflow:hidden;background:#f3f4f6"><div id="imp-prev-n" style="padding:8px;color:#6b7280">Loading the page…</div></div><div style="padding:4px 8px;color:#6b7280">Click to open it in the panel on the right.</div>';
   const r = a.getBoundingClientRect(); let top = r.bottom + 6; if (top + 410 > window.innerHeight) top = Math.max(8, r.top - 416);
   box.style.left = Math.max(8, Math.min(r.left, window.innerWidth - 648)) + 'px'; box.style.top = top + 'px';
@@ -51150,11 +51278,11 @@ async function _impShowSource(src, hl) {
   if (!f || !_impPdf[f.id]) {
     const g = f || (_imp.files.length === 1 ? _imp.files[0] : null);
     _imp.pv.mode = 'src'; _imp.view = { fid: g ? g.id : '', text: true, src: src || '', hl: hl || '' };
-    const el = document.getElementById('imp-side'); if (el) el.dataset.sig = ''; _impRenderSide(); return;
+    const el = _impById('imp-side'); if (el) el.dataset.sig = ''; _impRenderSide(); return;
   }
   let page = 0; const m = /(?:page|pg\.?|p\.)\s*(\d+)/i.exec(src || ''); if (m) page = +m[1];
   _imp.pv.mode = 'src'; _imp.view = { fid: f.id, page: page || 1, hl: hl || '', find: !page };
-  const el = document.getElementById('imp-side'); if (el) el.dataset.sig = '';
+  const el = _impById('imp-side'); if (el) el.dataset.sig = '';
   _impRenderSide();
 }
 async function _impDrawView(el, v, sig) {
@@ -51168,9 +51296,10 @@ async function _impDrawView(el, v, sig) {
     }
     if (el.dataset.sig !== sig && !(_imp.view === v)) return;
     v.page = Math.min(Math.max(1, v.page), doc.numPages);
+    _impZoomLabel();
     const pgEl = el.querySelector('#imp-v-pg'); if (pgEl) pgEl.textContent = 'Page ' + v.page + ' of ' + doc.numPages;
     const page = await doc.getPage(v.page), wrap = el.querySelector('#imp-v-wrap'), cv = el.querySelector('#imp-v-cv'); if (!cv) return;
-    const w = Math.max(280, el.clientWidth - 6), v1 = page.getViewport({ scale: 1 }), scale = w / v1.width, dpr = Math.min(2, window.devicePixelRatio || 1);
+    const w = Math.max(160, 640 * _impEffZ(el, 'pdf')), v1 = page.getViewport({ scale: 1 }), scale = w / v1.width, dpr = Math.min(2, window.devicePixelRatio || 1);
     const vp = page.getViewport({ scale: scale * dpr });
     cv.width = vp.width; cv.height = vp.height; cv.style.width = (vp.width / dpr) + 'px'; cv.style.height = (vp.height / dpr) + 'px';
     await Promise.race([page.render({ canvasContext: cv.getContext('2d'), viewport: vp }).promise, new Promise((_, rj) => setTimeout(() => rj(new Error('The page took too long to draw.')), 20000))]);
@@ -51466,7 +51595,7 @@ function _impLeavePrompt() {
   const ov = document.getElementById('imp-overlay'); if (!ov || document.getElementById('imp-leave')) return;
   const d = document.createElement('div'); d.id = 'imp-leave';
   d.style.cssText = 'position:absolute;inset:0;background:rgba(0,0,0,0.45);display:flex;align-items:center;justify-content:center;z-index:5';
-  d.innerHTML = `<div style="background:#fff;color:#111;border-radius:10px;padding:20px 22px;max-width:460px;box-shadow:0 10px 40px rgba(0,0,0,0.3)"><div style="font-size:15px;font-weight:700;margin-bottom:8px">Leave this import?</div><div style="font-size:13px;line-height:1.5;margin-bottom:14px">The draft <b>${escHtml(_imp.draftRef)}</b> already exists with the sections you confirmed. You can keep it as it is, delete it (this cannot be undone), or go on with the import. Risks and controls already added to the library are not removed.</div><div id="imp-leave-err" style="font-size:12px;color:#dc2626;margin-bottom:8px"></div><div style="display:flex;gap:8px;justify-content:flex-end"><button class="btn-s" data-imp-lv="continue" style="font-size:12px">Continue import</button><button class="btn-s" data-imp-lv="delete" style="font-size:12px;color:#b91c1c">Delete the draft</button><button class="btn-p" data-imp-lv="keep" style="font-size:12px">Keep the draft</button></div></div>`;
+  d.innerHTML = `<div style="background:#fff;color:#111;border-radius:10px;padding:20px 22px;max-width:460px;box-shadow:0 10px 40px rgba(0,0,0,0.3)"><div style="font-size:17px;font-weight:700;margin-bottom:8px">Leave this import?</div><div style="font-size:15px;line-height:1.5;margin-bottom:14px">The draft <b>${escHtml(_imp.draftRef)}</b> already exists with the sections you confirmed. You can keep it as it is, delete it (this cannot be undone), or go on with the import. Risks and controls already added to the library are not removed.</div><div id="imp-leave-err" style="font-size:14px;color:#dc2626;margin-bottom:8px"></div><div style="display:flex;gap:8px;justify-content:flex-end"><button class="btn-s" data-imp-lv="continue" style="font-size:14px">Continue import</button><button class="btn-s" data-imp-lv="delete" style="font-size:14px;color:#b91c1c">Delete the draft</button><button class="btn-p" data-imp-lv="keep" style="font-size:14px">Keep the draft</button></div></div>`;
   ov.appendChild(d);
   d.querySelector('[data-imp-lv="continue"]').onclick = () => d.remove();
   d.querySelector('[data-imp-lv="keep"]').onclick = () => closeImportWorkpaper(true);
@@ -51504,7 +51633,7 @@ function _impPrevKey(cur) {
   return '';
 }
 function _impBackBtn(c) {
-  return c && _impPrevKey(c.section || 'header') ? '<button class="btn-s" data-imp-act="back" style="font-size:12px;margin-right:8px">&larr; Back</button>' : '';
+  return c && _impPrevKey(c.section || 'header') ? '<button class="btn-s" data-imp-act="back" style="font-size:14px;margin-right:8px">&larr; Back</button>' : '';
 }
 async function _impReopenMode() {
   _imp.chat.forEach(m => { if (m.card && m.card.type === 'form' && !m.card.answered) m.card.superseded = true; });
@@ -51582,7 +51711,7 @@ function _impFieldNa(key, on) {
 }
 function _impKindChip(k) {
   const m = { gap: ['Not found, please enter', '#b45309', '#fef3c7'], choose: ['Several found, pick one or enter your own', '#1d4ed8', '#dbeafe'], confirm: ['Please confirm', '#166534', '#dcfce7'] }[k] || ['', '#555', '#eee'];
-  return `<span style="font-size:10px;font-weight:700;padding:1px 7px;border-radius:9px;color:${m[1]};background:${m[2]};margin-left:8px">${m[0]}</span>`;
+  return `<span style="font-size:12px;font-weight:700;padding:1px 7px;border-radius:9px;color:${m[1]};background:${m[2]};margin-left:8px">${m[0]}</span>`;
 }
 function _impFormHtml(c) {
   if (c.section === 'attrs' && !c.superseded) return _impAttrsHtml(c);
@@ -51590,7 +51719,7 @@ function _impFormHtml(c) {
   if (c.section === 'samples' && !c.superseded) return _impSamplesHtml(c);
   if (c.superseded) return '<div style="margin-top:6px;font-style:italic;color:var(--text-tertiary)">Replaced by the updated form below.</div>';
   if (c.answered) {
-    return '<table style="margin-top:8px;font-size:12px;border-collapse:collapse;white-space:normal;width:100%">' + (c.snapshot || []).map(r =>
+    return '<table style="margin-top:8px;font-size:14px;border-collapse:collapse;white-space:normal;width:100%">' + (c.snapshot || []).map(r =>
       `<tr><td style="padding:3px 10px 3px 0;vertical-align:top;color:var(--text-tertiary);white-space:nowrap">${escHtml(r.label)}</td><td style="padding:3px 0;vertical-align:top">${r.na ? '<i>Not applicable</i>' : (r.value ? escHtml(r.value.length > 700 ? r.value.slice(0, 700) + '…' : r.value) : '<i style="color:var(--text-tertiary)">blank</i>')}</td></tr>`).join('') + '</table>';
   }
   const sec = _imp.sec[c.section]; if (!sec) return '';
@@ -51598,17 +51727,17 @@ function _impFormHtml(c) {
   const rows = sec.fields.map(f => {
     const lockRef = !!_imp.draftRef && c.section === 'header' && (f.key === 'year' || f.key === 'code' || f.key === 'seq');
     const dis = !live || f.na || lockRef ? 'disabled' : '';
-    const base = 'width:100%;font-size:13px;padding:6px 8px;border:1px solid ' + (f.err ? '#dc2626' : 'rgba(0,0,0,0.2)') + ';border-radius:6px;font-family:inherit;background:#fff;color:#111;box-sizing:border-box';
+    const base = 'width:100%;font-size:15px;padding:6px 8px;border:1px solid ' + (f.err ? '#dc2626' : 'rgba(0,0,0,0.2)') + ';border-radius:6px;font-family:inherit;background:#fff;color:#111;box-sizing:border-box';
     let inp;
     if (f.input === 'textarea') inp = `<textarea data-imp-f="${f.key}" rows="${f.rows || 3}" ${dis} style="${base};resize:vertical">${escHtml(f.value || '')}</textarea>`;
     else if (f.input === 'select') inp = `<select data-imp-f="${f.key}" ${dis} style="${base}"><option value="">${escHtml(f.blankLabel || '')}</option>${(f.options || []).map(o => `<option value="${escAttr(o)}"${o === f.value ? ' selected' : ''}>${escHtml((f.labels && f.labels[o]) || o)}</option>`).join('')}</select>`;
     else inp = `<input data-imp-f="${f.key}" type="${f.input}" ${f.max ? 'maxlength="' + f.max + '"' : ''} ${f.input === 'number' ? 'min="0"' : ''} value="${escAttr(f.value || '')}" ${dis} style="${base}">`;
     const cands = f.kind === 'choose' ? '<div style="margin:4px 0 6px">' + f.cands.map((cd, i) =>
-      `<label style="display:block;font-size:12px;margin:2px 0;cursor:pointer"><input type="radio" name="imp-pick-${f.key}" data-imp-pick="${f.key}" data-i="${i}" ${dis} ${cd.v === f.value ? 'checked' : ''}> ${escHtml(String(cd.v).slice(0, 200))}${cd.src ? ` <span style="color:var(--text-tertiary)">· ${_impSrcLink(cd.src, cd.v)}</span>` : ''}</label>`).join('') + '</div>' : '';
-    const src = f.kind === 'confirm' && f.src ? `<div style="font-size:11px;color:var(--text-tertiary);margin-top:2px">Found in: ${_impSrcLink(f.src, f.value)}</div>` : (f.note ? `<div style="font-size:11px;color:var(--text-tertiary);margin-top:2px">${escHtml(f.note)}</div>` : '');
-    return `<div style="margin-bottom:12px"><div style="font-size:12px;font-weight:700;margin-bottom:3px">${escHtml(f.label)}${f.required ? ' *' : ''}${_impKindChip(f.kind)}${f.required || f.key === 'template' || f.key === 'code' ? '' : `<label style="float:right;font-weight:400;font-size:11px;color:var(--text-tertiary);cursor:pointer"><input type="checkbox" data-imp-na="${f.key}" ${f.na ? 'checked' : ''} ${live ? '' : 'disabled'}> Not applicable</label>`}</div>${cands}${inp}${src}${f.key === 'seq' ? `<div id="imp-refprev" style="font-size:12px;font-weight:700;margin-top:4px">Reference: ${escHtml(_imp.draftRef || _impRefOf(sec.fields).ref)}${_imp.draftRef ? ' <span style="font-weight:400;color:var(--text-tertiary)">(fixed once the draft is created)</span>' : ''}</div>` : ''}${f.err ? `<div style="font-size:11px;color:#dc2626;margin-top:2px">${escHtml(f.err)}</div>` : ''}</div>`;
+      `<label style="display:block;font-size:14px;margin:2px 0;cursor:pointer"><input type="radio" name="imp-pick-${f.key}" data-imp-pick="${f.key}" data-i="${i}" ${dis} ${cd.v === f.value ? 'checked' : ''}> ${escHtml(String(cd.v).slice(0, 200))}${cd.src ? ` <span style="color:var(--text-tertiary)">· ${_impSrcLink(cd.src, cd.v)}</span>` : ''}</label>`).join('') + '</div>' : '';
+    const src = f.kind === 'confirm' && f.src ? `<div style="font-size:13px;color:var(--text-tertiary);margin-top:2px">Found in: ${_impSrcLink(f.src, f.value)}</div>` : (f.note ? `<div style="font-size:13px;color:var(--text-tertiary);margin-top:2px">${escHtml(f.note)}</div>` : '');
+    return `<div style="margin-bottom:12px"><div style="font-size:14px;font-weight:700;margin-bottom:3px">${escHtml(f.label)}${f.required ? ' *' : ''}${_impKindChip(f.kind)}${f.required || f.key === 'template' || f.key === 'code' ? '' : `<label style="float:right;font-weight:400;font-size:13px;color:var(--text-tertiary);cursor:pointer"><input type="checkbox" data-imp-na="${f.key}" ${f.na ? 'checked' : ''} ${live ? '' : 'disabled'}> Not applicable</label>`}</div><div style="margin-left:22px">${cands}${inp}${src}${f.key === 'seq' ? `<div id="imp-refprev" style="font-size:14px;font-weight:700;margin-top:4px">Reference: ${escHtml(_imp.draftRef || _impRefOf(sec.fields).ref)}${_imp.draftRef ? ' <span style="font-weight:400;color:var(--text-tertiary)">(fixed once the draft is created)</span>' : ''}</div>` : ''}${f.err ? `<div style="font-size:13px;color:#dc2626;margin-top:2px">${escHtml(f.err)}</div>` : ''}</div></div>`;
   }).join('');
-  return `<div style="margin-top:10px;white-space:normal;color:#111;border-radius:8px;padding:12px 14px;${live ? 'margin-left:22px;background:#e8f1fc;border:1px solid #8db8ea;box-shadow:0 1px 4px rgba(37,99,235,.18)' : 'background:#fff;border:0.5px solid var(--border-light)'}">${rows}${live ? `${_impBackBtn(c)}<button class="btn-p" data-imp-act="${c.section === 'proc' ? 'procSubmit' : 'hdrSubmit'}" style="font-size:12px">Confirm and save this section</button>` : ''}</div>`;
+  return `<div style="margin-top:10px;white-space:normal;color:#111;border-radius:8px;padding:12px 14px;${live ? 'margin-left:22px;background:#e8f1fc;border:1px solid #8db8ea;box-shadow:0 1px 4px rgba(37,99,235,.18)' : 'background:#fff;border:0.5px solid var(--border-light)'}">${rows}${live ? `${_impBackBtn(c)}<button class="btn-p" data-imp-act="${c.section === 'proc' ? 'procSubmit' : 'hdrSubmit'}" style="font-size:14px">Confirm and save this section</button>` : ''}</div>`;
 }
 
 // ── Section 1: workpaper information ───────────────────────────────────────────────────────────────
@@ -51812,20 +51941,20 @@ function _impSamplesHtml(c) {
   if (c.answered) return `<div style="margin-top:6px">${escHtml(c.summary || '')}</div>`;
   if (!sm || !sm.cols) return '';
   const live = _imp.pending === c.id && !_imp.busy, dis = live ? '' : 'disabled';
-  const src = sm.where ? `<div style="font-size:11px;color:var(--text-tertiary);margin-top:4px">Found in: ${_impSrcLink(sm.where, sm.rows[0].join(' '))}</div>` : '';
-  const cell = 'font-size:12px;padding:4px 6px;border:1px solid rgba(0,0,0,0.2);border-radius:4px;background:#fff;color:#111;width:100%;min-width:90px;box-sizing:border-box';
+  const src = sm.where ? `<div style="font-size:13px;color:var(--text-tertiary);margin-top:4px">Found in: ${_impSrcLink(sm.where, sm.rows[0].join(' '))}</div>` : '';
+  const cell = 'font-size:14px;padding:4px 6px;border:1px solid rgba(0,0,0,0.2);border-radius:4px;background:#fff;color:#111;width:100%;min-width:90px;box-sizing:border-box';
   if (sm.phase === 'ask') {
     const prev = sm.rows.slice(0, 3).map(r => '<tr>' + sm.cols.slice(0, 6).map((_, i) => `<td style="padding:2px 8px;border-bottom:0.5px solid var(--border-light)">${escHtml(String(r[i] || '').slice(0, 40))}</td>`).join('') + '</tr>').join('');
-    return `<div style="margin-top:10px;white-space:normal;color:#111;border-radius:8px;padding:12px 14px;${live ? 'margin-left:22px;background:#e8f1fc;border:1px solid #8db8ea;box-shadow:0 1px 4px rgba(37,99,235,.18)' : 'background:#fff;border:0.5px solid var(--border-light)'}"><div style="overflow-x:auto"><table style="font-size:12px;border-collapse:collapse"><tr>${sm.cols.slice(0, 6).map(c => `<th style="text-align:left;padding:2px 8px;border-bottom:1px solid var(--border-light)">${escHtml(c.title)}</th>`).join('')}</tr>${prev}</table></div>${sm.cols.length > 6 || sm.rows.length > 3 ? '<div style="font-size:11px;color:var(--text-tertiary);margin-top:2px">Preview of the first rows and columns.</div>' : ''}${src}
-      <div style="margin-top:10px">${live ? _impBackBtn(c) + '<button class="btn-p" data-imp-act="smpRetain" style="font-size:12px;margin-right:8px">Keep the sample list</button><button class="btn-s" data-imp-act="smpSkip" style="font-size:12px">Create without sample data</button>' : ''}</div></div>`;
+    return `<div style="margin-top:10px;white-space:normal;color:#111;border-radius:8px;padding:12px 14px;${live ? 'margin-left:22px;background:#e8f1fc;border:1px solid #8db8ea;box-shadow:0 1px 4px rgba(37,99,235,.18)' : 'background:#fff;border:0.5px solid var(--border-light)'}"><div style="overflow-x:auto"><table style="font-size:14px;border-collapse:collapse"><tr>${sm.cols.slice(0, 6).map(c => `<th style="text-align:left;padding:2px 8px;border-bottom:1px solid var(--border-light)">${escHtml(c.title)}</th>`).join('')}</tr>${prev}</table></div>${sm.cols.length > 6 || sm.rows.length > 3 ? '<div style="font-size:13px;color:var(--text-tertiary);margin-top:2px">Preview of the first rows and columns.</div>' : ''}${src}
+      <div style="margin-top:10px">${live ? _impBackBtn(c) + '<button class="btn-p" data-imp-act="smpRetain" style="font-size:14px;margin-right:8px">Keep the sample list</button><button class="btn-s" data-imp-act="smpSkip" style="font-size:14px">Create without sample data</button>' : ''}</div></div>`;
   }
   const sus = sm.cols.filter(c => c.suspect).map(c => c.title);
-  const head = sm.cols.map((c, i) => `<th style="padding:2px 4px;vertical-align:bottom;min-width:110px"><label style="font-weight:400;font-size:11px;display:block;cursor:pointer"><input type="checkbox" data-imp-sk="${i}" ${c.keep ? 'checked' : ''} ${dis}> Keep</label><input data-imp-s="t:${i}" value="${escAttr(c.title)}" ${dis} style="${cell};font-weight:700"></th>`).join('');
-  const body = sm.rows.map((r, ri) => `<tr>${sm.cols.map((_, ci) => `<td style="padding:2px 4px"><input data-imp-s="c:${ri}:${ci}" value="${escAttr(r[ci] || '')}" ${dis} style="${cell}"></td>`).join('')}${live ? `<td style="padding:2px 4px"><button class="btn-s" data-imp-act="smpDel" data-arg="${ri}" style="font-size:11px;padding:3px 6px;color:#b91c1c">Remove</button></td>` : ''}</tr>`).join('');
+  const head = sm.cols.map((c, i) => `<th style="padding:2px 4px;vertical-align:bottom;min-width:110px"><label style="font-weight:400;font-size:13px;display:block;cursor:pointer"><input type="checkbox" data-imp-sk="${i}" ${c.keep ? 'checked' : ''} ${dis}> Keep</label><input data-imp-s="t:${i}" value="${escAttr(c.title)}" ${dis} style="${cell};font-weight:700"></th>`).join('');
+  const body = sm.rows.map((r, ri) => `<tr>${sm.cols.map((_, ci) => `<td style="padding:2px 4px"><input data-imp-s="c:${ri}:${ci}" value="${escAttr(r[ci] || '')}" ${dis} style="${cell}"></td>`).join('')}${live ? `<td style="padding:2px 4px"><button class="btn-s" data-imp-act="smpDel" data-arg="${ri}" style="font-size:13px;padding:3px 6px;color:#b91c1c">Remove</button></td>` : ''}</tr>`).join('');
   return `<div style="margin-top:10px;white-space:normal;color:#111;border-radius:8px;padding:12px 14px;${live ? 'margin-left:22px;background:#e8f1fc;border:1px solid #8db8ea;box-shadow:0 1px 4px rgba(37,99,235,.18)' : 'background:#fff;border:0.5px solid var(--border-light)'}">
-    ${sus.length ? `<div style="font-size:12px;color:#b45309;margin-bottom:8px">These columns look like results, so they are unticked: ${escHtml(sus.join(', '))}. Tick Keep only if they describe the sample item.</div>` : ''}
+    ${sus.length ? `<div style="font-size:14px;color:#b45309;margin-bottom:8px">These columns look like results, so they are unticked: ${escHtml(sus.join(', '))}. Tick Keep only if they describe the sample item.</div>` : ''}
     <div style="overflow:auto;max-height:420px"><table style="border-collapse:collapse"><tr>${head}${live ? '<th></th>' : ''}</tr>${body}</table></div>${src}
-    <div style="margin-top:10px">${live ? _impBackBtn(c) + '<button class="btn-p" data-imp-act="smpSubmit" style="font-size:12px;margin-right:8px">Confirm and save the sample list</button><button class="btn-s" data-imp-act="smpSkip" style="font-size:12px">Create without sample data</button>' : ''}</div></div>`;
+    <div style="margin-top:10px">${live ? _impBackBtn(c) + '<button class="btn-p" data-imp-act="smpSubmit" style="font-size:14px;margin-right:8px">Confirm and save the sample list</button><button class="btn-s" data-imp-act="smpSkip" style="font-size:14px">Create without sample data</button>' : ''}</div></div>`;
 }
 async function _impFinishSamples(save) {
   const sm = _imp.sec.samples; if (!sm || sm.done || _imp.busy) return;
@@ -51995,34 +52124,34 @@ function _impAttrsHtml(c) {
   const sec = _imp.sec.attrs;
   if (c.answered) {
     if (c.skipped) return '<div style="margin-top:6px"><i>Marked not applicable.</i></div>';
-    return '<table style="margin-top:8px;font-size:12px;border-collapse:collapse;white-space:normal;width:100%">' + (c.snapshot || []).map(r =>
+    return '<table style="margin-top:8px;font-size:14px;border-collapse:collapse;white-space:normal;width:100%">' + (c.snapshot || []).map(r =>
       `<tr><td style="padding:3px 10px 3px 0;vertical-align:top;white-space:nowrap"><b>${escHtml(r.ref)}</b></td><td style="padding:3px 0;vertical-align:top"><b>${escHtml(r.title)}</b>${r.desc ? '<div style="color:var(--text-tertiary)">' + escHtml(r.desc.slice(0, 300)) + '</div>' : ''}</td></tr>`).join('') + '</table>';
   }
   if (!sec) return '';
   const live = _imp.pending === c.id && !_imp.busy, dis = live ? '' : 'disabled';
-  const inp = 'width:100%;font-size:13px;padding:6px 8px;border-radius:6px;font-family:inherit;background:#fff;color:#111;box-sizing:border-box;';
+  const inp = 'width:100%;font-size:15px;padding:6px 8px;border-radius:6px;font-family:inherit;background:#fff;color:#111;box-sizing:border-box;';
   const bd = (bad) => 'border:1px solid ' + (bad ? '#dc2626' : 'rgba(0,0,0,0.2)') + ';';
-  const lab = (t, extra) => `<div style="font-size:11px;font-weight:700;margin:6px 0 2px">${t}${extra || ''}</div>`;
+  const lab = (t, extra) => `<div style="font-size:13px;font-weight:700;margin:6px 0 2px">${t}${extra || ''}</div>`;
   const rows = sec.rows.map((r, i) => {
     const miss = !r.desc.trim();
     return `<div style="border:1px solid #9db4cf;border-left:5px solid #2563eb;border-radius:8px;padding:0 12px 10px;margin-bottom:14px;background:#fff;box-shadow:0 1px 3px rgba(0,0,0,.12)">
-      <div style="margin:0 -12px 8px;padding:5px 12px;background:#dbe7f7;border-bottom:1px solid #9db4cf;border-radius:3px 7px 0 0;font-size:11px;font-weight:700;letter-spacing:.03em;color:#1e3a8a;text-transform:uppercase">Attribute ${i + 1} of ${sec.rows.length}</div>
+      <div style="margin:0 -12px 8px;padding:5px 12px;background:#dbe7f7;border-bottom:1px solid #9db4cf;border-radius:3px 7px 0 0;font-size:13px;font-weight:700;letter-spacing:.03em;color:#1e3a8a;text-transform:uppercase">Attribute ${i + 1} of ${sec.rows.length}</div>
       <div style="display:flex;gap:10px;align-items:flex-end">
-        <div style="width:96px;flex-shrink:0"><div style="font-size:11px;font-weight:700;margin-bottom:2px">Reference *</div><input data-imp-a="${i}:ref" value="${escAttr(r.ref)}" maxlength="12" ${dis} style="${inp}${bd(r.err && !r.ref.trim())}"></div>
-        <div style="flex:1;min-width:0"><div style="font-size:11px;font-weight:700;margin-bottom:2px">Title *</div><input data-imp-a="${i}:title" value="${escAttr(r.title)}" maxlength="80" ${dis} style="${inp}${bd(r.err && !r.title.trim())}"></div>
-        ${live ? `<div style="display:flex;gap:4px;flex-shrink:0"><button class="btn-s" data-imp-act="attrUp" data-arg="${i}" title="Move up" style="font-size:12px;padding:5px 8px">↑</button><button class="btn-s" data-imp-act="attrDown" data-arg="${i}" title="Move down" style="font-size:12px;padding:5px 8px">↓</button><button class="btn-s" data-imp-act="attrDel" data-arg="${i}" title="Remove this attribute" style="font-size:12px;padding:5px 8px;color:#b91c1c">Remove</button></div>` : ''}
+        <div style="width:96px;flex-shrink:0"><div style="font-size:13px;font-weight:700;margin-bottom:2px">Reference *</div><input data-imp-a="${i}:ref" value="${escAttr(r.ref)}" maxlength="12" ${dis} style="${inp}${bd(r.err && !r.ref.trim())}"></div>
+        <div style="flex:1;min-width:0"><div style="font-size:13px;font-weight:700;margin-bottom:2px">Title *</div><input data-imp-a="${i}:title" value="${escAttr(r.title)}" maxlength="80" ${dis} style="${inp}${bd(r.err && !r.title.trim())}"></div>
+        ${live ? `<div style="display:flex;gap:4px;flex-shrink:0"><button class="btn-s" data-imp-act="attrUp" data-arg="${i}" title="Move up" style="font-size:14px;padding:5px 8px">↑</button><button class="btn-s" data-imp-act="attrDown" data-arg="${i}" title="Move down" style="font-size:14px;padding:5px 8px">↓</button><button class="btn-s" data-imp-act="attrDel" data-arg="${i}" title="Remove this attribute" style="font-size:14px;padding:5px 8px;color:#b91c1c">Remove</button></div>` : ''}
       </div>
-      ${r.refSuggested ? '<div style="font-size:11px;color:#1d4ed8;margin-top:3px">Suggested reference (the files did not give one). Change it if you prefer.</div>' : ''}
+      ${r.refSuggested ? '<div style="font-size:13px;color:#1d4ed8;margin-top:3px">Suggested reference (the files did not give one). Change it if you prefer.</div>' : ''}
       ${lab('Description' + _impKindChip(miss ? 'gap' : 'confirm'))}<textarea data-imp-a="${i}:desc" rows="3" ${dis} style="${inp}${bd(false)}resize:vertical">${escHtml(r.desc)}</textarea>
       ${lab('Additional information (optional)')}<textarea data-imp-a="${i}:additional" rows="2" ${dis} style="${inp}${bd(false)}resize:vertical">${escHtml(r.additional)}</textarea>
-      ${r.src ? `<div style="font-size:11px;color:var(--text-tertiary);margin-top:4px">Found in: ${_impSrcLink(r.src, r.desc || r.title)}</div>` : ''}
-      ${r.err ? `<div style="font-size:11px;color:#dc2626;margin-top:4px">${escHtml(r.err)}</div>` : ''}
+      ${r.src ? `<div style="font-size:13px;color:var(--text-tertiary);margin-top:4px">Found in: ${_impSrcLink(r.src, r.desc || r.title)}</div>` : ''}
+      ${r.err ? `<div style="font-size:13px;color:#dc2626;margin-top:4px">${escHtml(r.err)}</div>` : ''}
     </div>`;
   }).join('');
   return `<div style="margin-top:10px;white-space:normal;color:#111;border-radius:8px;padding:12px 14px;${live ? 'margin-left:22px;background:#e8f1fc;border:1px solid #8db8ea;box-shadow:0 1px 4px rgba(37,99,235,.18)' : 'background:#fff;border:0.5px solid var(--border-light)'}">
-    <label style="font-size:12px;cursor:pointer;display:block;margin-bottom:10px"><input type="checkbox" data-imp-ana="1" ${sec.na ? 'checked' : ''} ${dis}> This workpaper has no test attributes (not applicable)</label>
+    <label style="font-size:14px;cursor:pointer;display:block;margin-bottom:10px"><input type="checkbox" data-imp-ana="1" ${sec.na ? 'checked' : ''} ${dis}> This workpaper has no test attributes (not applicable)</label>
     ${sec.na ? '' : rows}
-    <div>${live ? _impBackBtn(c) : ''}${live && !sec.na ? '<button class="btn-s" data-imp-act="attrAdd" style="font-size:12px;margin-right:8px">Add an attribute</button>' : ''}${live ? '<button class="btn-p" data-imp-act="attrSubmit" style="font-size:12px">Confirm and save this section</button>' : ''}</div></div>`;
+    <div>${live ? _impBackBtn(c) : ''}${live && !sec.na ? '<button class="btn-s" data-imp-act="attrAdd" style="font-size:14px;margin-right:8px">Add an attribute</button>' : ''}${live ? '<button class="btn-p" data-imp-act="attrSubmit" style="font-size:14px">Confirm and save this section</button>' : ''}</div></div>`;
 }
 async function _impSubmitAttrs() {
   const sec = _imp.sec.attrs; if (!sec || sec.done || _imp.busy) return;
@@ -52141,40 +52270,40 @@ function _impRowsHtml(c) {
   const sc = c.section, sec = _imp.sec[sc], lib = sc === 'library';
   if (c.answered) {
     if (c.skipped) return '<div style="margin-top:6px"><i>Marked not applicable.</i></div>';
-    return '<table style="margin-top:8px;font-size:12px;border-collapse:collapse;white-space:normal;width:100%">' + (c.snapshot || []).map(r =>
+    return '<table style="margin-top:8px;font-size:14px;border-collapse:collapse;white-space:normal;width:100%">' + (c.snapshot || []).map(r =>
       `<tr><td style="padding:3px 10px 3px 0;vertical-align:top"><b>${escHtml(r.name)}</b></td><td style="padding:3px 0;vertical-align:top;color:var(--text-tertiary)">${escHtml(r.result)}</td></tr>`).join('') + '</table>';
   }
   if (!sec) return '';
   const live = _imp.pending === c.id && !_imp.busy, dis = live ? '' : 'disabled';
   const ctrl = sc === 'controls' || (lib && sec.rows.some(r => r.kind === 'controls'));
-  const inp = 'width:100%;font-size:13px;padding:6px 8px;border-radius:6px;font-family:inherit;background:#fff;color:#111;box-sizing:border-box;';
+  const inp = 'width:100%;font-size:15px;padding:6px 8px;border-radius:6px;font-family:inherit;background:#fff;color:#111;box-sizing:border-box;';
   const bd = bad => 'border:1px solid ' + (bad ? '#dc2626' : 'rgba(0,0,0,0.2)') + ';';
-  const lab = t => `<div style="font-size:11px;font-weight:700;margin:6px 0 2px">${t}</div>`;
+  const lab = t => `<div style="font-size:13px;font-weight:700;margin:6px 0 2px">${t}</div>`;
   const rows = sec.rows.map((r, i) => {
     const kind = lib ? r.kind : sc, isC = kind === 'controls', key = (n) => `${sc}:${i}:${n}`, rk = `${sc}:${i}`;
     const opts = [];
     r.cands.forEach(cd => opts.push([cd.id, `Use existing: ${cd.id} · ${cd.name}${cd.score < 1 ? ' (' + Math.round(cd.score * 100) + '% match)' : ' (exact match)'}`]));
     opts.push(['new', lib ? 'Create it as new' : 'Add as a new ' + (isC ? 'control' : 'risk') + ' (created in the last step)']);
     opts.push(['skip', 'Leave it out']);
-    const radios = opts.map(([v, t]) => `<label style="display:block;font-size:12px;margin:2px 0;cursor:pointer"><input type="radio" name="imp-m-${sc}-${i}" data-imp-m="${rk}" value="${escAttr(v)}" ${r.decision === v ? 'checked' : ''} ${dis}> ${escHtml(t)}</label>`).join('');
+    const radios = opts.map(([v, t]) => `<label style="display:block;font-size:14px;margin:2px 0;cursor:pointer"><input type="radio" name="imp-m-${sc}-${i}" data-imp-m="${rk}" value="${escAttr(v)}" ${r.decision === v ? 'checked' : ''} ${dis}> ${escHtml(t)}</label>`).join('');
     const all = _impLib(kind).slice().sort((a, b) => _impLibName(a).localeCompare(_impLibName(b)));
-    const pick = `<select data-imp-ms="${rk}" ${dis} style="font-size:12px;padding:4px 6px;border:1px solid rgba(0,0,0,0.2);border-radius:6px;margin-top:4px;max-width:100%"><option value="">Pick a different library ${isC ? 'control' : 'risk'}…</option>${all.map(x => `<option value="${escAttr(x.id)}">${escHtml(x.id + ' · ' + _impLibName(x)).slice(0, 140)}</option>`).join('')}</select>`;
-    const chosen = r.decision && !['new', 'skip', ''].includes(r.decision) && !r.cands.some(cd => cd.id === r.decision) ? `<div style="font-size:12px;margin:2px 0">Using library item: <b>${escHtml(r.decision)}</b> · ${escHtml((_impLib(kind).find(x => x.id === r.decision) || {}).name || '')}</div>` : '';
+    const pick = `<select data-imp-ms="${rk}" ${dis} style="font-size:14px;padding:4px 6px;border:1px solid rgba(0,0,0,0.2);border-radius:6px;margin-top:4px;max-width:100%"><option value="">Pick a different library ${isC ? 'control' : 'risk'}…</option>${all.map(x => `<option value="${escAttr(x.id)}">${escHtml(x.id + ' · ' + _impLibName(x)).slice(0, 140)}</option>`).join('')}</select>`;
+    const chosen = r.decision && !['new', 'skip', ''].includes(r.decision) && !r.cands.some(cd => cd.id === r.decision) ? `<div style="font-size:14px;margin:2px 0">Using library item: <b>${escHtml(r.decision)}</b> · ${escHtml((_impLib(kind).find(x => x.id === r.decision) || {}).name || '')}</div>` : '';
     return `<div style="border:1px solid #9db4cf;border-left:5px solid #2563eb;border-radius:8px;padding:0 12px 10px;margin-bottom:14px;background:#fff;box-shadow:0 1px 3px rgba(0,0,0,.12)">
-      <div style="margin:0 -12px 8px;padding:5px 12px;background:#dbe7f7;border-bottom:1px solid #9db4cf;border-radius:3px 7px 0 0;font-size:11px;font-weight:700;letter-spacing:.03em;color:#1e3a8a;text-transform:uppercase">${lib ? (isC ? 'Control' : 'Risk') : (isC ? 'Control' : 'Risk')} ${i + 1} of ${sec.rows.length}</div>
-      <div style="display:flex;gap:10px;align-items:flex-end"><div style="flex:1;min-width:0"><div style="font-size:11px;font-weight:700;margin-bottom:2px">${isC ? 'Control' : 'Risk'} name *</div><input data-imp-r="${key('name')}" value="${escAttr(r.name)}" maxlength="160" ${dis} style="${inp}${bd(r.err && !r.name.trim())}"></div>
-      ${live && !lib ? `<button class="btn-s" data-imp-act="rowDel" data-arg="${rk}" style="font-size:12px;padding:5px 8px;color:#b91c1c">Remove</button>` : ''}</div>
+      <div style="margin:0 -12px 8px;padding:5px 12px;background:#dbe7f7;border-bottom:1px solid #9db4cf;border-radius:3px 7px 0 0;font-size:13px;font-weight:700;letter-spacing:.03em;color:#1e3a8a;text-transform:uppercase">${lib ? (isC ? 'Control' : 'Risk') : (isC ? 'Control' : 'Risk')} ${i + 1} of ${sec.rows.length}</div>
+      <div style="display:flex;gap:10px;align-items:flex-end"><div style="flex:1;min-width:0"><div style="font-size:13px;font-weight:700;margin-bottom:2px">${isC ? 'Control' : 'Risk'} name *</div><input data-imp-r="${key('name')}" value="${escAttr(r.name)}" maxlength="160" ${dis} style="${inp}${bd(r.err && !r.name.trim())}"></div>
+      ${live && !lib ? `<button class="btn-s" data-imp-act="rowDel" data-arg="${rk}" style="font-size:14px;padding:5px 8px;color:#b91c1c">Remove</button>` : ''}</div>
       ${lab('Description')}<textarea data-imp-r="${key('desc')}" rows="3" ${dis} style="${inp}${bd(false)}resize:vertical">${escHtml(r.desc)}</textarea>
       ${isC ? `<div style="display:flex;gap:10px"><div style="flex:1">${lab('Frequency (optional)')}<input data-imp-r="${key('freq')}" value="${escAttr(r.freq)}" ${dis} style="${inp}${bd(false)}"></div><div style="flex:1">${lab('Type (optional)')}<input data-imp-r="${key('type')}" value="${escAttr(r.type)}" ${dis} style="${inp}${bd(false)}"></div></div>
       ${lab('Risks the source ties it to (used to link it in the library)')}<input data-imp-r="${key('riskNames')}" value="${escAttr(r.riskNames)}" ${dis} style="${inp}${bd(false)}">` : ''}
       ${lab('Match in the library')}${radios}${chosen}${pick}
-      ${r.src ? `<div style="font-size:11px;color:var(--text-tertiary);margin-top:4px">Found in: ${_impSrcLink(r.src, r.name)}</div>` : ''}
-      ${r.err ? `<div style="font-size:11px;color:#dc2626;margin-top:4px">${escHtml(r.err)}</div>` : ''}</div>`;
+      ${r.src ? `<div style="font-size:13px;color:var(--text-tertiary);margin-top:4px">Found in: ${_impSrcLink(r.src, r.name)}</div>` : ''}
+      ${r.err ? `<div style="font-size:13px;color:#dc2626;margin-top:4px">${escHtml(r.err)}</div>` : ''}</div>`;
   }).join('');
   return `<div style="margin-top:10px;white-space:normal;color:#111;border-radius:8px;padding:12px 14px;${live ? 'margin-left:22px;background:#e8f1fc;border:1px solid #8db8ea;box-shadow:0 1px 4px rgba(37,99,235,.18)' : 'background:#fff;border:0.5px solid var(--border-light)'}">
-    ${lib ? '' : `<label style="font-size:12px;cursor:pointer;display:block;margin-bottom:10px"><input type="checkbox" data-imp-rna="${sc}" ${sec.na ? 'checked' : ''} ${dis}> This workpaper has no ${sc} (not applicable)</label>`}
+    ${lib ? '' : `<label style="font-size:14px;cursor:pointer;display:block;margin-bottom:10px"><input type="checkbox" data-imp-rna="${sc}" ${sec.na ? 'checked' : ''} ${dis}> This workpaper has no ${sc} (not applicable)</label>`}
     ${sec.na ? '' : rows}
-    <div>${live ? _impBackBtn(c) : ''}${live && !sec.na && !lib ? `<button class="btn-s" data-imp-act="rowAdd" data-arg="${sc}" style="font-size:12px;margin-right:8px">Add ${sc === 'risks' ? 'a risk' : 'a control'}</button>` : ''}${live ? `<button class="btn-p" data-imp-act="rowSubmit" data-arg="${sc}" style="font-size:12px">${lib ? 'Add to the library and link' : 'Confirm and save this section'}</button>` : ''}</div></div>`;
+    <div>${live ? _impBackBtn(c) : ''}${live && !sec.na && !lib ? `<button class="btn-s" data-imp-act="rowAdd" data-arg="${sc}" style="font-size:14px;margin-right:8px">Add ${sc === 'risks' ? 'a risk' : 'a control'}</button>` : ''}${live ? `<button class="btn-p" data-imp-act="rowSubmit" data-arg="${sc}" style="font-size:14px">${lib ? 'Add to the library and link' : 'Confirm and save this section'}</button>` : ''}</div></div>`;
 }
 
 function _impLinkControl(w, id) {
