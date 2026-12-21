@@ -50448,6 +50448,7 @@ async function openImportWorkpaper() {
               <button class="btn-s" id="imp-z-lab" title="Fit to the panel width" style="font-size:14px;padding:3px 8px;min-width:64px">Fit</button>
               <button class="btn-s" id="imp-z-in" title="Zoom in" style="font-size:14px;padding:3px 8px">+</button>
               <button class="btn-s" id="imp-pop" title="Float this panel over the page. Drag its header to move it, drag the lower right corner to resize it." style="font-size:14px;padding:3px 8px">Pop out</button>
+              <button class="btn-s" id="imp-second2" title="Move this panel to its own browser window, for a second monitor" style="font-size:14px;padding:3px 8px">Second screen</button>
             </span>
           </div>
           <div id="imp-side" style="flex:1;overflow:auto;padding:12px 14px;font-size:14px"></div>
@@ -50487,6 +50488,7 @@ async function openImportWorkpaper() {
   try {
     const r = await fetch('/api/import-sessions'); const list = r.ok ? await r.json() : [];
     const mine = (list || []).filter(x => x.status === 'open' && x.title && x.stage !== 'abandoned' && x.stage !== 'done');   // only imports that never finished
+    _imp.hasPrior = mine.length > 0; if (!_imp.choiceTouched) _imp.firstChoice = mine.length ? 'continue' : 'new';
     if (mine.length) _impPush('assistant', 'Your earlier imports (only imports you started are listed). These imports were started but not finished. Select one and press Continue to carry on with it:', { type: 'resume', items: mine.slice(0, 50) });
   } catch (e) {}
 }
@@ -50532,14 +50534,20 @@ function _impRender() {
   });
   // First screen: earlier imports first, then the upload area (header + bar), then the roll-forward / convert question and the rest.
   const isResume = i => !!(_imp.chat[i].card && _imp.chat[i].card.type === 'resume');
+  // Top choice on the first screen: continue an unfinished import, or start a new one. The side not chosen is grayed out.
+  const choice = _imp.firstChoice || 'new', cont = choice === 'continue' && !!_imp.hasPrior;
+  const dim = 'opacity:.4;filter:grayscale(1);pointer-events:none;user-select:none';
+  const grp = (h, off) => off && h ? `<div style="${dim};display:flex;flex-direction:column;gap:12px" aria-disabled="true">${h}</div>` : h;
+  const pick = (arg, label, on, disabled, tip) => `<button class="${on ? 'btn-p' : 'btn-s'}" data-imp-act="firstChoice" data-arg="${arg}" ${disabled ? 'disabled' : ''} title="${escAttr(tip || '')}" style="font-size:15px;font-weight:700;padding:9px 16px;flex:1;${on ? '' : 'opacity:.45;filter:grayscale(1)'}${disabled ? ';cursor:not-allowed' : ''}">${label}</button>`;
+  const chooser = `<div style="display:flex;gap:10px">${pick('continue', 'Continue a Prior Workpaper Import', cont, !_imp.hasPrior, _imp.hasPrior ? '' : 'There are no unfinished imports to continue')}${pick('new', 'Start a New Workpaper Import', !cont, false, '')}</div>`;
   const chatHtml = first && bar
-    ? parts.filter((h, i) => isResume(i)).join('') + '<div id="imp-bar-slot"></div>' + parts.filter((h, i) => !isResume(i)).join('')
+    ? chooser + grp(parts.filter((h, i) => isResume(i)).join(''), !cont) + '<div id="imp-bar-slot"></div>' + grp(parts.filter((h, i) => !isResume(i)).join(''), cont)
     : parts.join('');
   box.innerHTML = chatHtml + (_imp.busy ? '<div style="font-size:14px;color:var(--text-tertiary)"><i class="ti ti-loader-2" style="animation:spin 1s linear infinite"></i> ' + escHtml(_imp.busyText || 'Working…') + '</div>' : '');
   if (bar) {
     const slot = document.getElementById('imp-bar-slot'), uh = document.getElementById('imp-upl-hdr');
-    if (first && slot) { slot.replaceWith(bar); bar.style.borderTop = 'none'; bar.style.padding = '2px 0 0'; if (uh) uh.style.display = ''; }
-    else { bar.style.borderTop = '0.5px solid var(--border-light)'; bar.style.padding = '10px 16px'; if (uh) uh.style.display = 'none'; }
+    if (first && slot) { slot.replaceWith(bar); bar.style.borderTop = 'none'; bar.style.padding = '2px 0 0'; if (uh) uh.style.display = ''; bar.style.opacity = cont ? '.4' : '1'; bar.style.filter = cont ? 'grayscale(1)' : 'none'; bar.style.pointerEvents = cont ? 'none' : 'auto'; }
+    else { bar.style.borderTop = '0.5px solid var(--border-light)'; bar.style.padding = '10px 16px'; if (uh) uh.style.display = 'none'; bar.style.opacity = '1'; bar.style.filter = 'none'; bar.style.pointerEvents = 'auto'; }
     if (barFocus && document.activeElement !== barFocus) barFocus.focus();
   }
   if (stick) box.scrollTop = box.scrollHeight;
@@ -50550,6 +50558,7 @@ function _impRender() {
   box.querySelectorAll('[data-imp-act]').forEach(b => b.onclick = () => _impAct(b.dataset.impAct, b.dataset.arg));
   box.querySelectorAll('[data-imp-chat]').forEach(b => b.onclick = () => _impFileAct(b.dataset.impChat, b.dataset.arg));
   _impRenderBanner();
+  _impPanelVis();
   _impRenderSide();
   _impSyncInput();
 }
@@ -50557,6 +50566,7 @@ function _impRender() {
 function _impStage(files) {
   if (!_imp || _imp.busy || _imp.files.length) return;
   const key = f => f.name + '|' + f.size + '|' + (f.lastModified || 0);
+  _imp.firstChoice = 'new'; _imp.choiceTouched = true;   // picking files means starting a new import
   files.forEach(f => { if (!_impStaged.some(s => key(s.file) === key(f))) _impStaged.push({ file: f, sel: true }); });
   if (_imp.modeErr) { _imp.modeErr = ''; _impRender(); return; }
   _impSyncInput();
@@ -50679,6 +50689,7 @@ function _impFileBtns(f, cls) {
   return (_impPdf[f.id] ? b('viewPdf', 'View pages') + b('dlPdf', f.converted ? 'Download PDF copy' : 'Download PDF') : '') + (_imp.units.some(u => u.f === f.id) ? b('dlTxt', 'Download text (.txt)') : '');
 }
 function _impFileAct(act, fid) {
+  if (_imp && (act === 'viewPdf' || act === 'viewFile')) { _imp.panelOpen = true; _impPanelVis(); }
   if (act === 'viewPdf' || act === 'viewFile') { _imp.pv.mode = 'src'; _imp.view = { fid, page: 1, hl: '', text: !_impPdf[fid] }; const el = _impById('imp-side'); if (el) el.dataset.sig = ''; _impRenderSide(); }
   else if (act === 'dlPdf') _impDlPdf(fid);
   else if (act === 'dlTxt') _impDlTxt(fid);
@@ -50739,7 +50750,21 @@ function _impApplyPanel() {
   if (pop) pop.textContent = _impPanel.mode === 'dock' ? 'Pop out' : 'Dock';
   if (pop) pop.title = _impPanel.mode === 'dock' ? 'Float this panel over the page. Drag its header to move it, drag the lower right corner to resize it.' : 'Put the panel back at the right of the page';
   if (sec) sec.textContent = _impPanel.mode === 'second' ? 'Bring panel back' : 'Second screen';
+  const sec2 = _impById('imp-second2'); if (sec2) sec2.style.display = _impPanel.mode === 'second' ? 'none' : '';   // in the second window the Dock button brings it back
+  _impPanelVis();
   _impZoomRefresh(false);
+}
+// The right panel is not shown on the start screen; it appears from the next page on (or when the user asks to see a source file there).
+function _impPanelVis() {
+  if (!_imp) return;
+  const show = _impPanel.mode === 'second' || _impPageKey() !== 'start' || !!_imp.panelOpen;
+  const sb = _impById('imp-sidebox'), sp = document.getElementById('imp-split'); if (!sb) return;
+  if (_impPanel.mode === 'second') { sb.style.display = 'flex'; return; }
+  const was = _impPanel.vis;
+  sb.style.display = show ? 'flex' : 'none';
+  if (sp) sp.style.display = show && _impPanel.mode === 'dock' ? '' : 'none';
+  _impPanel.vis = show;
+  if (show && was === false) _impZoomRefresh(false);
 }
 function _impPop() { if (_impPanel.mode === 'second') { _impDock(); return; } _impPanel.mode = _impPanel.mode === 'float' ? 'dock' : 'float'; _impApplyPanel(); }
 function _impDock() {
@@ -50757,6 +50782,8 @@ function _impSecond() {
   if (_impPanel.mode === 'second') { _impDock(); return; }
   const w = window.open('', 'wf_import_second', 'popup=yes,width=1100,height=900');
   if (!w) { _impPush('assistant', 'The browser blocked the second window. Allow pop-ups for this site, then press Second screen again.'); _impRender(); return; }
+  // On a computer with more than one display (Chrome or Edge, once the browser permission is granted), put the window on the other display.
+  if (window.getScreenDetails) { (async () => { try { const sd = await window.getScreenDetails(); const o = sd.screens.length > 1 ? sd.screens.find(x => x !== sd.currentScreen) : null; if (o && !w.closed) { w.moveTo(o.availLeft, o.availTop); w.resizeTo(o.availWidth, o.availHeight); } } catch (e) {} })(); }
   const d = w.document; d.open(); d.write('<!doctype html><html><head><meta charset="utf-8"><base href="' + escAttr(document.baseURI) + '"><title>WaveFire import: second screen</title></head><body style="margin:0"></body></html>'); d.close();
   Array.from(document.head.querySelectorAll('link[rel="stylesheet"],style')).forEach(n => d.head.appendChild(n.cloneNode(true)));
   Array.from(document.documentElement.attributes).forEach(a => { try { d.documentElement.setAttribute(a.name, a.value); } catch (e) {} });
@@ -50773,7 +50800,7 @@ function _impSecond() {
 // Buttons and the header drag live inside the panel, so they are wired again if the panel moves to another document.
 function _impPanelWire(d) {
   const g = id => d.getElementById(id);
-  g('imp-z-out').onclick = () => _impZoomBy(0.8); g('imp-z-in').onclick = () => _impZoomBy(1.25); g('imp-z-lab').onclick = _impZoomFit; g('imp-pop').onclick = _impPop;
+  g('imp-z-out').onclick = () => _impZoomBy(0.8); g('imp-z-in').onclick = () => _impZoomBy(1.25); g('imp-z-lab').onclick = _impZoomFit; g('imp-pop').onclick = _impPop; g('imp-second2').onclick = _impSecond;
   const hd = g('imp-side-head'); if (!hd) return;
   hd.onpointerdown = e => {
     if (_impPanel.mode !== 'float' || (e.target.closest && e.target.closest('button,select,input'))) return;
@@ -51339,6 +51366,7 @@ if (!window.__impPrevWired) {
 // Opens the file and page a "Found in" note points to, and finds the value on the page when no page number is given.
 async function _impShowSource(src, hl) {
   if (!_imp) return;
+  _imp.panelOpen = true; _impPanelVis();
   const low = String(src || '').toLowerCase();
   let f = _imp.files.filter(x => low.includes(x.name.toLowerCase())).sort((a, b) => b.name.length - a.name.length)[0];
   if (!f) f = _imp.files.find(x => low.includes(x.name.toLowerCase().replace(/\.[^.]+$/, ''))) || (_imp.files.filter(x => _impPdf[x.id]).length === 1 ? _imp.files.find(x => _impPdf[x.id]) : null);
@@ -51613,6 +51641,9 @@ async function _impAct(act, arg) {
     const prev = pc ? _impPrevKey(pc.card.section || 'header') : '';
     if (prev === 'mode') { _imp.stage = 'mode'; _impPush('user', 'Back to the first step.'); await _impReopenMode(); }
     else if (prev) { _imp.stage = prev; _impPush('user', 'Back to the ' + (_IMP_SECNAME[prev] || prev) + '.'); await _impReopen(prev, false); }
+  } else if (act === 'firstChoice') {
+    if (arg === 'continue' && !_imp.hasPrior) return;
+    _imp.firstChoice = arg; _imp.choiceTouched = true; _impRender();
   } else if (act === 'resumePick') {
     _imp.resumeSel = arg; const g = document.getElementById('imp-resume-grid'), top = g ? g.scrollTop : 0; _impRender(); const g2 = document.getElementById('imp-resume-grid'); if (g2) g2.scrollTop = top;
   } else if (act === 'resumeGo') {
@@ -51710,7 +51741,7 @@ function _impBackBtn(c) {
 async function _impReopenMode() {
   _imp.chat.forEach(m => { if (m.card && m.card.type === 'form' && !m.card.answered) m.card.superseded = true; });
   const id = 'mc' + Date.now().toString(36);
-  _imp.modeCard = id; _imp.pending = id; _imp.stage = 'mode';
+  _imp.modeCard = id; _imp.pending = id; _imp.stage = 'mode'; _imp.panelOpen = false;
   _impPush('assistant', 'Back to the first step. (Now: ' + (_imp.mode === 'convert' ? 'conversion' : 'roll-forward') + '.) Your answers so far are kept.', { type: 'mode', id });
   await _impSaveNow(false);
 }
