@@ -50470,13 +50470,23 @@ function _impRender() {
   const box = document.getElementById('imp-chat'); if (!box || !_imp) return;
   _impHidePreview();
   const stick = box.scrollHeight - box.scrollTop - box.clientHeight < 80;
+  // The attach/reply bar lives inside the chat on the first screen (just below the earlier imports); park it outside before redrawing.
+  const bar = document.getElementById('imp-bar'), barFocus = bar && bar.contains(document.activeElement) ? document.activeElement : null;
+  if (bar && bar.parentNode === box) box.parentNode.insertBefore(bar, box.nextSibling);
   box.innerHTML = _imp.chat.map((m, i) => {
     if (m.card && m.card.type === 'resume' && (_imp.files.length || _imp.mode || _imp.draftRef)) return '';   // a path is chosen: the list of earlier imports is no longer shown
     const mine = m.role === 'user';
+    const hdr = m.card && m.card.type === 'resume' ? '<div style="font-size:17px;font-weight:700;color:var(--wf-navy);margin:6px 0 -4px">Continue Prior Workpaper Import</div>' : '';
     const wide = m.card && (m.card.type === 'form' || m.card.type === 'inventory');
-    const bub = `<div style="max-width:${wide ? '94%' : '78%'};${wide ? 'width:94%;' : ''}align-self:${mine ? 'flex-end' : 'flex-start'};background:${mine ? 'var(--wf-navy)' : 'var(--bg-secondary,#f1f2f4)'};color:${mine ? '#fff' : 'var(--text-primary)'};padding:9px 12px;border-radius:10px;font-size:13px;line-height:1.5;white-space:pre-wrap">${escHtml(m.text)}${m.card ? _impCardHtml(m.card, i) : ''}</div>`;
+    const bub = hdr + `<div style="max-width:${wide ? '94%' : '78%'};${wide ? 'width:94%;' : ''}align-self:${mine ? 'flex-end' : 'flex-start'};background:${mine ? 'var(--wf-navy)' : 'var(--bg-secondary,#f1f2f4)'};color:${mine ? '#fff' : 'var(--text-primary)'};padding:9px 12px;border-radius:10px;font-size:13px;line-height:1.5;white-space:pre-wrap">${escHtml(m.text)}${m.card ? _impCardHtml(m.card, i) : ''}</div>`;
     return bub;
   }).join('') + (_imp.busy ? '<div style="font-size:12px;color:var(--text-tertiary)"><i class="ti ti-loader-2" style="animation:spin 1s linear infinite"></i> ' + escHtml(_imp.busyText || 'Working…') + '</div>' : '');
+  if (bar) {
+    const first = !(_imp.files && _imp.files.length);
+    if (first) { box.appendChild(bar); bar.style.borderTop = 'none'; bar.style.padding = '2px 0 0'; }
+    else { bar.style.borderTop = '0.5px solid var(--border-light)'; bar.style.padding = '10px 16px'; }
+    if (barFocus && document.activeElement !== barFocus) barFocus.focus();
+  }
   if (stick) box.scrollTop = box.scrollHeight;
   const mode = document.getElementById('imp-mode');
   if (mode) { mode.style.display = _imp.mode ? '' : 'none'; mode.textContent = _imp.mode === 'rollforward' ? 'Roll-forward' : _imp.mode === 'convert' ? 'Convert' : ''; }
@@ -51810,7 +51820,7 @@ async function _impProposeRows(sc, isUpdate) {
   } else failed = true;
   const t = x => String(x == null ? '' : x).trim();
   let rows = (Array.isArray(found) ? found : []).map(a => Object.assign(_impBlankRow(sc), { srcId: t(a.id), name: t(a.name).slice(0, 160), desc: t(a.description), freq: t(a.frequency), type: t(a.type), riskNames: t(a.risks), src: t(a.where).slice(0, 120) })).filter(r => r.name);
-  rows.forEach(r => { r.cands = _impCands(sc, r); const top = r.cands[0]; r.decision = !top ? 'new' : top.score >= 0.8 ? top.id : ''; });
+  rows.forEach(r => { r.cands = _impCands(sc, r); r.decision = 'skip'; });   // every proposed row starts as "Leave it out"; the user opts in
   const old = (_imp.sec[sc] && _imp.sec[sc].rows) || [], kept = old.filter(r => r.touched);
   if (kept.length) {
     const same = (a, b) => a.name.toLowerCase() === b.name.toLowerCase() || (a.srcId && b.srcId && a.srcId.toLowerCase() === b.srcId.toLowerCase());
@@ -51825,8 +51835,8 @@ async function _impProposeRows(sc, isUpdate) {
   _impPush('assistant', failed ? 'I could not read the ' + sc + ' from these files reliably. Please enter them below.'
     : !found.length ? 'I did not find any ' + sc + ' in these files. Add them below, tell me where to look, or mark this section not applicable.'
     : isUpdate ? 'I updated the ' + sc + ' with that. Rows you had already changed were left as you set them.'
-    : (sc === 'risks' ? 'Here are the risks I found. For each, I looked for a match in your risk library. Where I am sure, it is selected; otherwise please choose whether to use an existing risk, add a new one, or leave it out.'
-      : 'Here are the controls I found, matched against your control library the same way. Controls you match are linked to this workpaper now. New ones are added in the last step.'), { type: 'form', section: sc, id });
+    : (sc === 'risks' ? 'Here are the risks I found. Each starts as Leave it out. For any you want to keep, use an existing risk from your library (the best matches are listed first) or add it as new.'
+      : 'Here are the controls I found, matched against your control library the same way. Each starts as Leave it out. Controls you match are linked to this workpaper now. New ones are added in the last step.'), { type: 'form', section: sc, id });
   await _impSaveNow(false);
 }
 

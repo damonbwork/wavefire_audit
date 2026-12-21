@@ -87,8 +87,8 @@ Sections that do not apply are skipped.
    notes, tick marks, attribute results) are unticked by default. Saved through the sample-data route
    (first 100 rows). Sample files (evidence) are never imported.
 5. **Risks.** Each proposed risk is matched to the risk library by id, then by name similarity (enough to
-   propose). A match of 80% or more is preselected; weaker matches must be chosen; the user can also pick
-   any library item, add it as new, or leave it out.
+   propose). Every proposed risk starts as "Leave it out"; the user opts in by picking a match (best
+   first), any library item, or adding it as new. Controls (step 6) also start as "Leave it out".
 6. **Controls.** Same matching against the control library, with frequency, type and the risks the
    source ties each control to. **Several controls can be linked to the one workpaper.** Controls matched
    to the library are linked to the draft immediately.
