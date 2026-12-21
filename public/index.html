@@ -50424,7 +50424,7 @@ async function openImportWorkpaper() {
           </div>
           <input type="file" id="imp-file" multiple accept=".xlsx,.xlsm,.xls,.csv,.docx,.pdf,.txt,.md" style="display:none">
         </div>
-        <div style="width:min(520px,42vw);flex-shrink:0;display:flex;flex-direction:column;background:var(--bg-primary)">
+        <div id="imp-sidecol" style="width:min(520px,42vw);flex-shrink:0;display:flex;flex-direction:column;background:var(--bg-primary)">
           <div id="imp-side-title" style="padding:8px 14px;font-size:12px;font-weight:700;border-bottom:0.5px solid var(--border-light)"></div>
           <div id="imp-side" style="flex:1;overflow-y:auto;padding:12px 14px;font-size:12px"></div>
         </div>
@@ -50726,6 +50726,218 @@ function _impTextViewHtml(v) {
     return `<div style="font-weight:700;margin:10px 0 3px">${escHtml(lab)}</div><div style="border:1px solid #e5e7eb;border-radius:4px;background:#fff">${lines.slice(0, 1500).map((l, i) => { const h = hit && hit.u === u && hit.i === i; return `<div ${h ? 'id="imp-hit"' : ''} style="padding:1px 8px;white-space:pre-wrap;word-break:break-word;font-family:Consolas,monospace;font-size:11px;${h ? 'background:rgba(250,204,21,.5)' : ''}">${escHtml(l.slice(0, 600))}</div>`; }).join('')}${lines.length > 1500 ? '<div style="padding:3px 8px;color:#6b7280">&hellip; more lines not shown (download the text to see all)</div>' : ''}</div>`;
   }).join('');
 }
+// ── Workpaper-look preview: the real workpaper page's sections, cloned and filled with this import's values ──
+// The workpaper page's markup is always in the document (hidden while another page shows), so the preview reuses
+// it as is: same cards, headers, labels, fields and tables. Ids and handlers are stripped and every control is
+// read-only. Returns null if the workpaper page's markup is not found (the text mock-up is used then).
+var _IMP_HL = { wf: ['#e8f1fc', '#60a5fa'], user: ['#fff1e0', '#f59e0b'] };
+function _impPvMark(n, o) { if (!n || !_IMP_HL[o]) return; n.style.background = _IMP_HL[o][0]; n.style.boxShadow = 'inset 0 -2px 0 ' + _IMP_HL[o][1]; n.style.borderRadius = '3px'; }
+// One value in the chosen view: combined (what is on screen), proposed (what WaveFire proposed), user (only your changes).
+function _impPvPick(cur, prop, dm) {
+  const c = cur == null ? '' : String(cur), p = prop == null ? '' : String(prop), org = c === p ? (c ? 'wf' : '') : 'user';
+  if (dm === 'proposed') return { t: p, o: p ? 'wf' : '' };
+  if (dm === 'user') return org === 'user' ? { t: c, o: 'user' } : { t: '', o: '' };
+  return { t: c, o: org };
+}
+function _impPvFld(sec, key, dm) {
+  const sc = _imp.sec[sec]; if (!sc || !sc.fields) return { t: '', o: '' };
+  const f = sc.fields.find(x => x.key === key), pf = (sc.prop && sc.prop.fields.find(x => x.key === key)) || {};
+  return _impPvPick(f ? (f.na ? 'Not applicable' : f.value) : '', pf.na ? 'Not applicable' : pf.value, dm);
+}
+function _impPvClone(node) {
+  if (!node) return null;
+  const c = node.cloneNode(true);
+  return c;
+}
+function _impPvInert(root) {
+  [root].concat(Array.from(root.querySelectorAll('*'))).forEach(n => {
+    Array.from(n.attributes).forEach(a => { if (/^on/i.test(a.name) || a.name === 'id' || a.name === 'for' || a.name === 'name') n.removeAttribute(a.name); });
+    if (n.getAttribute('role') === 'button') { n.removeAttribute('role'); n.removeAttribute('tabindex'); n.removeAttribute('aria-expanded'); n.style.cursor = 'default'; }
+    if (/^(BUTTON|SELECT|INPUT|TEXTAREA|A)$/.test(n.tagName)) { n.tabIndex = -1; n.style.pointerEvents = 'none'; if (n.tagName === 'INPUT' || n.tagName === 'TEXTAREA') n.readOnly = true; }
+    if (n.classList && n.classList.contains('wf-help-icon')) n.style.pointerEvents = 'none';
+  });
+  return root;
+}
+function _impPvSetTA(n, v) { if (!n) return; n.value = v.t; n.placeholder = n.placeholder || ''; _impPvMark(n, v.o); }
+function _impPvSel(n, val, label) {   // a select showing one value, as the workpaper page would
+  if (!n) return;
+  if (label != null) { n.innerHTML = ''; const o = document.createElement('option'); o.value = val; o.textContent = label; n.appendChild(o); }
+  if (Array.from(n.options).some(o => o.value === val)) n.value = val; else if (n.options.length) n.selectedIndex = 0;
+}
+function _impPvMajor(group) {
+  const t = document.querySelector('.wpd-major-toggle[data-group="' + group + '"]');
+  return t ? _impPvClone(t.parentElement) : null;
+}
+// Title block + "Workpaper Information" card (title, reference, status, category, dates, test description, population, sampling).
+function _impPvInfo(dm, withTitle) {
+  const out = [];
+  const hdr = _imp.sec.header;
+  if (withTitle) {
+    const t0 = document.getElementById('wpd-title'), ph = t0 && t0.closest('.ph');
+    if (ph) {
+      const ph2 = _impPvClone(ph);
+      const v = _impPvFld('header', 'name', dm);
+      const pt = ph2.querySelector('#wpd-title'), ps = ph2.querySelector('#wpd-sub');
+      if (pt) { pt.textContent = v.t || 'Untitled workpaper'; if (!v.t) pt.style.color = 'var(--text-tertiary)'; _impPvMark(pt, v.o); pt.style.display = 'inline-block'; pt.style.padding = '0 4px'; }
+      if (ps) ps.textContent = _imp.draftRef || (hdr && hdr.fields ? _impRefOf(hdr.fields).ref : '') || '';
+      const ed = ph2.querySelector('#wpd-header-edit'), vw = ph2.querySelector('#wpd-header-view');
+      if (ed) ed.style.display = 'none'; if (vw) vw.style.display = '';
+      out.push(ph2);
+    }
+    const mj = _impPvMajor('wpd-group-info'); if (mj) out.push(mj);
+  }
+  const card = _impPvClone(document.getElementById('sect-wpinfo')); if (!card) return null;
+  card.style.display = '';
+  const q = id => card.querySelector('#' + id);
+  _impPvSel(q('wpd-results'), '');
+  _impPvSel(q('wpd-status'), 'draft');
+  _impPvSel(q('wpd-preparer'), ''); _impPvSel(q('wpd-reviewer'), '');
+  card.querySelectorAll('select').forEach(s => { if (!/^(wpd-results|wpd-status|wpd-preparer|wpd-reviewer)$/.test(s.id)) _impPvSel(s, ''); });
+  card.querySelectorAll('input[type="date"]').forEach(d => { d.value = ''; });
+  const ds = _impPvFld('header', 'date_started', dm), dsEl = q('wpd-date-started');
+  if (dsEl && /^\d{4}-\d{2}-\d{2}$/.test(ds.t)) { dsEl.value = ds.t; _impPvMark(dsEl, ds.o); }
+  const cat = hdr && hdr.fields ? _impCodeOf(hdr.fields).name : '', cd = q('wpd-category-display');
+  if (cd) { cd.textContent = cat || 'Select category…'; cd.style.color = cat ? 'var(--text-primary)' : 'var(--text-tertiary)'; }
+  ['wp-review-log', 'wpd-pop-ref-files', 'wpd-category-list'].forEach(id => { const n = q(id); if (n) n.innerHTML = ''; });
+  const lk = q('wp-lock-indicator'); if (lk) lk.style.display = 'none';
+  const panel = q('wpd-category-panel'); if (panel) panel.style.display = 'none';
+  _impPvSetTA(q('wpd-test-desc'), _impPvFld('proc', 'test_desc', dm));
+  _impPvSetTA(q('wpd-population'), _impPvFld('header', 'population', dm));
+  _impPvSetTA(q('wpd-sample-method'), _impPvFld('header', 'sample_method', dm));
+  _impPvSetTA(q('wpd-sample-size'), _impPvFld('header', 'sample_size', dm));
+  out.push(card);
+  return out;
+}
+function _impPvNarrative(dm) {
+  const card = _impPvClone(document.getElementById('sect-narrative')); if (!card) return null;
+  const rf = card.querySelector('#narrative-ref-files'); if (rf) rf.innerHTML = '';
+  _impPvSetTA(card.querySelector('#narrative-textarea'), _impPvFld('proc', 'narrative', dm));
+  return card;
+}
+function _impPvAttrs(dm) {
+  const card = _impPvClone(document.getElementById('sect-test-attributes')); if (!card) return null;
+  const sc = _imp.sec.attrs || { rows: [] }, props = (sc.prop && sc.prop.rows) || [], byId = id => props.find(x => x.rid === id) || null;
+  const list = sc.na && dm !== 'proposed' ? [] : dm === 'proposed' ? props.map(p => ({ c: p, p })) : (sc.rows || []).map(r => ({ c: r, p: byId(r.rid) || {} }));
+  const slot = card.querySelector('#attr-bulk-delete-slot'); if (slot) slot.innerHTML = '';
+  const host = card.querySelector('#test-attr-rows'); if (!host) return null;
+  const o = v => v.o ? ` data-imp-o="${v.o}"` : '';
+  host.innerHTML = list.map((x, i) => {
+    const ref = _impPvPick(x.c.ref, x.p.ref, dm), ti = _impPvPick(x.c.title, x.p.title, dm), de = _impPvPick(x.c.desc, x.p.desc, dm), ad = _impPvPick(x.c.additional, x.p.additional, dm);
+    return `<div class="attr-row" style="display:flex;border-bottom:0.5px solid var(--border-light);align-items:start">
+      <div style="flex-shrink:0;width:24px;min-width:24px;padding:9px 2px 6px;text-align:center"><input type="checkbox" style="width:13px;height:13px;accent-color:var(--wf-navy)"></div>
+      <div style="flex-shrink:0;width:36px;padding:9px 8px 6px;text-align:center;font-size:12px;color:var(--text-tertiary);font-weight:500;user-select:none">${i + 1}</div>
+      <div class="attr-cell" data-col="attrRef" style="flex-shrink:0;width:var(--attr-col-attrRef,80px);padding:6px 10px;min-width:50px"><input class="attr-ref-input" type="text" value="${escAttr(ref.t)}"${o(ref)} style="width:100%;font-size:12px;font-weight:600;text-align:center;border:none;outline:none;background:transparent"></div>
+      <div class="attr-cell" data-col="title" style="flex-shrink:0;width:var(--attr-col-title,180px);padding:6px 12px;min-width:80px"><input class="attr-input" type="text" value="${escAttr(ti.t)}"${o(ti)}></div>
+      <div class="attr-cell" data-col="desc" style="flex:2;min-width:100px;padding:6px 12px"><textarea class="attr-input attr-desc"${o(de)} style="width:100%;resize:none;overflow:hidden;min-height:24px">${escHtml(de.t)}</textarea></div>
+      <div class="attr-cell" data-col="addl" style="flex:1.5;min-width:80px;padding:6px 12px"><textarea class="attr-input attr-additional"${o(ad)} style="width:100%;resize:none;overflow:hidden;min-height:24px;font-size:12px">${escHtml(ad.t)}</textarea></div>
+      <div class="attr-cell attr-criteria-col" data-col="success" style="display:none;flex-shrink:0;width:160px;padding:6px 12px"></div>
+      <div class="attr-cell attr-criteria-col" data-col="failure" style="display:none;flex-shrink:0;width:160px;padding:6px 12px"></div>
+      <div class="attr-cell" style="flex-shrink:0;width:26px;padding:6px 2px"></div>
+      <div class="attr-cell" style="flex-shrink:0;width:44px;padding:6px 4px;align-self:flex-start"><button class="icon-btn" style="width:24px;height:24px;font-size:12px">&#x00D7;</button></div>
+    </div>`;
+  }).join('');
+  card.querySelectorAll('.attr-criteria-col').forEach(n => { n.style.display = 'none'; });
+  host.querySelectorAll('[data-imp-o]').forEach(n => _impPvMark(n, n.dataset.impO));
+  const mj = _impPvMajor('wpd-group-build');
+  return mj ? [mj, card] : [card];
+}
+function _impPvSamples(dm) {
+  const card = _impPvClone(document.getElementById('sect-sample-data')); if (!card) return null;
+  const sc = _imp.sec.samples || {}, pr = (sc.prop && sc.prop.rows) || [], pc = (sc.prop && sc.prop.cols) || [];
+  const empty = sc.none || (sc.done && !sc.kept);
+  const useP = dm === 'proposed';
+  const cols = empty ? [] : useP ? pc.map((t, i) => ({ title: t, i })) : (sc.cols || []).map((c, i) => ({ title: c.title, i, keep: c.keep })).filter(c => c.keep);
+  const rows = empty ? [] : (useP ? pr : (sc.rows || []));
+  const slot = card.querySelector('#sd-bulk-delete-slot'); if (slot) slot.innerHTML = '';
+  const hr = card.querySelector('#sd-hdr-row'), body = card.querySelector('#sd-body-rows'); if (!hr || !body) return null;
+  Array.from(hr.children).slice(2).forEach(n => n.remove());
+  const W = 150;
+  cols.forEach(c => {
+    const th = document.createElement('th');
+    th.style.cssText = 'width:' + W + 'px;min-width:' + W + 'px;position:relative;font-size:10px;font-weight:600;padding:5px 8px;text-align:center;border-right:0.5px solid var(--border-light);box-sizing:border-box;vertical-align:top';
+    const ta = document.createElement('textarea'); ta.className = 'sd-col-hdr-input'; ta.rows = 1; ta.value = c.title;
+    ta.style.cssText = 'width:100%;display:block;resize:none;overflow:hidden;border:none;background:transparent;outline:none;font-size:11px;font-weight:600;font-family:inherit;color:var(--text-primary);text-transform:none;letter-spacing:normal;line-height:1.3;text-align:center';
+    th.appendChild(ta); hr.appendChild(th);
+  });
+  body.innerHTML = '';
+  rows.slice(0, 100).forEach((r, i) => {
+    const tr = document.createElement('tr'); tr.className = 'sd-row'; tr.style.borderBottom = '0.5px solid var(--border-light)';
+    const ck = document.createElement('td'); ck.style.cssText = 'width:24px;min-width:24px;text-align:center;padding:6px 2px;border-right:0.5px solid var(--border-light);vertical-align:top';
+    const cb = document.createElement('input'); cb.type = 'checkbox'; cb.style.cssText = 'width:13px;height:13px;accent-color:var(--wf-navy)'; ck.appendChild(cb); tr.appendChild(ck);
+    const nm = document.createElement('td'); nm.textContent = i + 1;
+    nm.style.cssText = 'width:30px;min-width:30px;text-align:center;font-size:12px;padding:6px 8px;border-right:0.5px solid var(--border-light);background:var(--bg-secondary);vertical-align:top;color:var(--text-tertiary)';
+    tr.appendChild(nm);
+    const pRow = pr.find(x => x[0] === r[0]) || null;
+    cols.forEach(c => {
+      const o = useP ? 'wf' : (pRow && pRow[c.i] === r[c.i] ? 'wf' : 'user'), t = dm === 'user' && o !== 'user' ? '' : String(r[c.i] == null ? '' : r[c.i]);
+      const td = document.createElement('td'); td.style.cssText = 'width:' + W + 'px;min-width:' + W + 'px;padding:0;border-right:0.5px solid var(--border-light);box-sizing:border-box;vertical-align:top';
+      const ta = document.createElement('textarea'); ta.className = 'sd-cell-input'; ta.rows = 1; ta.value = t;
+      ta.style.cssText = 'width:100%;display:block;resize:none;overflow:hidden;border:none;background:transparent;outline:none;font-size:12px;font-family:inherit;line-height:1.4;color:var(--text-primary);padding:6px 8px;box-sizing:border-box';
+      if (t) _impPvMark(ta, o);
+      td.appendChild(ta); tr.appendChild(td);
+    });
+    body.appendChild(tr);
+  });
+  const tb = card.querySelector('#sd-table'); if (tb) tb.style.width = 'auto';
+  const hint = card.querySelector('#sd-empty-hint'); if (hint) hint.style.display = cols.length ? 'none' : '';
+  const out = [card];
+  if (rows.length > 100) { const m = document.createElement('div'); m.style.cssText = 'font-size:11px;color:var(--text-tertiary)'; m.textContent = 'Showing the first 100 of ' + rows.length + ' rows.'; out.push(m); }
+  return out;
+}
+// Risks & controls card: each kept risk with the controls tied to it, the way the workpaper's table shows them.
+function _impPvRC(dm) {
+  const card = _impPvClone(document.getElementById('sect-risks-controls')); if (!card) return null;
+  const ent = card.querySelector('#wpd-scope-entities'); if (ent) ent.innerHTML = '<span style="font-size:12px;color:var(--text-tertiary);font-style:italic">No entities linked — click Add / edit to link assessment entities to this workpaper.</span>';
+  const fs = card.querySelector('#wpd-fs-accounts'); if (fs) fs.innerHTML = '<span style="font-size:12px;color:var(--text-tertiary);font-style:italic">None linked — click "Add / edit" to link accounts or footnotes.</span>';
+  const rowsOf = k => {
+    const sc = _imp.sec[k]; if (!sc || (sc.na && dm !== 'proposed')) return [];
+    const props = (sc.prop && sc.prop.rows) || [], byId = id => props.find(x => x.rid === id) || {};
+    const list = dm === 'proposed' ? props.map(p => ({ c: p, p })) : (sc.rows || []).map(r => ({ c: r, p: byId(r.rid) }));
+    return list.filter(x => x.c.decision && x.c.decision !== 'skip' && (x.c.name || '').trim()).map(x => {
+      const ch = x.c.name !== x.p.name || x.c.decision !== x.p.decision || x.c.desc !== x.p.desc;
+      const id = x.c.libId || (x.c.decision !== 'new' ? x.c.decision : '');
+      return { id, name: x.c.name, srcId: x.c.srcId || '', riskNames: x.c.riskNames || '', o: dm === 'proposed' ? 'wf' : ch ? 'user' : 'wf' };
+    }).filter(x => dm !== 'user' || x.o === 'user');
+  };
+  const risks = rowsOf('risks'), ctrls = rowsOf('controls');
+  const rLabel = r => r.id ? (RISKS[r.id] && RISKS[r.id].title) || r.name : r.name;
+  const cLabel = c => c.id ? c.id + ': ' + ((CONTROLS[c.id] && CONTROLS[c.id].title) || c.name) : 'New: ' + c.name;
+  const tied = (c, r) => {
+    if (c.id && r.id && (CTRL_RISKS_MAP[c.id] || []).includes(r.id)) return true;
+    return String(c.riskNames).split(/[,;\n]/).map(s => s.trim()).filter(Boolean).some(n => (r.id && n.toLowerCase() === r.id.toLowerCase()) || (r.srcId && n.toLowerCase() === r.srcId.toLowerCase()) || _impSim(n, r.name) >= 0.6);
+  };
+  const used = new Set();
+  const tag = (cls, inner, o) => `<span class="${cls}" style="${o && _IMP_HL[o] ? 'box-shadow:inset 0 -2px 0 ' + _IMP_HL[o][1] : ''}">${inner}</span>`;
+  const rowHtml = (riskCell, cs) => `<tr style="border-bottom:0.5px solid var(--border-light)"><td style="padding:9px 12px;vertical-align:top">${riskCell}</td><td style="padding:9px 12px;vertical-align:top"><div style="display:flex;flex-wrap:wrap;gap:4px">${cs.map(c => tag('ctrl-tag', escHtml(cLabel(c)), c.o)).join('')}</div></td></tr>`;
+  let html = risks.map(r => {
+    const cs = ctrls.filter(c => tied(c, r)); cs.forEach(c => used.add(c));
+    return rowHtml(tag('risk-tag', `<span style="font-size:10px;font-weight:700;opacity:0.7;margin-right:5px">${escHtml(r.id || 'New')}</span>${escHtml(rLabel(r))}`, r.o), cs);
+  }).join('');
+  const loose = ctrls.filter(c => !used.has(c));
+  if (loose.length) html += rowHtml('<span style="font-size:12px;color:var(--text-tertiary);font-style:italic">No linked risk</span>', loose);
+  const tb = card.querySelector('#risks-tbody'), table = card.querySelector('#risks-table'), em = card.querySelector('#risks-empty-msg');
+  if (tb) tb.innerHTML = html;
+  if (table) table.style.display = html ? '' : 'none';
+  if (em) em.style.display = html ? 'none' : '';
+  return card;
+}
+function _impWpPreview(k, dm) {
+  if (!document.getElementById('sect-wpinfo')) return null;
+  let parts = null;
+  try {
+    if (k === 'header') parts = _impPvInfo(dm, true);
+    else if (k === 'proc') { const a = _impPvInfo(dm, false), b = _impPvNarrative(dm); parts = a && b ? a.concat([b]) : null; }
+    else if (k === 'attrs') parts = _impPvAttrs(dm);
+    else if (k === 'samples') parts = _impPvSamples(dm);
+    else if (k === 'risks' || k === 'controls') { const c = _impPvRC(dm); parts = c ? [c] : null; }
+  } catch (e) { console.warn('[Import] workpaper preview failed:', e.message); parts = null; }
+  if (!parts || !parts.length) return null;
+  const wrap = document.createElement('div');
+  wrap.className = 'wpd-group';
+  wrap.style.cssText = 'display:flex;flex-direction:column;gap:16px;font-size:14px;line-height:1.5;color:var(--text-primary);background:var(--bg-tertiary);padding:14px;border-radius:8px;min-width:0';
+  parts.forEach(p => { if (p) { p.style.display = p.style.display === 'none' ? '' : p.style.display; wrap.appendChild(p); } });
+  return _impPvInert(wrap);
+}
 function _impRenderSide() {
   const el = document.getElementById('imp-side'), tt = document.getElementById('imp-side-title'); if (!el || !_imp) return;
   _impSnapProps();
@@ -50736,16 +50948,27 @@ function _impRenderSide() {
     const h = '<div style="display:flex;gap:6px">' + tab('wf', 'WaveFire workpaper') + tab('src', 'Source file') + '</div>';
     if (tt.dataset.sig !== h) { tt.dataset.sig = h; tt.innerHTML = h; tt.querySelectorAll('[data-imp-tab]').forEach(b => b.onclick = () => { pv.mode = b.dataset.impTab; el.dataset.sig = ''; _impRenderSide(); }); }
   }
+  const col = document.getElementById('imp-sidecol');   // wider while it shows the workpaper, so the page layout is not squeezed
+  if (col) col.style.width = pv.mode === 'wf' ? 'min(780px,52vw)' : 'min(520px,42vw)';
   if (pv.mode === 'wf') {
     const avail = _IMP_PVSEC.filter(([k]) => _imp.sec[k]);
     if (!avail.length) { const m = '<div style="color:var(--text-tertiary)">The preview of the WaveFire workpaper appears here once the first section has been proposed. It updates as you type.</div>'; if (el.dataset.sig !== 'e' + m) { el.dataset.sig = 'e' + m; el.innerHTML = m; } return; }
     if (!avail.some(([k]) => k === pv.sec)) pv.sec = avail[avail.length - 1][0];
     const opt = (v, t, sel) => `<option value="${v}"${sel ? ' selected' : ''}>${t}</option>`;
     const ctl = `<div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:8px"><select id="imp-pv-sec" style="font-size:12px;padding:3px 6px">${avail.map(([k, t]) => opt(k, t, k === pv.sec)).join('')}</select><select id="imp-pv-data" style="font-size:12px;padding:3px 6px">${opt('combined', 'WaveFire and your entries', pv.data === 'combined')}${opt('proposed', 'WaveFire proposed only', pv.data === 'proposed')}${opt('user', 'Your entries only', pv.data === 'user')}</select></div>` +
-      `<div style="font-size:11px;color:#6b7280;margin-bottom:8px"><span style="background:#e8f1fc;border-bottom:2px solid #60a5fa;padding:1px 4px">proposed by WaveFire</span> &nbsp; <span style="background:#fff1e0;border-bottom:2px solid #f59e0b;padding:1px 4px">entered or changed by you</span> &nbsp; A mock-up of this part of the workpaper from the data on screen.</div>`;
-    const html = ctl + _impMockHtml(pv.sec, pv.data), sig = 'w' + html;
+      `<div style="font-size:11px;color:#6b7280;margin-bottom:8px"><span style="background:#e8f1fc;border-bottom:2px solid #60a5fa;padding:1px 4px">proposed by WaveFire</span> &nbsp; <span style="background:#fff1e0;border-bottom:2px solid #f59e0b;padding:1px 4px">entered or changed by you</span> &nbsp; This part of the workpaper as it will look, built from the data on screen.</div>`;
+    const sig = 'w' + JSON.stringify([pv.sec, pv.data, _imp.sec, _imp.draftRef]);
     if (el.dataset.sig === sig) return;
-    const top = el.scrollTop; el.dataset.sig = sig; el.innerHTML = html; el.scrollTop = top;
+    const top = el.scrollTop; el.dataset.sig = sig;
+    const node = _impWpPreview(pv.sec, pv.data);   // the real workpaper section, filled in; the text mock-up if that page is not found
+    el.innerHTML = ctl + (node ? '' : _impMockHtml(pv.sec, pv.data));
+    if (node) {
+      el.appendChild(node);
+      const W = 720, room = el.clientWidth - 28;   // narrower than the page needs: lay it out at 720px and scale it down to fit
+      if (room > 0 && room < W) { node.style.width = W + 'px'; node.style.zoom = String(room / W); }
+      node.querySelectorAll('textarea').forEach(t => { t.style.height = 'auto'; t.style.height = (t.scrollHeight + 2) + 'px'; });
+    }
+    el.scrollTop = top;
     el.querySelector('#imp-pv-sec').onchange = e => { pv.sec = e.target.value; pv.lastCur = _impCurSec(); el.dataset.sig = ''; _impRenderSide(); };
     el.querySelector('#imp-pv-data').onchange = e => { pv.data = e.target.value; el.dataset.sig = ''; _impRenderSide(); };
     return;
