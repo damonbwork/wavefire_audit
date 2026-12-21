@@ -50392,7 +50392,16 @@ function _impNew() {
   return { id: _impRid(), audit: (typeof currentAudit !== 'undefined' && currentAudit) ? currentAudit.name : '', mode: '', stage: 'upload',
            files: [], units: [], chat: [], hints: [], busy: false, title: '', sec: {}, pending: '', draftRef: '', pv: { mode: 'wf', sec: '', data: 'combined' } };
 }
-function _impPush(role, text, card) { _imp.chat.push({ role, text: text || '', card: card || null, t: Date.now() }); _impRender(); _impSaveSoon(); }
+// Each section is its own page of the conversation: a message stays on the page it was written on, and only the current page is shown.
+function _impPageKey(stage) {
+  const st = String(stage == null ? (_imp && _imp.stage) : stage).replace(/-done$/, '');
+  return /^(header|samples|proc|attrs|risks|controls|library|done)$/.test(st) ? st : 'start';
+}
+function _impBackfillPages() {
+  let cur = 'start';
+  _imp.chat.forEach(m => { if (m.page) { cur = m.page; return; } if (m.card && m.card.type === 'form' && m.card.section) cur = _impPageKey(m.card.section); m.page = cur; });
+}
+function _impPush(role, text, card) { _imp.chat.push({ role, text: text || '', card: card || null, t: Date.now(), page: _impPageKey() }); _impRender(); _impSaveSoon(); }
 
 async function openImportWorkpaper() {
   _impBlobs = {}; _impPdf = {}; _impDocs = {}; _impPageText = {}; _impStaged = [];
@@ -50493,7 +50502,9 @@ function _impRender() {
   const bar = document.getElementById('imp-bar'), barFocus = bar && bar.contains(document.activeElement) ? document.activeElement : null;
   if (bar && bar.parentNode === box) box.parentNode.insertBefore(bar, box.nextSibling);
   const first = !(_imp.files && _imp.files.length);
+  _impBackfillPages(); const curPage = _impPageKey();
   const parts = _imp.chat.map((m, i) => {
+    if (m.page !== curPage) return '';   // belongs to another section's page
     if (m.card && m.card.type === 'resume' && (_imp.files.length || _imp.mode || _imp.draftRef)) return '';   // a path is chosen: the list of earlier imports is no longer shown
     const mine = m.role === 'user';
     const hdr = m.card && m.card.type === 'resume' ? '<div style="font-size:17px;font-weight:700;color:var(--wf-navy);margin:6px 0 -4px">Continue Prior Workpaper Import</div>' : '';
@@ -51073,9 +51084,26 @@ function _impRenderSide() {
   const pv = _imp.pv || (_imp.pv = { mode: 'wf', sec: '', data: 'combined' });
   const cur = _impCurSec(); if (cur && pv.lastCur !== cur) { pv.lastCur = cur; pv.sec = cur; }
   if (tt) {
-    const tab = (m, label) => `<button class="btn-s" data-imp-tab="${m}" style="font-size:14px;padding:4px 10px;${pv.mode === m ? 'background:var(--wf-navy);color:#fff;border-color:var(--wf-navy)' : ''}">${label}</button>`;
-    const h = '<div style="display:flex;gap:6px">' + tab('wf', 'WaveFire workpaper') + tab('src', 'Source file') + '</div>';
-    if (tt.dataset.sig !== h) { tt.dataset.sig = h; tt.innerHTML = h; tt.querySelectorAll('[data-imp-tab]').forEach(b => b.onclick = () => { pv.mode = b.dataset.impTab; el.dataset.sig = ''; _impRenderSide(); }); }
+    const pickable = _imp.files.filter(x => _impPdf[x.id] || _imp.units.some(u => u.f === x.id));
+    const avail = _IMP_PVSEC.filter(([k]) => _imp.sec[k]);
+    if (avail.length && !avail.some(([k]) => k === pv.sec)) pv.sec = avail[avail.length - 1][0];
+    if (pv.mode === 'src' && !_imp.view && pickable.length) _imp.view = { fid: pickable[0].id, page: 1, hl: '', text: !_impPdf[pickable[0].id] };
+    const opt = (v, t, sel) => `<option value="${escAttr(v)}"${sel ? ' selected' : ''}>${escHtml(t)}</option>`;
+    const sty = 'font-size:14px;padding:4px 6px;max-width:210px';
+    const first = `<select id="imp-pv-mode" title="What to show in this panel" style="${sty};font-weight:700">${opt('src', 'Source file', pv.mode === 'src')}${opt('wf', 'Workpaper mockup', pv.mode === 'wf')}</select>`;
+    const curFid = _imp.view ? _imp.view.fid : '';
+    const second = pv.mode === 'src'
+      ? (pickable.length ? `<select id="imp-pv-file" title="Which source file" style="${sty}">${pickable.map(x => opt(x.id, x.name, x.id === curFid)).join('')}</select>` : '')
+      : (avail.length > 1 ? `<select id="imp-pv-sec" title="Which workpaper section" style="${sty}">${avail.map(([k, t]) => opt(k, t, k === pv.sec)).join('')}</select>`
+        : avail.length ? `<span style="font-weight:400">${escHtml(avail[0][1])}</span>` : '');
+    const h = '<div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center">' + first + second + '</div>';
+    if (tt.dataset.sig !== h) {
+      tt.dataset.sig = h; tt.innerHTML = h;
+      const g = id => tt.querySelector('#' + id);
+      g('imp-pv-mode').onchange = e => { pv.mode = e.target.value; el.dataset.sig = ''; _impRenderSide(); };
+      if (g('imp-pv-file')) g('imp-pv-file').onchange = e => { _imp.view = { fid: e.target.value, page: 1, hl: '', text: !_impPdf[e.target.value] }; el.dataset.sig = ''; _impRenderSide(); };
+      if (g('imp-pv-sec')) g('imp-pv-sec').onchange = e => { pv.sec = e.target.value; pv.lastCur = _impCurSec(); el.dataset.sig = ''; _impRenderSide(); };
+    }
   }
   _impSideAuto(pv.mode);   // wider while it shows the workpaper, until the user drags the separator
   if (pv.mode === 'wf') {
@@ -51083,7 +51111,7 @@ function _impRenderSide() {
     if (!avail.length) { const m = '<div style="color:var(--text-tertiary)">The preview of the WaveFire workpaper appears here once the first section has been proposed. It updates as you type.</div>'; if (el.dataset.sig !== 'e' + m) { el.dataset.sig = 'e' + m; el.innerHTML = m; } return; }
     if (!avail.some(([k]) => k === pv.sec)) pv.sec = avail[avail.length - 1][0];
     const opt = (v, t, sel) => `<option value="${v}"${sel ? ' selected' : ''}>${t}</option>`;
-    const ctl = `<div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:8px"><select id="imp-pv-sec" style="font-size:12px;padding:3px 6px">${avail.map(([k, t]) => opt(k, t, k === pv.sec)).join('')}</select><select id="imp-pv-data" style="font-size:12px;padding:3px 6px">${opt('combined', 'WaveFire and your entries', pv.data === 'combined')}${opt('proposed', 'WaveFire proposed only', pv.data === 'proposed')}${opt('user', 'Your entries only', pv.data === 'user')}</select></div>` +
+    const ctl = `<div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:8px"><select id="imp-pv-data" style="font-size:12px;padding:3px 6px">${opt('combined', 'WaveFire and your entries', pv.data === 'combined')}${opt('proposed', 'WaveFire proposed only', pv.data === 'proposed')}${opt('user', 'Your entries only', pv.data === 'user')}</select></div>` +
       `<div style="font-size:13px;color:#6b7280;margin-bottom:8px"><span style="background:#e8f1fc;border-bottom:2px solid #60a5fa;padding:1px 4px">proposed by WaveFire</span> &nbsp; <span style="background:#fff1e0;border-bottom:2px solid #f59e0b;padding:1px 4px">entered or changed by you</span> &nbsp; This part of the workpaper as it will look, built from the data on screen.</div>`;
     const sig = 'w' + JSON.stringify([pv.sec, pv.data, _imp.sec, _imp.draftRef]);
     if (el.dataset.sig === sig) return;
@@ -51096,7 +51124,6 @@ function _impRenderSide() {
       node.querySelectorAll('textarea').forEach(t => { t.style.height = 'auto'; t.style.height = (t.scrollHeight + 2) + 'px'; });
     }
     el.scrollTop = top;
-    el.querySelector('#imp-pv-sec').onchange = e => { pv.sec = e.target.value; pv.lastCur = _impCurSec(); el.dataset.sig = ''; _impRenderSide(); };
     el.querySelector('#imp-pv-data').onchange = e => { pv.data = e.target.value; el.dataset.sig = ''; _impRenderSide(); };
     _impWrapZoom(el);
     return;
@@ -51109,20 +51136,25 @@ function _impRenderSide() {
   el.dataset.sig = sig;
   const f = _imp.files.find(x => x.id === v.fid) || { name: '', id: '' };
   const pickable = _imp.files.filter(x => _impPdf[x.id] || _imp.units.some(u => u.f === x.id));
-  const fileSel = `<select id="imp-v-file" style="font-size:14px;padding:3px 6px;max-width:190px">${pickable.map(x => `<option value="${escAttr(x.id)}"${x.id === v.fid ? ' selected' : ''}>${escHtml(x.name)}</option>`).join('')}</select>`;
-  const bindFile = () => { const s2 = el.querySelector('#imp-v-file'); if (s2) s2.onchange = e => { _imp.view = { fid: e.target.value, page: 1, hl: '', text: !_impPdf[e.target.value] }; el.dataset.sig = ''; _impRenderSide(); }; };
-  if (v.text || !_impPdf[v.fid]) {
+  const bindFile = () => {};
+  const isPdf = !(v.text || !_impPdf[v.fid]);
+  const act = 'background:var(--wf-navy);color:#fff;border-color:var(--wf-navy);';
+  const seg = `<span style="display:inline-flex"><button class="btn-s" id="imp-v-aspdf" ${_impPdf[v.fid] ? '' : 'disabled'} title="Show the pages of the PDF version" style="font-size:14px;border-radius:6px 0 0 6px;${isPdf ? act : ''}">PDF</button><button class="btn-s" id="imp-v-astext" title="Show the text that was read from the file" style="font-size:14px;border-radius:0 6px 6px 0;${isPdf ? '' : act}">Text</button></span>`;
+  const dl = `<button class="btn-s" id="imp-v-dl" title="Download the ${isPdf ? 'PDF' : 'text'} version" style="font-size:14px">Download ${isPdf ? 'PDF' : 'text'}</button>`;
+  const bindSeg = () => {
+    el.querySelector('#imp-v-dl').onclick = () => isPdf ? _impDlPdf(v.fid) : _impDlTxt(v.fid);
+    el.querySelector('#imp-v-astext').onclick = () => { if (isPdf) { _imp.view = { fid: v.fid, text: true, src: '', hl: v.hl || '', forced: true }; el.dataset.sig = ''; _impRenderSide(); } };
+    el.querySelector('#imp-v-aspdf').onclick = () => { if (!isPdf && _impPdf[v.fid]) { _imp.view = { fid: v.fid, page: 1, hl: v.hl || '', find: !!v.hl }; el.dataset.sig = ''; _impRenderSide(); } };
+  };
+  if (!isPdf) {
     const why = f.pdfStatus && f.pdfOk !== 'ok' ? f.pdfStatus : (f.pdfOk === 'ok' ? 'The PDF pages are not kept after resuming; attach the file again to see them.' : '');
-    el.innerHTML = `<div style="display:flex;align-items:center;gap:6px;margin-bottom:8px">${fileSel}<button class="btn-s" id="imp-v-dltxt" style="font-size:14px">Download text</button>${_impPdf[v.fid] ? '<button class="btn-s" id="imp-v-aspages" style="font-size:14px">Show pages</button>' : ''}</div><div style="padding:6px 8px;background:#fffbeb;color:#b45309;border-radius:4px;margin-bottom:6px">${v.forced ? 'Showing the text that was read instead of the pages' : 'No page images for this file' + (why ? ' (' + escHtml(why.slice(0, 160)) + ')' : '')}. This is the text that was read${v.hl ? '; the line with the value is marked' : ''}.</div>${_impTextViewHtml(v)}`;
-    bindFile(); _impWrapZoom(el); const d = el.querySelector('#imp-v-dltxt'); if (d) d.onclick = () => _impDlTxt(v.fid);
-    const ap = el.querySelector('#imp-v-aspages'); if (ap) ap.onclick = () => { _imp.view = { fid: v.fid, page: 1, hl: v.hl || '', find: !!v.hl }; el.dataset.sig = ''; _impRenderSide(); };
+    el.innerHTML = `<div style="display:flex;align-items:center;gap:8px;margin-bottom:8px;flex-wrap:wrap">${seg}${dl}</div><div style="padding:6px 8px;background:#fffbeb;color:#b45309;border-radius:4px;margin-bottom:6px">${v.forced ? 'Showing the text that was read instead of the pages' : 'No page images for this file' + (why ? ' (' + escHtml(why.slice(0, 160)) + ')' : '')}. This is the text that was read${v.hl ? '; the line with the value is marked' : ''}.</div>${_impTextViewHtml(v)}`;
+    _impWrapZoom(el); bindSeg();
     const hit = el.querySelector('#imp-hit'); if (hit) hit.scrollIntoView({ block: 'center' });
     return;
   }
-  el.innerHTML = `<div style="display:flex;align-items:center;gap:6px;margin-bottom:8px;flex-wrap:wrap">${fileSel}<button class="btn-s" id="imp-v-prev" style="font-size:14px">&lsaquo;</button><span id="imp-v-pg" style="font-size:14px"></span><button class="btn-s" id="imp-v-next" style="font-size:14px">&rsaquo;</button><button class="btn-s" id="imp-v-dl" style="font-size:14px">Download PDF</button><button class="btn-s" id="imp-v-astext" style="font-size:14px" title="Use this if the pages look blank or unreadable">Show as text</button>${f.converted ? '<span style="font-size:13px;color:var(--text-tertiary)">PDF copy of the original</span>' : ''}</div><div id="imp-v-note" style="font-size:14px;color:var(--text-tertiary)"></div><div id="imp-v-wrap" style="position:relative;display:inline-block;max-width:none"><canvas id="imp-v-cv" style="display:block;max-width:none;background:#fff;border:1px solid #d6dbe3"></canvas><div id="imp-v-hl" style="position:absolute;left:0;top:0;width:100%;height:100%;pointer-events:none"></div></div>`;
-  bindFile();
-  el.querySelector('#imp-v-dl').onclick = () => _impDlPdf(v.fid);
-  el.querySelector('#imp-v-astext').onclick = () => { _imp.view = { fid: v.fid, text: true, src: '', hl: v.hl || '', forced: true }; el.dataset.sig = ''; _impRenderSide(); };
+  el.innerHTML = `<div style="display:flex;align-items:center;gap:8px;margin-bottom:8px;flex-wrap:wrap"><span style="display:inline-flex;align-items:center;gap:6px"><button class="btn-s" id="imp-v-prev" style="font-size:14px">&lsaquo;</button><span id="imp-v-pg" style="font-size:14px"></span><button class="btn-s" id="imp-v-next" style="font-size:14px">&rsaquo;</button></span>${seg}${dl}${f.converted ? '<span style="font-size:13px;color:var(--text-tertiary)">PDF copy of the original</span>' : ''}</div><div id="imp-v-note" style="font-size:14px;color:var(--text-tertiary)"></div><div id="imp-v-wrap" style="position:relative;display:inline-block;max-width:none"><canvas id="imp-v-cv" style="display:block;max-width:none;background:#fff;border:1px solid #d6dbe3"></canvas><div id="imp-v-hl" style="position:absolute;left:0;top:0;width:100%;height:100%;pointer-events:none"></div></div>`;
+  bindSeg();
   el.querySelector('#imp-v-prev').onclick = () => { if (_imp.view.page > 1) { _imp.view.page--; _imp.view.hl = ''; _impRenderSide(); } };
   el.querySelector('#imp-v-next').onclick = () => { if (_imp.view.page < (_imp.view.total || 1)) { _imp.view.page++; _imp.view.hl = ''; _impRenderSide(); } };
   _impDrawView(el, v, sig);
@@ -51365,7 +51397,7 @@ async function _impAddFiles(files) {
   const _ss = _imp.sec && _imp.sec.samples;
   if (_imp.mode && _ss && !_ss.done && _imp.pending) { await _impSaveNow(true); await _impStartSamples(true); return; }
   for (const sc of ['risks', 'controls']) { const x = _imp.sec[sc]; if (_imp.mode && x && !x.done && _imp.pending) { await _impSaveNow(true); await _impProposeRows(sc, true); return; } }
-  if (_imp.mode && !_hs) { _impPush('assistant', 'I will go through the workpaper one section at a time, starting with the workpaper information. Every value is shown for you to confirm or change, and nothing is saved to WaveFire until you confirm it.'); await _impSaveNow(true); await _impStartHeader(); return; }
+  if (_imp.mode && !_hs) { _imp.stage = 'header'; _impPush('assistant', 'I will go through the workpaper one section at a time, starting with the workpaper information. Every value is shown for you to confirm or change, and nothing is saved to WaveFire until you confirm it.'); await _impSaveNow(true); await _impStartHeader(); return; }
   if (!_imp.mode) { _imp.modeCard = 'mc' + Date.now().toString(36); _impPush('assistant', 'Should this be a roll-forward (attempt to map and carry over the risks, internal controls and test attributes but not the samples, sample files and results) or a conversion (bring everything over, including samples and results)?', { type: 'mode', id: _imp.modeCard }); }
   await _impSaveNow(true);
 }
@@ -51527,10 +51559,11 @@ async function _impAct(act, arg) {
     const changed = !!_imp.mode && _imp.mode !== arg; _imp.mode = arg;
     _impPush('user', arg === 'rollforward' ? 'Roll-forward' : 'Convert');
     if (_imp.sec.header) {
+      _imp.stage = 'header';
       _impPush('assistant', changed ? 'Changed to ' + (arg === 'rollforward' ? 'a roll-forward' : 'a conversion') + '. The answers you have already given are kept.' : 'Kept as ' + (arg === 'rollforward' ? 'a roll-forward' : 'a conversion') + '.');
       await _impSaveNow(true); await _impReopen('header', true);
     } else if (_imp.files.length) {
-      _impPush('assistant', 'Understood. I will go through the workpaper one section at a time, starting with the workpaper information. Every value is shown for you to confirm or change, and nothing is saved to WaveFire until you confirm it.');
+      _imp.stage = 'header'; _impPush('assistant', 'Understood. I will go through the workpaper one section at a time, starting with the workpaper information. Every value is shown for you to confirm or change, and nothing is saved to WaveFire until you confirm it.');
       await _impSaveNow(true); await _impStartHeader();
     } else if (_impStaged.length) {
       const fl = _impStaged.map(s => s.file); _impStaged = [];
@@ -51543,8 +51576,8 @@ async function _impAct(act, arg) {
     if (_imp.busy) return;
     const pc = _imp.pending && _imp.chat.slice().reverse().find(m => m.card && m.card.type === 'form' && m.card.id === _imp.pending);
     const prev = pc ? _impPrevKey(pc.card.section || 'header') : '';
-    if (prev === 'mode') { _impPush('user', 'Back to the first step.'); await _impReopenMode(); }
-    else if (prev) { _impPush('user', 'Back to the ' + (_IMP_SECNAME[prev] || prev) + '.'); await _impReopen(prev, false); }
+    if (prev === 'mode') { _imp.stage = 'mode'; _impPush('user', 'Back to the first step.'); await _impReopenMode(); }
+    else if (prev) { _imp.stage = prev; _impPush('user', 'Back to the ' + (_IMP_SECNAME[prev] || prev) + '.'); await _impReopen(prev, false); }
   } else if (act === 'resume') {
     await _impResume(arg);
   } else if (act === 'hdrSubmit') {
