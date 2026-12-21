@@ -50413,7 +50413,7 @@ async function openImportWorkpaper() {
     ov = document.createElement('div'); ov.id = 'imp-overlay';
     ov.style.cssText = 'position:fixed;inset:0;z-index:10040;background:var(--bg-secondary,#f4f5f7);display:flex;flex-direction:column;font-size:15px';
     ov.innerHTML = `
-      <style>#imp-overlay button:disabled[data-imp-act]{opacity:.4;filter:grayscale(1);cursor:not-allowed}</style>
+      <style>#imp-overlay button:disabled[data-imp-act]{opacity:.4;filter:grayscale(1);cursor:not-allowed}#imp-bar.imp-dim>:not(#imp-upl-hdr){opacity:.4;filter:grayscale(1);pointer-events:none;user-select:none}#imp-bar.imp-dim #imp-upl-hdr{opacity:.55;filter:grayscale(1)}</style>
       <div style="background:var(--wf-navy);color:#fff;padding:12px 18px;display:flex;align-items:center;gap:12px;flex-shrink:0">
         <div style="font-size:16px;font-weight:700">Import workpaper</div>
         <div id="imp-sub" style="font-size:14px;opacity:.75"></div>
@@ -50427,7 +50427,7 @@ async function openImportWorkpaper() {
         <div style="flex:1;min-width:0;display:flex;flex-direction:column;border-right:0.5px solid var(--border-light);background:var(--bg-primary)">
           <div id="imp-chat" style="flex:1;overflow-y:auto;padding:18px 22px;display:flex;flex-direction:column;gap:12px"></div>
           <div id="imp-bar" style="border-top:0.5px solid var(--border-light);padding:10px 16px;display:flex;flex-direction:column;gap:8px">
-            <div id="imp-upl-hdr" style="font-size:17px;font-weight:700;color:var(--wf-navy);margin:6px 0 -2px">Start a New Workpaper Upload Process</div>
+            <div id="imp-upl-hdr" data-imp-act="firstChoice" data-arg="new" style="font-size:17px;font-weight:700;color:var(--wf-navy);margin:6px 0 -2px;cursor:pointer;display:flex;align-items:center;gap:10px"><input type="radio" id="imp-fc-new" name="imp-first" checked style="width:18px;height:18px;margin:0;cursor:pointer"><span>Start a New Workpaper Upload Process</span></div>
             <div style="display:flex;gap:10px;align-items:flex-start">
               <button class="btn-s" id="imp-attach" title="Attach files" style="font-size:22px;padding:8px 14px;min-height:46px;flex-shrink:0;display:inline-flex;align-items:center;justify-content:center"><i class="ti ti-paperclip"></i></button>
               <div id="imp-staged" style="flex:1;min-width:0;display:block"></div>
@@ -50522,32 +50522,32 @@ function _impRender() {
   const bar = document.getElementById('imp-bar'), barFocus = bar && bar.contains(document.activeElement) ? document.activeElement : null;
   if (bar && bar.parentNode === box) box.parentNode.insertBefore(bar, box.nextSibling);
   const first = !(_imp.files && _imp.files.length);
+  const cont = (_imp.firstChoice || 'new') === 'continue' && !!_imp.hasPrior;
+  const dim = 'opacity:.4;filter:grayscale(1);pointer-events:none;user-select:none';
   _impBackfillPages(); const curPage = _impPageKey();
   const parts = _imp.chat.map((m, i) => {
     if (m.page !== curPage) return '';   // belongs to another section's page
     if (m.card && m.card.type === 'resume' && (_imp.files.length || _imp.mode || _imp.draftRef)) return '';   // a path is chosen: the list of earlier imports is no longer shown
     const mine = m.role === 'user';
-    const hdr = m.card && m.card.type === 'resume' ? '<div style="font-size:17px;font-weight:700;color:var(--wf-navy);margin:6px 0 -4px">Continue Prior Workpaper Import</div>' : '';
+    const hdr = m.card && m.card.type === 'resume' ? `<div data-imp-act="firstChoice" data-arg="continue" style="font-size:17px;font-weight:700;color:var(--wf-navy);margin:6px 0 -4px;cursor:pointer;display:flex;align-items:center;gap:10px;${cont ? '' : 'opacity:.55;filter:grayscale(1)'}"><input type="radio" name="imp-first" ${cont ? 'checked' : ''} style="width:18px;height:18px;margin:0;cursor:pointer"><span>Continue Prior Workpaper Import</span></div>` : '';
     const wide = m.card && (m.card.type === 'form' || m.card.type === 'inventory');
-    const bub = hdr + `<div style="max-width:${wide ? '94%' : '78%'};${wide ? 'width:94%;' : ''}align-self:${mine ? 'flex-end' : 'flex-start'};background:${mine ? 'var(--wf-navy)' : 'var(--bg-secondary,#f1f2f4)'};color:${mine ? '#fff' : 'var(--text-primary)'};padding:9px 12px;border-radius:10px;font-size:15px;line-height:1.5;white-space:pre-wrap">${escHtml(m.card && m.card.type === 'mode' ? m.text.replace(/\s*Should this be a roll-forward \(attempt to map[^?]*\?/, '').replace(/(Back to the first step\.)\s*(\(Now)/, '$1 $2') : m.text)}${m.card ? _impCardHtml(m.card, i) : ''}</div>`;
+    const bub0 = `<div style="max-width:${wide ? '94%' : '78%'};${wide ? 'width:94%;' : ''}align-self:${mine ? 'flex-end' : 'flex-start'};background:${mine ? 'var(--wf-navy)' : 'var(--bg-secondary,#f1f2f4)'};color:${mine ? '#fff' : 'var(--text-primary)'};padding:9px 12px;border-radius:10px;font-size:15px;line-height:1.5;white-space:pre-wrap">${escHtml(m.card && m.card.type === 'mode' ? m.text.replace(/\s*Should this be a roll-forward \(attempt to map[^?]*\?/, '').replace(/(Back to the first step\.)\s*(\(Now)/, '$1 $2') : m.text)}${m.card ? _impCardHtml(m.card, i) : ''}</div>`;
+    const bub = hdr + (m.card && m.card.type === 'resume' && !cont ? `<div style="${dim}">${bub0}</div>` : bub0);
     return bub;
   });
   // First screen: earlier imports first, then the upload area (header + bar), then the roll-forward / convert question and the rest.
   const isResume = i => !!(_imp.chat[i].card && _imp.chat[i].card.type === 'resume');
-  // Top choice on the first screen: continue an unfinished import, or start a new one. The side not chosen is grayed out.
-  const choice = _imp.firstChoice || 'new', cont = choice === 'continue' && !!_imp.hasPrior;
-  const dim = 'opacity:.4;filter:grayscale(1);pointer-events:none;user-select:none';
+  // First screen: two sections, each with a radio button on its heading. The one not chosen is grayed out.
   const grp = (h, off) => off && h ? `<div style="${dim};display:flex;flex-direction:column;gap:12px" aria-disabled="true">${h}</div>` : h;
-  const pick = (arg, label, on, disabled, tip) => `<button class="${on ? 'btn-p' : 'btn-s'}" data-imp-act="firstChoice" data-arg="${arg}" ${disabled ? 'disabled' : ''} title="${escAttr(tip || '')}" style="font-size:15px;font-weight:700;padding:9px 16px;flex:1;${on ? '' : 'opacity:.45;filter:grayscale(1)'}${disabled ? ';cursor:not-allowed' : ''}">${label}</button>`;
-  const chooser = `<div style="display:flex;gap:10px">${pick('continue', 'Continue a Prior Workpaper Import', cont, !_imp.hasPrior, _imp.hasPrior ? '' : 'There are no unfinished imports to continue')}${pick('new', 'Start a New Workpaper Import', !cont, false, '')}</div>`;
+  const noPrior = _imp.hasPrior === false ? `<div style="font-size:17px;font-weight:700;color:var(--wf-navy);margin:6px 0 -4px;display:flex;align-items:center;gap:10px;opacity:.55;filter:grayscale(1)" title="There are no unfinished imports to continue"><input type="radio" disabled style="width:18px;height:18px;margin:0"><span>Continue Prior Workpaper Import</span><span style="font-size:14px;font-weight:400">(no unfinished imports)</span></div>` : '';
   const chatHtml = first && bar
-    ? chooser + grp(parts.filter((h, i) => isResume(i)).join(''), !cont) + '<div id="imp-bar-slot"></div>' + grp(parts.filter((h, i) => !isResume(i)).join(''), cont)
+    ? noPrior + parts.filter((h, i) => isResume(i)).join('') + '<div id="imp-bar-slot"></div>' + grp(parts.filter((h, i) => !isResume(i)).join(''), cont)
     : parts.join('');
   box.innerHTML = chatHtml + (_imp.busy ? '<div style="font-size:14px;color:var(--text-tertiary)"><i class="ti ti-loader-2" style="animation:spin 1s linear infinite"></i> ' + escHtml(_imp.busyText || 'Working…') + '</div>' : '');
   if (bar) {
     const slot = document.getElementById('imp-bar-slot'), uh = document.getElementById('imp-upl-hdr');
-    if (first && slot) { slot.replaceWith(bar); bar.style.borderTop = 'none'; bar.style.padding = '2px 0 0'; if (uh) uh.style.display = ''; bar.style.opacity = cont ? '.4' : '1'; bar.style.filter = cont ? 'grayscale(1)' : 'none'; bar.style.pointerEvents = cont ? 'none' : 'auto'; }
-    else { bar.style.borderTop = '0.5px solid var(--border-light)'; bar.style.padding = '10px 16px'; if (uh) uh.style.display = 'none'; bar.style.opacity = '1'; bar.style.filter = 'none'; bar.style.pointerEvents = 'auto'; }
+    if (first && slot) { slot.replaceWith(bar); bar.style.borderTop = 'none'; bar.style.padding = '2px 0 0'; if (uh) uh.style.display = 'flex'; bar.classList.toggle('imp-dim', cont); const rn = document.getElementById('imp-fc-new'); if (rn) rn.checked = !cont; }
+    else { bar.style.borderTop = '0.5px solid var(--border-light)'; bar.style.padding = '10px 16px'; if (uh) uh.style.display = 'none'; bar.classList.remove('imp-dim'); }
     if (barFocus && document.activeElement !== barFocus) barFocus.focus();
   }
   if (stick) box.scrollTop = box.scrollHeight;
