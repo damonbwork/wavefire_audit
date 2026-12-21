@@ -24,10 +24,10 @@ Mode changes defaults and wording only, not what is carried.
 ## Session shell
 
 - Launched from the orange **Import workpaper** button on the "Workpapers" title bar of each audit's list.
-- Its **own full-screen modal**: chat on the left, source panel on the right.
+- Its **own full-screen modal**: chat on the left, preview panel on the right, and a frozen banner of the source files across the top.
 - **Back-and-forth chat.** The agent posts a request containing its form; the user answers it. The user
   can scroll the whole history, but only the agent's current request is editable; earlier requests are
-  read-only summaries. The reply box and attach button are active only while the agent waits on the user.
+  read-only summaries. The reply box and attach button are shown only on the first screen (see Layout, attach and reply).
 - **Multiple files** can be attached at any time. Adding files while a request is open re-runs that
   request's search; values the user already edited are kept.
 - **Non-PDF files are converted to PDF** (same converter as sample-file uploads) for viewing. The PDF
@@ -55,8 +55,8 @@ Every request is a form the user can type into. Each field is one of three kinds
 | **Confirm** | One proposed value | Pre-filled editable field with its source link |
 
 Any value the user types is shown back in the same form before it is saved. "Not applicable" is valid
-for any optional field and for whole sections. Typing a clue in the reply box ("the title is on the cover
-sheet") re-runs the search and posts an updated form; the previous form becomes read-only.
+for any optional field and for whole sections. The reply box (a clue such as "the title is on the cover
+sheet") is only on the first screen, so later forms are corrected by editing them directly.
 
 ## Sections (in order)
 
@@ -74,8 +74,8 @@ Sections that do not apply are skipped.
    - **Number:** suggested as the highest number already used for that year and code, plus one, across the
      whole tenant; it updates when the year or code changes, until the user edits it. Duplicates are refused.
    - Saved through the same routine New Workpaper uses.
-2. **Test attributes.** One card per attribute: reference, title, description, success and failure
-   criteria, additional information. Where a description has no reference the agent **suggests one**
+2. **Test attributes.** One card per attribute: reference, title, description and additional
+   information (success and failure criteria are not carried over). Where a description has no reference the agent **suggests one**
    continuing the source's numbering (1, 2, 3 or 1A, 1B); the card says it is suggested. Rows can be
    edited, reordered, removed or added; references must be unique. Results and exceptions are ignored.
 3. **Test description and narrative.** Two text boxes copied as written (line breaks kept). The test
@@ -108,15 +108,16 @@ workpaper list as a draft until the session finishes; abandoning an import offer
 ### File status table
 
 Attaching files shows one table that updates live, one row per file, with three status columns:
-**Text read** (what was read as text: sheets and rows, and for spreadsheets the formulas, cell comments and hidden
-sheets, which do not appear in a PDF; for Word the comments and footnotes), **PDF copy** (converted, or the
-exact reason it was not, then whether the PDF is readable: how many pages have text, and a warning for scanned
-pages) and **What it looks like** (the classification, or why there is none). A step that failed is shown as
+**PDF Version of Source File** (converted, or the exact reason it was not, then whether the PDF is readable: how
+many pages have text, and a warning for scanned pages), **Extracted Text (to capture field values and formulas)**
+(what was read as text: sheets and rows, and for spreadsheets the formulas, cell comments and hidden sheets, which
+do not appear in a PDF; for Word the comments and footnotes) and **Summary of Located Workpaper Elements** (the
+classification, or why there is none). A step that failed is shown as
 failed with its reason, and the file's text is still used for the questions.
 
 The converted files can be **viewed or downloaded**: the PDF copy (View pages, Download PDF copy) and the text that
 was read (Download text, a .txt with the values, formulas and comments). The buttons are in the table and in the
-Source files panel; the page viewer also has a Download PDF button. PDF copies live in the browser only, so after
+source file banner; the page viewer also has a Download PDF button. PDF copies live in the browser only, so after
 resuming an import only the text download is available until the file is attached again.
 
 ### Earlier imports
@@ -128,12 +129,35 @@ opened to look back through the chat. A workpaper deleted since then is marked "
 whose draft was deleted from the leave prompt are not listed. The list query reads the reference and stage
 from the saved state, so imports saved before this change are covered too.
 
+### Frozen banner and preview panel
+
+- **Banner:** once files are attached, the source files sit in a banner under the title bar that stays put while the
+  chat scrolls and spans every step. Each file shows an overall status mark and Preview, PDF and Text buttons.
+- **Earlier imports:** the list of earlier imports is shown only before a path is chosen. Once files are attached,
+  a mode is chosen or an earlier import is loaded, it is no longer shown.
+- **Right panel, two tabs:**
+  - **WaveFire workpaper** (default): a mock-up of the section being answered (workpaper information, test
+    attributes, test description and narrative, sample list, risks, controls), built from the data on screen and
+    updated as the user types. It follows the current section and can be switched to any section reached so far.
+    A selector shows **WaveFire and your entries** (each value tinted blue if proposed by WaveFire, orange if
+    entered or changed by the user), **WaveFire proposed only**, or **Your entries only**. WaveFire's proposal is
+    remembered the first time a section is shown.
+  - **Source file:** the whole file when chosen from the banner (page by page, with a file selector and
+    download), or the page with the value marked when opened from a "Found in" link. A file with no page images is
+    shown as its text, with the matching line marked.
+
+### Layout, attach and reply
+
+The layout is always the Long Template; it is not asked. The attach button and the reply box (with Send) appear
+only on the first screen, before any file is attached. After that, every answer is given in the forms. More files
+can still be dropped anywhere on the page.
+
 ### Source preview
 
-Every "Found in" note is a link. Clicking opens the full page in the side panel. Pointing at it (after a short
+Every "Found in" note is a link followed by an eye icon. Clicking opens the full page in the side panel. Pointing at it (after a short
 delay) shows a glimpse: the page cropped around the value, with the value marked in yellow, and the file name
 and page number. If the note names no page, the page is found by searching the converted pages for the value.
-Files that could not be converted to PDF show no preview.
+Pointing at the link or the eye works the same way. Files with no PDF pages (not converted, or after resuming) show the text that was read around the value instead, with the value's line marked, and the reason there is no page.
 
 ### Back
 
@@ -147,7 +171,11 @@ again unless the user types a clue.
 - **Test attributes, test description and narrative:** confirming again replaces what was saved.
 - **Sample list:** choosing "Create without sample data" after a list was saved removes the saved list.
 - **Controls:** controls linked by this import are unlinked and linked again from the new answers.
-- **Not available:** on the first form, and on the finished card. Once the
+- **Roll-forward or convert:** this is the first question on the first screen, before any file is attached
+  (the attach button and file drop stay off until it is answered). **Back** on the workpaper information form returns to it.
+  The files and every answer are kept; choosing again (the same or the other) re-opens the workpaper information form with its values.
+  The choice only changes how the assistant is told to read the source, so it does not discard sections already confirmed.
+- **Not available:** on the first question, and on the finished card. Once the
   library step has added items to the RCM library, the import cannot be rewound past it.
 
 ## Data
