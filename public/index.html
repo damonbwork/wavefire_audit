@@ -50515,6 +50515,7 @@ function _impStage(files) {
   if (!_imp || _imp.busy || _imp.files.length) return;
   const key = f => f.name + '|' + f.size + '|' + (f.lastModified || 0);
   files.forEach(f => { if (!_impStaged.some(s => key(s.file) === key(f))) _impStaged.push({ file: f, sel: false }); });
+  if (_imp.modeErr) { _imp.modeErr = ''; _impRender(); return; }
   _impSyncInput();
 }
 function _impStagedAct(act, arg) {
@@ -50533,20 +50534,20 @@ function _impRenderStaged() {
   el.style.display = 'block';
   el.innerHTML = `<div style="border:1px solid var(--border-light);border-radius:8px;background:var(--bg-secondary,#f6f7f9);padding:8px 10px">
     <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:4px">
-      <div style="font-size:12px;font-weight:700">${_impStaged.length} file${_impStaged.length === 1 ? '' : 's'} ready to send</div>
+      <div style="font-size:12px;font-weight:700">${_impStaged.length} file${_impStaged.length === 1 ? '' : 's'} to import</div>
       <span style="flex:1"></span>
       ${sb('all', all ? 'Unselect all' : 'Select all')}
       ${sb('rmSel', 'Remove selected' + (nSel ? ' (' + nSel + ')' : ''), nSel ? ';color:#b91c1c' : ';opacity:.5;pointer-events:none')}
       ${sb('clear', 'Remove all', ';color:#b91c1c')}
     </div>
     ${_impStaged.map((s, i) => `<div style="display:flex;align-items:center;gap:8px;padding:4px 6px;border-radius:6px;background:${s.sel ? '#dbe7f7' : '#fff'};margin-top:3px;font-size:12px">
-      <input type="checkbox" data-imp-stsel="${i}" ${s.sel ? 'checked' : ''} title="Select">
+      <input type="checkbox" data-imp-stsel="${i}" ${s.sel ? 'checked' : ''} title="Tick to remove with Remove selected">
       <i class="ti ti-file" style="color:var(--text-tertiary)"></i>
       <span style="flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap" title="${escAttr(s.file.name)}">${escHtml(s.file.name)}</span>
       <span style="color:var(--text-tertiary);flex-shrink:0">${kb(s.file.size || 0)}</span>
       <button class="btn-s" data-imp-stg="rm" data-arg="${i}" title="Remove ${escAttr(s.file.name)}" style="font-size:13px;padding:1px 8px;color:#b91c1c;flex-shrink:0">&times;</button>
     </div>`).join('')}
-    <div style="font-size:11px;color:var(--text-tertiary);margin-top:6px">Add more with the paperclip, or press Send to read these files.</div>
+    <div style="font-size:11px;color:var(--text-tertiary);margin-top:6px">All files listed here are imported. Add more with the paperclip, remove any you do not want, then choose Roll-forward or Convert below.</div>
   </div>`;
 }
 // The reply box works only while the agent is waiting on the user; earlier requests are read-only.
@@ -50557,6 +50558,8 @@ function _impSyncInput() {
   const open = !!_imp.pending && !_imp.busy;
   const staged = _impStaged.length > 0 && !_imp.files.length && !_imp.busy;
   ta.disabled = !open; if (sd) sd.disabled = !open && !staged; if (at) at.disabled = !!_imp.busy;
+  const firstNoMode = !(_imp.files && _imp.files.length) && !_imp.mode;   // first screen: Roll-forward / Convert below does the sending
+  ta.style.display = firstNoMode ? 'none' : ''; if (sd) sd.style.display = firstNoMode ? 'none' : '';
   _impRenderStaged();
   ta.placeholder = open ? 'Optional: tell me where to look (for example: the title is on the cover sheet) and I will update the form…' : (_imp.busy ? 'Working…' : 'Nothing to answer right now.');
 }
@@ -50591,7 +50594,8 @@ function _impCardHtml(c, idx) {
   }
   if (c.type === 'mode') {
     const on = !c.answered && (_imp.modeCard === c.id || !_imp.mode);
-    return `<div style="margin-top:6px">${btn('mode', 'rollforward', 'Roll-forward', on)}${btn('mode', 'convert', 'Convert', on)}</div>`;
+    const err = on && _imp.modeErr ? `<div style="margin-top:6px;color:#b91c1c;font-size:12px;font-weight:600">${escHtml(_imp.modeErr)}</div>` : '';
+    return `<div style="margin-top:6px">${btn('mode', 'rollforward', 'Roll-forward', on)}${btn('mode', 'convert', 'Convert', on)}</div>${err}`;
   }
   if (c.type === 'form') return _impFormHtml(c);
   if (c.type === 'done') return `<div style="margin-top:6px">${btn('open', c.ref, 'Open ' + c.ref, true)}${btn('closeimp', '', 'Close import')}</div>`;
@@ -51162,6 +51166,11 @@ async function _impAct(act, arg) {
   if (act === 'mode') {
     const mc = _imp.chat.slice().reverse().find(m => m.card && m.card.type === 'mode' && !m.card.answered);
     if (!mc || (_imp.mode && _imp.modeCard !== mc.card.id)) return;
+    if (_imp.busy) return;
+    if (!_imp.files.length && !_imp.sec.header && !_impStaged.length) {   // first screen with nothing attached: stay here
+      _imp.modeErr = 'Attach at least one prior year workpaper file above, then choose Roll-forward or Convert.'; _impRender(); return;
+    }
+    _imp.modeErr = '';
     mc.card.answered = true; _imp.modeCard = '';
     const changed = !!_imp.mode && _imp.mode !== arg; _imp.mode = arg;
     _impPush('user', arg === 'rollforward' ? 'Roll-forward' : 'Convert');
@@ -51172,8 +51181,8 @@ async function _impAct(act, arg) {
       _impPush('assistant', 'Understood. I will go through the workpaper one section at a time, starting with the workpaper information. Every value is shown for you to confirm or change, and nothing is saved to WaveFire until you confirm it.');
       await _impSaveNow(true); await _impStartHeader();
     } else if (_impStaged.length) {
-      _impPush('assistant', 'Press Send above to read the ' + _impStaged.length + ' file' + (_impStaged.length === 1 ? '' : 's') + ' you picked. You can still add or remove files first.');
-      await _impSaveNow(false);
+      const fl = _impStaged.map(s => s.file); _impStaged = [];
+      await _impAddFiles(fl);   // reads the files, then starts the workpaper information
     } else {
       _impPush('assistant', 'Now attach the workpaper files (Excel, Word, PDF or text) with the paperclip above, or drop them anywhere on this page. Add as many as you need, remove any you do not want, then press Send. I will then go through the workpaper one section at a time. Every value is shown for you to confirm or change, and nothing is saved to WaveFire until you confirm it.');
       await _impSaveNow(false);
