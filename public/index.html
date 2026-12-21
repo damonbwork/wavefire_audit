@@ -50380,7 +50380,8 @@ async function syncFoundationsFromDB() {
 // ── Guided workpaper import (chat) ───────────────────────────────────────────────────────────────
 // The files are read in the browser; only the extracted text is saved with the session (see /api/import-sessions).
 var _imp = null;            // the open session
-var _impStaged = [];        // files picked on the first screen but not sent yet: { file, sel }
+var _impStaged = [];        // files picked on the first screen but not sent yet: { file, sel }; sel = ticked = will be imported (ticked when picked)
+var _impStagedSel = () => _impStaged.filter(s => s.sel);
 var _impBlobs = {};         // fileId -> File (kept in memory only)
 var _impPdf = {};           // fileId -> PDF File (the original, or the converted copy), memory only
 var _impDocs = {};          // fileId -> pdf.js document promise
@@ -50426,7 +50427,7 @@ async function openImportWorkpaper() {
         <div style="flex:1;min-width:0;display:flex;flex-direction:column;border-right:0.5px solid var(--border-light);background:var(--bg-primary)">
           <div id="imp-chat" style="flex:1;overflow-y:auto;padding:18px 22px;display:flex;flex-direction:column;gap:12px"></div>
           <div id="imp-bar" style="border-top:0.5px solid var(--border-light);padding:10px 16px;display:flex;flex-direction:column;gap:8px">
-            <div id="imp-upl-hdr" style="font-size:17px;font-weight:700;color:var(--wf-navy);margin:6px 0 -2px">Upload prior year workpaper files</div>
+            <div id="imp-upl-hdr" style="font-size:17px;font-weight:700;color:var(--wf-navy);margin:6px 0 -2px">Start a New Workpaper Upload Process</div>
             <div style="display:flex;gap:10px;align-items:flex-start">
               <button class="btn-s" id="imp-attach" title="Attach files" style="font-size:22px;padding:8px 14px;min-height:46px;flex-shrink:0;display:inline-flex;align-items:center;justify-content:center"><i class="ti ti-paperclip"></i></button>
               <div id="imp-staged" style="flex:1;min-width:0;display:block"></div>
@@ -50482,11 +50483,11 @@ async function openImportWorkpaper() {
   ov.style.display = 'flex';
   document.getElementById('imp-sub').textContent = _imp.audit ? 'Audit: ' + _imp.audit : '';
   _imp.modeCard = 'mc0';
-  _impPush('assistant', 'I will help you bring a prior-year workpaper into WaveFire. Should this be a roll-forward (attempt to map and carry over the risks, internal controls and test attributes but not the samples, sample files and results) or a conversion (bring everything over, including samples and results)?', { type: 'mode', id: 'mc0' });
+  _impPush('assistant', 'I will help you bring a prior-year workpaper into WaveFire.', { type: 'mode', id: 'mc0' });
   try {
     const r = await fetch('/api/import-sessions'); const list = r.ok ? await r.json() : [];
-    const mine = (list || []).filter(x => (x.status === 'open' || x.status === 'done') && x.title && x.stage !== 'abandoned');
-    if (mine.length) _impPush('assistant', 'Your earlier imports (only imports you started are listed). Select one and press Continue to carry on with it, or to look back at a finished one:', { type: 'resume', items: mine.slice(0, 50) });
+    const mine = (list || []).filter(x => x.status === 'open' && x.title && x.stage !== 'abandoned' && x.stage !== 'done');   // only imports that never finished
+    if (mine.length) _impPush('assistant', 'Your earlier imports (only imports you started are listed). These imports were started but not finished. Select one and press Continue to carry on with it:', { type: 'resume', items: mine.slice(0, 50) });
   } catch (e) {}
 }
 // Exit: save the whole import (state, chat and the text read from the files) to the database, then leave.
@@ -50526,7 +50527,7 @@ function _impRender() {
     const mine = m.role === 'user';
     const hdr = m.card && m.card.type === 'resume' ? '<div style="font-size:17px;font-weight:700;color:var(--wf-navy);margin:6px 0 -4px">Continue Prior Workpaper Import</div>' : '';
     const wide = m.card && (m.card.type === 'form' || m.card.type === 'inventory');
-    const bub = hdr + `<div style="max-width:${wide ? '94%' : '78%'};${wide ? 'width:94%;' : ''}align-self:${mine ? 'flex-end' : 'flex-start'};background:${mine ? 'var(--wf-navy)' : 'var(--bg-secondary,#f1f2f4)'};color:${mine ? '#fff' : 'var(--text-primary)'};padding:9px 12px;border-radius:10px;font-size:15px;line-height:1.5;white-space:pre-wrap">${escHtml(m.text)}${m.card ? _impCardHtml(m.card, i) : ''}</div>`;
+    const bub = hdr + `<div style="max-width:${wide ? '94%' : '78%'};${wide ? 'width:94%;' : ''}align-self:${mine ? 'flex-end' : 'flex-start'};background:${mine ? 'var(--wf-navy)' : 'var(--bg-secondary,#f1f2f4)'};color:${mine ? '#fff' : 'var(--text-primary)'};padding:9px 12px;border-radius:10px;font-size:15px;line-height:1.5;white-space:pre-wrap">${escHtml(m.card && m.card.type === 'mode' ? m.text.replace(/\s*Should this be a roll-forward \(attempt to map[^?]*\?/, '').replace(/(Back to the first step\.)\s*(\(Now)/, '$1 $2') : m.text)}${m.card ? _impCardHtml(m.card, i) : ''}</div>`;
     return bub;
   });
   // First screen: earlier imports first, then the upload area (header + bar), then the roll-forward / convert question and the rest.
@@ -50544,6 +50545,8 @@ function _impRender() {
   if (stick) box.scrollTop = box.scrollHeight;
   const mode = document.getElementById('imp-mode');
   if (mode) { mode.style.display = _imp.mode ? '' : 'none'; mode.textContent = _imp.mode === 'rollforward' ? 'Roll-forward' : _imp.mode === 'convert' ? 'Convert' : ''; }
+  { const g = box.querySelector('#imp-resume-grid');   // five rows show in full; a sixth is reached by scrolling
+    if (g && g.children.length > 5) { let h = 0; for (let i = 0; i < 5; i++) { const c = g.children[i], cs = getComputedStyle(c); h += c.offsetHeight + (parseFloat(cs.marginBottom) || 0); } g.style.maxHeight = h + 'px'; } else if (g) g.style.maxHeight = 'none'; }
   box.querySelectorAll('[data-imp-act]').forEach(b => b.onclick = () => _impAct(b.dataset.impAct, b.dataset.arg));
   box.querySelectorAll('[data-imp-chat]').forEach(b => b.onclick = () => _impFileAct(b.dataset.impChat, b.dataset.arg));
   _impRenderBanner();
@@ -50554,19 +50557,19 @@ function _impRender() {
 function _impStage(files) {
   if (!_imp || _imp.busy || _imp.files.length) return;
   const key = f => f.name + '|' + f.size + '|' + (f.lastModified || 0);
-  files.forEach(f => { if (!_impStaged.some(s => key(s.file) === key(f))) _impStaged.push({ file: f, sel: false }); });
+  files.forEach(f => { if (!_impStaged.some(s => key(s.file) === key(f))) _impStaged.push({ file: f, sel: true }); });
   if (_imp.modeErr) { _imp.modeErr = ''; _impRender(); return; }
   _impSyncInput();
 }
 function _impStagedAct(act, arg) {
   if (act === 'rm') _impStaged.splice(+arg, 1);
-  else if (act === 'rmSel') _impStaged = _impStaged.filter(s => !s.sel);
+  else if (act === 'rmSel') _impStaged = _impStaged.filter(s => s.sel);   // remove the files that are not ticked
   else if (act === 'all') { const on = !_impStaged.every(s => s.sel); _impStaged.forEach(s => { s.sel = on; }); }
   else if (act === 'clear') _impStaged = [];
   _impSyncInput();
 }
 function _impRenderStaged() {
-  const needNow = !(_imp && _imp.files && _imp.files.length) && !_impStaged.length;
+  const needNow = !(_imp && _imp.files && _imp.files.length) && !_impStagedSel().length;
   document.querySelectorAll('[data-imp-needfile]').forEach(b => { b.disabled = needNow; b.title = needNow ? 'Attach at least one file first' : ''; });
   const el = document.getElementById('imp-staged'); if (!el) return;
   if (!_imp || _imp.files.length) { el.style.display = 'none'; el.innerHTML = ''; return; }
@@ -50577,20 +50580,20 @@ function _impRenderStaged() {
   el.style.display = 'block';
   el.innerHTML = `<div style="border:1px solid var(--border-light);border-radius:8px;background:var(--bg-secondary,#f6f7f9);padding:8px 10px">
     <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:4px">
-      <div style="font-size:14px;font-weight:700">${_impStaged.length} file${_impStaged.length === 1 ? '' : 's'} to import</div>
+      <div style="font-size:14px;font-weight:700">${nSel} of ${_impStaged.length} file${_impStaged.length === 1 ? '' : 's'} to import</div>
       <span style="flex:1"></span>
       ${sb('all', all ? 'Unselect all' : 'Select all')}
-      ${sb('rmSel', 'Remove selected' + (nSel ? ' (' + nSel + ')' : ''), nSel ? ';color:#b91c1c' : ';opacity:.5;pointer-events:none')}
+      ${sb('rmSel', 'Remove unticked' + (nSel < _impStaged.length ? ' (' + (_impStaged.length - nSel) + ')' : ''), nSel < _impStaged.length ? ';color:#b91c1c' : ';opacity:.5;pointer-events:none')}
       ${sb('clear', 'Remove all', ';color:#b91c1c')}
     </div>
-    ${_impStaged.map((s, i) => `<div style="display:flex;align-items:center;gap:8px;padding:4px 6px;border-radius:6px;background:${s.sel ? '#dbe7f7' : '#fff'};margin-top:3px;font-size:14px">
-      <input type="checkbox" data-imp-stsel="${i}" ${s.sel ? 'checked' : ''} title="Tick to remove with Remove selected">
+    ${_impStaged.map((s, i) => `<div style="display:flex;align-items:center;gap:8px;padding:4px 6px;border-radius:6px;background:${s.sel ? '#fff' : '#f3f4f6'};opacity:${s.sel ? 1 : .6};margin-top:3px;font-size:14px">
+      <input type="checkbox" data-imp-stsel="${i}" ${s.sel ? 'checked' : ''} title="Ticked files are imported. Untick a file to leave it out.">
       <i class="ti ti-file" style="color:var(--text-tertiary)"></i>
       <span style="flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap" title="${escAttr(s.file.name)}">${escHtml(s.file.name)}</span>
       <span style="color:var(--text-tertiary);flex-shrink:0">${kb(s.file.size || 0)}</span>
       <button class="btn-s" data-imp-stg="rm" data-arg="${i}" title="Remove ${escAttr(s.file.name)}" style="font-size:15px;padding:1px 8px;color:#b91c1c;flex-shrink:0">&times;</button>
     </div>`).join('')}
-    <div style="font-size:13px;color:var(--text-tertiary);margin-top:6px">All files listed here are imported. Add more with the paperclip, remove any you do not want, then choose Roll-forward or Convert below.</div>
+    <div style="font-size:13px;color:var(--text-tertiary);margin-top:6px">Ticked files are imported; untick any you want to leave out. Add more with the paperclip, then choose Roll-forward or Convert below.</div>
   </div>`;
 }
 // The reply box works only while the agent is waiting on the user; earlier requests are read-only.
@@ -50599,7 +50602,7 @@ function _impSyncInput() {
   if (!ta || !_imp) return;
   const bar = document.getElementById('imp-bar'); if (bar) bar.style.display = (_imp.files && _imp.files.length) ? 'none' : 'flex';   // attach and reply are only on the first screen
   const open = !!_imp.pending && !_imp.busy;
-  const staged = _impStaged.length > 0 && !_imp.files.length && !_imp.busy;
+  const staged = _impStagedSel().length > 0 && !_imp.files.length && !_imp.busy;
   ta.disabled = !open; if (sd) sd.disabled = !open && !staged; if (at) at.disabled = !!_imp.busy;
   const firstNoMode = !(_imp.files && _imp.files.length) && !_imp.mode;   // first screen: Roll-forward / Convert below does the sending
   ta.style.display = firstNoMode ? 'none' : ''; if (sd) sd.style.display = firstNoMode ? 'none' : '';
@@ -50617,7 +50620,7 @@ function _impCardHtml(c, idx) {
       return `<button class="btn-s" data-imp-act="resumePick" data-arg="${escAttr(s.id)}" aria-pressed="${on}" style="display:block;width:100%;text-align:left;font-size:14px;margin:0 0 6px;padding:7px 10px;white-space:normal;${on ? 'background:#e8f1fc;border:2px solid var(--wf-navy)' : ''}"><b>${escHtml(s.title || 'Import')}</b><div style="font-size:13px;color:var(--text-tertiary);margin-top:2px">${bits.map(escHtml).join(' · ')}</div></button>`;
     }).join('');
     const picked = c.items.find(s => s.id === sel);
-    return `<div style="margin-top:6px"><div id="imp-resume-grid" style="max-height:330px;overflow-y:auto;padding-right:4px">${rows}</div>` +
+    return `<div style="margin-top:6px"><div id="imp-resume-grid" style="max-height:275px;overflow-y:auto;padding-right:4px">${rows}</div>` +
       `<div style="display:flex;align-items:center;gap:10px;margin-top:8px;padding:8px 10px;border:1px solid var(--border-light);border-radius:8px;background:#fff"><button class="btn-p" data-imp-act="resumeGo" ${picked ? '' : 'disabled'} style="font-size:14px">Continue</button><span style="font-size:13px;color:var(--text-tertiary)">${picked ? escHtml(picked.title || 'Import') : 'Select an earlier import above to continue it.'}</span></div></div>`;
   }
   if (c.type === 'inventory') {
@@ -50645,9 +50648,10 @@ function _impCardHtml(c, idx) {
   if (c.type === 'mode') {
     const on = !c.answered && (_imp.modeCard === c.id || !_imp.mode);
     const err = on && _imp.modeErr ? `<div style="margin-top:6px;color:#b91c1c;font-size:14px;font-weight:600">${escHtml(_imp.modeErr)}</div>` : '';
-    const need = !(_imp.files && _imp.files.length) && !_impStaged.length;   // nothing to roll forward or convert yet
+    const need = !(_imp.files && _imp.files.length) && !_impStagedSel().length;   // nothing to roll forward or convert yet
     const mb = (arg, label) => btn('mode', arg, label, on).replace('<button ', '<button data-imp-needfile="1" ' + (need ? 'disabled title="Attach at least one file first" ' : ''));
-    return `<div style="margin-top:6px">${mb('rollforward', 'Roll-forward')}${mb('convert', 'Convert')}</div>${err}`;
+    const lines = '<div style="margin:6px 0 0 24px"><div><b>Roll-forward</b> - Attempt to identify and carry over the risks, internal controls and test attributes.</div><div style="margin-top:2px"><b>Conversion</b> - Attempt to identify everything in a roll-forward as well as sample data and results</div></div>';
+    return `${lines}<div style="margin-top:6px">${mb('rollforward', 'Roll-forward')}${mb('convert', 'Convert')}</div>${err}`;
   }
   if (c.type === 'form') return _impFormHtml(c);
   if (c.type === 'done') return `<div style="margin-top:6px">${btn('open', c.ref, 'Open ' + c.ref, true)}${btn('closeimp', '', 'Close import')}</div>`;
@@ -51429,7 +51433,7 @@ async function _impAddFiles(files) {
   if (_imp.mode && _ss && !_ss.done && _imp.pending) { await _impSaveNow(true); await _impStartSamples(true); return; }
   for (const sc of ['risks', 'controls']) { const x = _imp.sec[sc]; if (_imp.mode && x && !x.done && _imp.pending) { await _impSaveNow(true); await _impProposeRows(sc, true); return; } }
   if (_imp.mode && !_hs) { _imp.stage = 'header'; _impPush('assistant', 'I will go through the workpaper one section at a time, starting with the workpaper information. Every value is shown for you to confirm or change, and nothing is saved to WaveFire until you confirm it.'); await _impSaveNow(true); await _impStartHeader(); return; }
-  if (!_imp.mode) { _imp.modeCard = 'mc' + Date.now().toString(36); _impPush('assistant', 'Should this be a roll-forward (attempt to map and carry over the risks, internal controls and test attributes but not the samples, sample files and results) or a conversion (bring everything over, including samples and results)?', { type: 'mode', id: _imp.modeCard }); }
+  if (!_imp.mode) { _imp.modeCard = 'mc' + Date.now().toString(36); _impPush('assistant', 'I will help you bring a prior-year workpaper into WaveFire.', { type: 'mode', id: _imp.modeCard }); }
   await _impSaveNow(true);
 }
 
@@ -51557,11 +51561,11 @@ async function _impClassify() {
 
 // ── Conversation ──────────────────────────────────────────────────────────────────────────────
 function _impSendText() {
-  if (_imp && !_imp.busy && _impStaged.length && !_imp.files.length) {
+  if (_imp && !_imp.busy && _impStagedSel().length && !_imp.files.length) {
     if (!_imp.mode) { _impPush('assistant', 'Choose roll-forward or convert below, then press Send.'); return; }
     const ta0 = document.getElementById('imp-input'), note = ta0 && !ta0.disabled ? (ta0.value || '').trim() : '';
     if (note) { ta0.value = ''; _imp.hints.push(note); _impPush('user', note); }
-    const fl = _impStaged.map(s => s.file); _impStaged = []; _impRenderStaged();
+    const fl = _impStagedSel().map(s => s.file); _impStaged = []; _impRenderStaged();
     _impAddFiles(fl); return;
   }
   const ta = document.getElementById('imp-input'), t = (ta.value || '').trim(); if (!t || !_imp || _imp.busy) return;
@@ -51582,7 +51586,7 @@ async function _impAct(act, arg) {
     const mc = _imp.chat.slice().reverse().find(m => m.card && m.card.type === 'mode' && !m.card.answered);
     if (!mc || (_imp.mode && _imp.modeCard !== mc.card.id)) return;
     if (_imp.busy) return;
-    if (!_imp.files.length && !_imp.sec.header && !_impStaged.length) {   // first screen with nothing attached: stay here
+    if (!_imp.files.length && !_imp.sec.header && !_impStagedSel().length) {   // first screen with nothing ticked: stay here
       _imp.modeErr = 'Attach at least one prior year workpaper file above, then choose Roll-forward or Convert.'; _impRender(); return;
     }
     _imp.modeErr = '';
@@ -51596,8 +51600,8 @@ async function _impAct(act, arg) {
     } else if (_imp.files.length) {
       _imp.stage = 'header'; _impPush('assistant', 'Understood. I will go through the workpaper one section at a time, starting with the workpaper information. Every value is shown for you to confirm or change, and nothing is saved to WaveFire until you confirm it.');
       await _impSaveNow(true); await _impStartHeader();
-    } else if (_impStaged.length) {
-      const fl = _impStaged.map(s => s.file); _impStaged = [];
+    } else if (_impStagedSel().length) {
+      const fl = _impStagedSel().map(s => s.file); _impStaged = [];
       await _impAddFiles(fl);   // reads the files, then starts the workpaper information
     } else {
       _impPush('assistant', 'Now attach the workpaper files (Excel, Word, PDF or text) with the paperclip above, or drop them anywhere on this page. Add as many as you need, remove any you do not want, then press Send. I will then go through the workpaper one section at a time. Every value is shown for you to confirm or change, and nothing is saved to WaveFire until you confirm it.');
@@ -51707,7 +51711,7 @@ async function _impReopenMode() {
   _imp.chat.forEach(m => { if (m.card && m.card.type === 'form' && !m.card.answered) m.card.superseded = true; });
   const id = 'mc' + Date.now().toString(36);
   _imp.modeCard = id; _imp.pending = id; _imp.stage = 'mode';
-  _impPush('assistant', 'Back to the first step. ' + 'Should this be a roll-forward (attempt to map and carry over the risks, internal controls and test attributes but not the samples, sample files and results) or a conversion (bring everything over, including samples and results)?' + ' (Now: ' + (_imp.mode === 'convert' ? 'conversion' : 'roll-forward') + '.) Your answers so far are kept.', { type: 'mode', id });
+  _impPush('assistant', 'Back to the first step. (Now: ' + (_imp.mode === 'convert' ? 'conversion' : 'roll-forward') + '.) Your answers so far are kept.', { type: 'mode', id });
   await _impSaveNow(false);
 }
 async function _impReopen(key, fwd) {
