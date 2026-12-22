@@ -50413,13 +50413,12 @@ async function openImportWorkpaper() {
     ov = document.createElement('div'); ov.id = 'imp-overlay';
     ov.style.cssText = 'position:fixed;inset:0;z-index:10040;background:var(--bg-secondary,#f4f5f7);display:flex;flex-direction:column;font-size:15px';
     ov.innerHTML = `
-      <style>#imp-overlay button:disabled[data-imp-act]{opacity:.4;filter:grayscale(1);cursor:not-allowed}#imp-bar.imp-dim>:not(#imp-upl-hdr){opacity:.4;filter:grayscale(1);pointer-events:none;user-select:none}#imp-bar.imp-dim #imp-upl-hdr{opacity:.55;filter:grayscale(1)}</style>
+      <style>#imp-overlay button:disabled[data-imp-act]{opacity:.4;filter:grayscale(1);cursor:not-allowed}#imp-overlay #imp-close{background:#fff;color:var(--wf-navy);border:2px solid #fff;font-weight:700;padding:6px 20px;border-radius:6px;opacity:1}#imp-overlay #imp-close:hover{background:#e8f1fc}#imp-overlay #imp-close:disabled{opacity:.7}#imp-bar.imp-dim>:not(#imp-upl-hdr){opacity:.4;filter:grayscale(1);pointer-events:none;user-select:none}#imp-bar.imp-dim #imp-upl-hdr{opacity:.55;filter:grayscale(1)}</style>
       <div style="background:var(--wf-navy);color:#fff;padding:12px 18px;display:flex;align-items:center;gap:12px;flex-shrink:0">
         <div style="font-size:16px;font-weight:700">Import workpaper</div>
         <div id="imp-sub" style="font-size:14px;opacity:.75"></div>
         <span id="imp-mode" style="display:none;font-size:13px;font-weight:700;padding:2px 9px;border-radius:10px;background:rgba(255,255,255,.18)"></span>
         <span style="flex:1"></span>
-        <button class="btn-s" id="imp-second" title="Move the right panel to its own browser window, for a second monitor" style="font-size:14px">Second screen</button>
         <button class="btn-s" id="imp-close" title="Save your progress and leave the import. You can pick it up later from the list of earlier imports." style="font-size:14px;font-weight:700">Exit</button>
       </div>
       <div id="imp-banner" style="display:none;flex-shrink:0;align-items:center;gap:8px;flex-wrap:wrap;padding:7px 18px;background:#fff;border-bottom:1px solid var(--border-light);max-height:92px;overflow-y:auto;box-shadow:0 2px 4px rgba(0,0,0,.05)"></div>
@@ -50731,7 +50730,7 @@ function _impZoomFit() { _impPz.fit = true; _impZoomRefresh(true); }
 function _impApplyPanel() {
   const sb = _impById('imp-sidebox'), sp = document.getElementById('imp-split'); if (!sb) return;
   const base = 'display:flex;flex-direction:column;background:var(--bg-primary);';
-  const pop = _impById('imp-pop'), sec = document.getElementById('imp-second');
+  const pop = _impById('imp-pop');
   if (_impPanel.mode === 'float') {
     const r = _impPanel.rect = _impPanel.rect || { x: Math.max(20, window.innerWidth - 640), y: 100, w: 600, h: Math.min(640, window.innerHeight - 140) };
     r.w = Math.min(Math.max(320, r.w), window.innerWidth - 10); r.h = Math.min(Math.max(240, r.h), window.innerHeight - 10);
@@ -50749,7 +50748,7 @@ function _impApplyPanel() {
   const hd = _impById('imp-side-head'); if (hd) hd.style.cursor = _impPanel.mode === 'float' ? 'move' : 'default';
   if (pop) pop.textContent = _impPanel.mode === 'dock' ? 'Pop out' : 'Dock';
   if (pop) pop.title = _impPanel.mode === 'dock' ? 'Float this panel over the page. Drag its header to move it, drag the lower right corner to resize it.' : 'Put the panel back at the right of the page';
-  if (sec) sec.textContent = _impPanel.mode === 'second' ? 'Bring panel back' : 'Second screen';
+  { const s2 = _impById('imp-second2'); if (s2) s2.textContent = _impPanel.mode === 'second' ? 'Bring panel back' : 'Second screen'; }
   const sec2 = _impById('imp-second2'); if (sec2) sec2.style.display = _impPanel.mode === 'second' ? 'none' : '';   // in the second window the Dock button brings it back
   _impPanelVis();
   _impZoomRefresh(false);
@@ -50811,7 +50810,6 @@ function _impPanelWire(d) {
 }
 function _impPanelInit(ov) {
   _impPanelWire(document);
-  ov.querySelector('#imp-second').onclick = _impSecond;
   const sp = ov.querySelector('#imp-split');
   sp.onpointerdown = e => {
     if (_impPanel.mode !== 'dock') return; e.preventDefault(); sp.setPointerCapture(e.pointerId); sp.style.background = 'rgba(37,99,235,.25)';
@@ -51403,12 +51401,27 @@ async function _impDrawView(el, v, sig) {
     const snip = _impNormTxt(v.hl).slice(0, 400);
     if (snip.length >= 4) {
       const tc = await page.getTextContent(), css = page.getViewport({ scale }), U = window.pdfjsLib.Util;
+      // Mark only the run of consecutive text pieces that reads like the value (in order), not every common word on the page.
+      const runs = []; let cur = null;
       tc.items.forEach(it => {
-        const n = _impNormTxt(it.str); if (n.length < 4 || !snip.includes(n)) return;
-        const t = U.transform(css.transform, it.transform), h = Math.hypot(t[2], t[3]) || 10, wd = it.width * scale;
-        const d = document.createElement('div'); d.style.cssText = `position:absolute;left:${t[4]}px;top:${t[5] - h * 0.9}px;width:${wd}px;height:${h * 1.15}px;background:rgba(250,204,21,.4);border-radius:2px`;
-        hlEl.appendChild(d);
+        const n = _impNormTxt(it.str); if (!n) return;
+        const from = cur ? cur.end : 0; let idx = n.length >= 3 ? snip.indexOf(n, from) : -1;
+        if (cur && idx >= 0 && idx - cur.end <= 3) { cur.items.push(it); cur.end = idx + n.length; cur.chars += n.length; return; }
+        cur = null;
+        idx = n.length >= 4 ? snip.indexOf(n) : -1;
+        if (idx >= 0) { cur = { items: [it], end: idx + n.length, chars: n.length }; runs.push(cur); }
       });
+      const need = Math.min(30, Math.max(8, snip.length * 0.6));
+      let keep = runs.filter(r => r.chars >= need);
+      if (!keep.length && runs.length) { const best = runs.slice().sort((x, y) => y.chars - x.chars)[0]; if (best.chars >= 12) keep = [best]; }
+      keep.forEach(r => r.items.forEach(it => {
+        const t = U.transform(css.transform, it.transform), h = Math.hypot(t[2], t[3]) || 10, wd = it.width * scale;
+        const d = document.createElement('div'); d.style.cssText = `position:absolute;left:${t[4]}px;top:${t[5] - h * 0.9}px;width:${wd}px;height:${h * 1.15}px;background:rgba(250,204,21,.5);border-radius:2px`;
+        hlEl.appendChild(d);
+      }));
+      const got = keep.reduce((n, r) => n + r.chars, 0);
+      if (hlEl.children.length) { try { hlEl.children[0].scrollIntoView({ block: 'center', inline: 'nearest' }); } catch (e) {} }
+      if (note && hlEl.children.length && got < snip.length * 0.6) note.textContent = 'Only part of this value is visible in the PDF copy (the spreadsheet cell is cut off). Switch to Text to see all of it.';
       if (note && !hlEl.children.length && v.hl) note.textContent = 'Could not mark the exact text on this page; the page is shown.';
     }
   } catch (e) { if (note) note.textContent = 'Could not show this page: ' + (e && e.message || e); }
@@ -52254,7 +52267,7 @@ function _impAttrsHtml(c) {
   return `<div style="margin-top:10px;white-space:normal;color:#111;border-radius:8px;padding:12px 14px;${live ? 'margin-left:22px;background:#e8f1fc;border:1px solid #8db8ea;box-shadow:0 1px 4px rgba(37,99,235,.18)' : 'background:#fff;border:0.5px solid var(--border-light)'}">
     <label style="font-size:14px;cursor:pointer;display:block;margin-bottom:10px"><input type="checkbox" data-imp-ana="1" ${sec.na ? 'checked' : ''} ${dis}> This workpaper has no test attributes (not applicable)</label>
     ${sec.na ? '' : rows}
-    <div>${live ? _impBackBtn(c) : ''}${live && !sec.na ? '<button class="btn-s" data-imp-act="attrAdd" style="font-size:14px;margin-right:8px">Add an attribute</button>' : ''}${live ? '<button class="btn-p" data-imp-act="attrSubmit" style="font-size:14px">Confirm and save this section</button>' : ''}</div></div>`;
+    <div>${live ? _impBackBtn(c) : ''}${live ? '<button class="btn-p" data-imp-act="attrSubmit" style="font-size:14px">Confirm and save this section</button>' : ''}</div></div>`;
 }
 async function _impSubmitAttrs() {
   const sec = _imp.sec.attrs; if (!sec || sec.done || _imp.busy) return;
