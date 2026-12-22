@@ -29111,6 +29111,17 @@ function rcmDialogScrollTo(secId) {
   var bodyRect = body.getBoundingClientRect();
   var secRect  = sec.getBoundingClientRect();
   var target   = secRect.top - bodyRect.top + body.scrollTop;
+  // The last sections are shorter than the dialog, so they can never reach the top on their own.
+  // A trailing spacer, sized per jump, gives the body enough room to scroll them there.
+  var pad = document.getElementById('rcm-dialog-pad');
+  if (!pad) {
+    pad = document.createElement('div'); pad.id = 'rcm-dialog-pad'; pad.style.cssText = 'flex:none;height:0;pointer-events:none';
+    body.appendChild(pad);
+    var secsAll = body.querySelectorAll('.rcm-dialog-sec'); if (secsAll.length) secsAll[secsAll.length - 1].style.borderBottom = 'none';
+  }
+  pad.style.height = '0px';
+  var need = target + body.clientHeight - body.scrollHeight;
+  pad.style.height = Math.max(0, Math.ceil(need)) + 'px';
   body.scrollTo({ top: Math.max(0, target), behavior: 'instant' });
   rcmDialogNavActivate(secId);
 }
@@ -49390,7 +49401,10 @@ async function onNavAuditChange() {
 async function onNavWpRefChange() {
   const ref        = document.getElementById('sel-wp-ref').value;
   const auditName  = document.getElementById('sel-audit').value;
-  if (!ref) return; // nothing selected
+  if (!ref) {   // "— Select —" (no workpaper): go to the selected audit's page (its workpaper list)
+    if (auditName) await onNavAuditChange();
+    return;
+  }
 
   const wpIndex = WORKPAPERS.findIndex(w => w.ref === ref && w.auditName === auditName);
   if (wpIndex === -1) return;
@@ -51771,6 +51785,10 @@ async function _impReopen(key, fwd) {
 }
 async function _impGo(key) {
   if (key === 'library') return _impStartLibrary();
+  if (key === 'samples' && _imp.mode === 'rollforward') {   // a roll-forward carries over risks, controls and test attributes only: no sample list, no sample data
+    _imp.sec.samples = { done: true, kept: false, none: true };
+    return _impGo('risks');
+  }
   const sc = _imp.sec[key];
   if (sc && sc.none) return _impGo(_IMP_ORDER[_IMP_ORDER.indexOf(key) + 1]);
   if (sc) return _impReopen(key, true);
