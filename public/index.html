@@ -907,6 +907,8 @@
   }
   .fs-account-tag i { font-size: 12px; }
   .entity-tag i, .entity-tag-app i, .entity-tag-biomed i { font-size: 12px; }
+  .sd-help-q{display:inline-flex;align-items:center;justify-content:center;width:18px;height:18px;border-radius:50%;border:1px solid #94a3b8;color:#475569;font-size:11px;font-weight:700;cursor:pointer;flex-shrink:0;align-self:center;user-select:none;background:#fff}
+  .sd-help-q:hover,.sd-help-q:focus{background:#ea580c;border-color:#ea580c;color:#fff;outline:none}
 </style>
 <style>
     /* Subtle, real, gray background, no border/outline at all, per
@@ -1441,6 +1443,7 @@
           <select id="adm-add-user-role" style="width:100%;padding:7px 10px;border:0.5px solid var(--border-light);border-radius:6px;font-size:13px">
             <option value="user" selected>user</option>
             <option value="admin">admin</option>
+            <option value="contributor">contributor (Audit Requests only)</option>
           </select>
         </div>
         <div id="adm-add-user-error" style="display:none;font-size:12px;color:#be123c"></div>
@@ -3288,6 +3291,9 @@
                 <svg xmlns="http://www.w3.org/2000/svg" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/><path d="M10 11v6"/><path d="M14 11v6"/><path d="M9 6V4a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2"/></svg>
                 Remove all Extracted columns
               </button>
+              <button class="btn-s" id="sd-clear-validation-btn" onclick="clearSampleValidation()" title="Remove the validation column and every red x added by Validate Sample Data Against Sample Files — does not affect your own sample data" disabled style="font-size:10px;padding:2px 8px;white-space:nowrap;opacity:0.4;cursor:not-allowed">
+                Clear validation marks
+              </button>
             </div>
           </div>
           <div class="sect-body" style="padding:0">
@@ -3348,6 +3354,10 @@
                 </button>
               </div>
             </div>
+            <div id="sd-validation-legend" style="display:none;padding:8px 12px;border-top:0.5px solid var(--border-light);font-size:11px;color:var(--text-secondary);line-height:1.6">
+              <span style="color:#16a34a;font-weight:700">✓</span> Sample located in the sample files: every value entered in this row was found in the same record in the attached files.
+              &nbsp;&nbsp;<span style="color:#dc2626;font-weight:700;font-size:14px">×</span> This value could not be located in the sample files; the row has no checkmark.
+            </div>
             <div style="padding:10px 12px;border-top:0.5px solid var(--border-light);display:flex;align-items:center;gap:10px">
               <button class="btn-s" onclick="addSampleDataRow()" style="font-size:11px;padding:3px 10px">
                 <svg xmlns="http://www.w3.org/2000/svg" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>
@@ -3395,6 +3405,13 @@
             <div id="extdata-rows"></div>
           </div>
           <div style="padding:14px 16px;border-top:0.5px solid var(--border-light);background:var(--bg-secondary)">
+            <div style="display:flex;align-items:flex-start;gap:14px;margin-bottom:14px;padding-bottom:14px;border-bottom:0.5px solid var(--border-light)">
+              <button class="btn-s" style="font-size:12px;padding:7px 14px;gap:6px;background:#ea580c;color:#fff;border-color:#ea580c;flex-shrink:0;white-space:nowrap" onclick="validateSampleDataAgainstFiles()" id="sd-validate-btn" title="Checks every row in the Sample Data grid above against the attached sample files. A row whose values are all found gets a checkmark; a value that could not be found gets a red x.">
+                <i class="ti ti-circle-check"></i>Validate Sample Data Against Sample Files
+              </button>
+              <span class="sd-help-q" role="button" tabindex="0" aria-label="Explain what this button does" onmouseenter="_sdHelpHover(this,'validate')" onmouseleave="_sdHelpLeave()" onclick="_sdHelpClick(this,'validate',event)" onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();_sdHelpClick(this,'validate',event)}">?</span>
+              <span style="font-size:11px;color:var(--text-tertiary);line-height:1.5;padding-top:2px">Looks for each value you entered in the grid in the attached sample files. Rows fully found get a checkmark; values not found get a red x. Records in the files that only partly match, or match no row, can be added as new rows.</span>
+            </div>
             <label style="display:flex;align-items:flex-start;gap:8px;cursor:pointer;margin-bottom:12px" id="extdata-append-label">
               <input type="checkbox" id="extdata-append-checkbox" style="margin-top:2px;accent-color:var(--wf-navy);cursor:pointer" onchange="toggleExtDataAppendMode(this)">
               <span style="font-size:12px;color:var(--text-secondary);line-height:1.5">
@@ -3407,8 +3424,9 @@
             </div>
             <div style="display:flex;align-items:flex-start;gap:14px">
               <button class="btn-s" style="font-size:12px;padding:7px 14px;gap:6px;background:#ea580c;color:#fff;border-color:#ea580c;flex-shrink:0;white-space:nowrap" onclick="readSampleFilesIntoGrid()" id="sd-readfiles-btn" title="For each field listed above, the application will search all attached sample files and attempt to populate the data.">
-                <i class="ti ti-sparkles"></i>Extract Sample Data
+                <i class="ti ti-sparkles"></i>Extract New Sample Data from Sample Files
               </button>
+              <span class="sd-help-q" role="button" tabindex="0" aria-label="Explain what this button does" onmouseenter="_sdHelpHover(this,'extract')" onmouseleave="_sdHelpLeave()" onclick="_sdHelpClick(this,'extract',event)" onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();_sdHelpClick(this,'extract',event)}">?</span>
               <button class="btn-s" style="font-size:12px;padding:7px 14px;gap:6px;flex-shrink:0;white-space:nowrap" onclick="_openMockExtractionResults()" id="sd-mockextract-btn" title="Free, instant preview of the column shape a real extraction would produce — synthetic example values only, no sample files are read and nothing is saved.">
                 <i class="ti ti-flask"></i>Mock Extraction Results
               </button>
@@ -3512,12 +3530,18 @@
              both are just "here are N more records to add." -->
         <div id="sd-addrecords-overlay" style="display:none;position:fixed;inset:0;background:rgba(15,23,42,0.5);z-index:10002;align-items:center;justify-content:center">
           <div style="background:var(--bg-primary);border-radius:var(--radius-lg);width:680px;max-width:92vw;max-height:82vh;display:flex;flex-direction:column;box-shadow:0 20px 48px rgba(0,0,0,0.22);overflow:hidden">
-            <div style="padding:20px 24px 14px">
-              <div style="font-size:15px;font-weight:700;color:var(--text-primary);margin-bottom:6px">Additional sample records found</div>
+            <div style="padding:20px 24px 12px">
+              <div id="sd-addrecords-title" style="font-size:15px;font-weight:700;color:var(--text-primary);margin-bottom:6px">Additional sample records found</div>
               <div style="font-size:12px;color:var(--text-secondary);line-height:1.5" id="sd-addrecords-msg"></div>
             </div>
+            <div style="display:flex;align-items:center;gap:14px;padding:0 24px 8px;font-size:12px;color:var(--text-secondary)">
+              <label style="display:flex;align-items:center;gap:6px;cursor:pointer"><input type="checkbox" id="sd-addrecords-selectall" onchange="_sdAddRecordsSelectAll(this)" style="accent-color:var(--wf-navy);cursor:pointer"> Select all shown</label>
+              <span id="sd-addrecords-count" style="color:var(--text-tertiary)"></span>
+            </div>
+            <div id="sd-addrecords-more" style="display:none;margin:0 24px 8px;padding:8px 10px;background:#fff7ed;border:0.5px solid #fed7aa;border-radius:6px;font-size:11px;line-height:1.5;color:var(--text-secondary)"></div>
             <div id="sd-addrecords-list-wrap" style="padding:0 24px;overflow-y:auto;flex:1"></div>
             <div style="padding:14px 24px;border-top:0.5px solid var(--border-light);display:flex;justify-content:flex-end;gap:8px">
+              <button class="btn-s" id="sd-addrecords-dl" onclick="_sdDownloadPendingAddRecords()" style="font-size:12px;display:none;margin-right:auto">Download all as Excel</button>
               <button class="btn-s" onclick="_sdDeclineAddRecords()" style="font-size:12px">Don't add rows</button>
               <button class="btn-p" onclick="_sdConfirmAddRecords()" style="font-size:12px;background:#ea580c;border-color:#ea580c">Add selected rows</button>
             </div>
@@ -24776,7 +24800,7 @@ async function renderAdminUsers() {
             style="width:100%;border:none;background:transparent;font-size:13px;color:var(--text-primary);outline:none;padding:2px 4px;border-radius:4px"
             onfocus="this.style.background='var(--bg-secondary)'" title="Defaults to the user's email; can be set independently">
         </td>
-        <td style="padding:8px 12px">${escAttr(u.role||'user')}</td>
+        <td style="padding:8px 12px">${u.role==='contributor' ? '<span title="Can only use Audit Requests assigned to them" style="background:#e8f0fb;color:#1e4f8f;padding:2px 8px;border-radius:10px;font-size:11px">contributor</span>' : escAttr(u.role||'user')}</td>
         <td style="padding:8px 12px;text-align:center">
           <input type="checkbox" ${u.is_superadmin ? 'checked' : ''} onchange="toggleAdminUserSuperAdmin('${escAttr(u.user_id)}', this.checked)"
             title="Grants access across the application to all tenants and all roles" style="accent-color:var(--wf-navy);cursor:pointer">
@@ -37412,10 +37436,15 @@ Format: {"results":[{"title":"<exact attribute title as provided>","marks":[{"re
   // (which file its evidence came from), without engaging the separate
   // citations API (incompatible with the strict JSON output this needs).
   async function _buildAllFileContentBlocks(cache) {
+    // Each sample file is read in the form the AI accepts (PDF and images
+    // natively; Word, Excel and text converted to text) — see
+    // _sdFileToContentBlocks. A file that cannot be read is skipped and
+    // reported, instead of being sent mislabelled as a PDF, which used to
+    // get the entire request rejected.
     const blocks = [];
     for (const f of memFiles) {
-      const b64 = (cache && cache[f.name]) || await fileToBase64(f.file).catch(() => null);
-      if (b64) blocks.push({ type: 'document', source: { type: 'base64', media_type: 'application/pdf', data: b64 }, title: f.name });
+      const fb = (cache && cache[f.name]) || await _anBlocksForFile(f).catch(() => null);
+      if (fb) blocks.push(...fb);
     }
     return blocks;
   }
@@ -37526,11 +37555,16 @@ Format: {"results":[{"title":"<exact attribute title as provided>","marks":[{"re
   // complete set of documents rather than just one ──
   setProgress(5, `Preparing ${memFiles.length} file${memFiles.length!==1?'s':''}…`);
 
-  const base64Cache = {};
+  const base64Cache = {};   // name → content blocks (kept under its old name)
+  const _unreadable = [];
   await Promise.all(memFiles.map(async (entry) => {
-    try { base64Cache[entry.name] = await fileToBase64(entry.file); }
-    catch(e) { base64Cache[entry.name] = null; }
+    try { base64Cache[entry.name] = await _anBlocksForFile(entry); }
+    catch(e) { base64Cache[entry.name] = null; _unreadable.push(entry.name + ' — ' + (e.message || 'could not be read')); }
   }));
+  if (_unreadable.length) {
+    console.warn('[Analyze] Sample files skipped:', _unreadable);
+    try { _wfInfoToast(_unreadable.length + ' sample file' + (_unreadable.length!==1?'s were':' was') + ' skipped because ' + (_unreadable.length!==1?'they':'it') + ' could not be read: ' + _unreadable.join('; ')); } catch(e) {}
+  }
 
   // ── Test all sample rows with max 5 concurrent API calls ──
   const CONCURRENCY = 5;
@@ -37539,9 +37573,8 @@ Format: {"results":[{"title":"<exact attribute title as provided>","marks":[{"re
   // Inject base64 from cache into analyzeOneFile
   const _origAnalyzeOneFile = analyzeOneFile;
   async function analyzeOneFileFast(row, rowEl, fi) {
-    const docBlocks = memFiles
-      .filter(f => base64Cache[f.name])
-      .map(f => ({ type: 'document', source: { type: 'base64', media_type: 'application/pdf', data: base64Cache[f.name] }, title: f.name }));
+    const docBlocks = [];
+    memFiles.forEach(f => { if (base64Cache[f.name]) docBlocks.push(...base64Cache[f.name]); });
     if (docBlocks.length === 0) return { ok: false, error: 'Failed to read sample files', commentary: '' };
     // Real, merged in after the check above, deliberately — the exact,
     // same treatment as its own sibling occurrence, so a genuine
@@ -44178,13 +44211,15 @@ function renderSampleDataGrid(ref) {
     th.dataset.colId = col.id;
     var isSelectedCol = (_sdSelectedColumn[ref] === col.id);
     th.style.cssText = 'width:'+col.width+'px;min-width:'+SD_MIN_COL_WIDTH+'px;position:relative;font-size:10px;font-weight:600;padding:5px 8px;text-align:center;border-right:0.5px solid var(--border-light);box-sizing:border-box;vertical-align:top;' +
-      (isSelectedCol ? 'background:#dbeafe;' : (col.systemAdded ? 'background:#fff7ed;' : '')) +
+      (isSelectedCol ? 'background:#dbeafe;' : (_sdIsValCol(col) ? 'background:#f0fdf4;' : (col.systemAdded ? 'background:#fff7ed;' : ''))) +
       'cursor:pointer';
     if (col.systemAdded) {
       var badge = document.createElement('div');
-      badge.textContent = 'Extracted';
-      badge.title = 'This column was added automatically by Extract Sample Data — its values are still editable, but the column itself is system-managed.';
-      badge.style.cssText = 'font-size:8px;font-weight:700;color:#ea580c;text-transform:uppercase;letter-spacing:0.4px;margin-bottom:2px';
+      var isVal = _sdIsValCol(col);
+      badge.textContent = isVal ? 'Validation' : 'Extracted';
+      badge.title = isVal ? 'This column was added automatically by Validate Sample Data Against Sample Files. A checkmark means every value in the row was located in the sample files.'
+                          : 'This column was added automatically by Extract Sample Data — its values are still editable, but the column itself is system-managed.';
+      badge.style.cssText = 'font-size:8px;font-weight:700;color:' + (isVal ? '#16a34a' : '#ea580c') + ';text-transform:uppercase;letter-spacing:0.4px;margin-bottom:2px';
       th.appendChild(badge);
     }
     // A <textarea>, not an <input> — an <input> is a single-line control and
@@ -44198,6 +44233,7 @@ function renderSampleDataGrid(ref) {
     input.placeholder = '(untitled column)';
     input.setAttribute('aria-label', 'Column header');
     input.className = 'sd-col-hdr-input';
+    if (_sdIsValCol(col)) input.readOnly = true;
     input.dataset.colId = col.id;
     input.style.cssText = 'width:100%;display:block;resize:none;overflow:hidden;border:none;background:transparent;outline:none;font-size:11px;font-weight:600;font-family:inherit;color:var(--text-primary);text-transform:none;letter-spacing:normal;line-height:1.3;padding:2px 4px;box-sizing:border-box;white-space:pre-wrap;word-break:break-word;text-align:center';
     input.oninput = function(){ col.title = this.value; autoResizeTA(this); };
@@ -44234,6 +44270,7 @@ function renderSampleDataGrid(ref) {
 
   // Rebuild body rows
   bodyEl.innerHTML = '';
+  var valColForRender = _sdFindValCol(data);
   data.rows.forEach(function(row, i){
     var tr = document.createElement('tr');
     tr.className = 'sd-row';
@@ -44283,7 +44320,7 @@ function renderSampleDataGrid(ref) {
     data.columns.forEach(function(col, colIdx){
       var td = document.createElement('td');
       td.style.cssText = 'width:'+col.width+'px;min-width:'+SD_MIN_COL_WIDTH+'px;padding:0;border-right:0.5px solid var(--border-light);box-sizing:border-box;vertical-align:top;' +
-        (col.systemAdded ? 'background:#fffbf5' : '');
+        (_sdIsValCol(col) ? 'background:#f7fef9' : (col.systemAdded ? 'background:#fffbf5' : ''));
       // A <textarea> (not <input>) is required so cell content can wrap and
       // its natural height can be measured via scrollHeight — an <input> has
       // a fixed single-line height regardless of content length.
@@ -44298,8 +44335,10 @@ function renderSampleDataGrid(ref) {
       ta.style.cssText = 'width:100%;display:block;resize:none;overflow:hidden;border:none;background:transparent;outline:none;font-size:12px;font-family:inherit;line-height:1.4;color:var(--text-primary);padding:6px 8px;box-sizing:border-box;cursor:default;' +
         (row.height != null ? 'height:'+row.height+'px;' : ''); // manual override clips here — see note above
       ta.oninput = function(){
+        if (_sdIsValCol(col)) return;
         if(!row.cells) row.cells = {};
         row.cells[col.id] = this.value;
+        _sdValCellEdited(data, row, col, td); // this cell's red x (and the row's checkmark) no longer apply
         if (row.height == null) _sdApplyRowHeight(ref, i); // auto rows grow live as the user types
       };
       ta.onblur  = function(){
@@ -44317,7 +44356,30 @@ function renderSampleDataGrid(ref) {
         _sdEnsureRowDeselectListener();
       };
       ta.onkeydown = function(e){ _sdHandleCellKeydown(e, ref); };
+      if (_sdIsValCol(col)) {
+        // Validation cell: shows only the checkmark (never the raw text) and can't be edited.
+        ta.dataset.valCol = '1';
+        ta.value = (cellVal === SD_VAL_OK) ? SD_VAL_OK : '';
+        ta.title = cellVal === SD_VAL_OK ? 'Every value in this row was located in the sample files.' : cellVal;
+        ta.style.textAlign = 'center';
+        ta.style.color = '#16a34a';
+        ta.style.fontWeight = '700';
+        ta.style.fontSize = '15px';
+        ta.ondblclick = null;
+      }
       td.appendChild(ta);
+      if (valColForRender && !_sdIsValCol(col)) {
+        var vp = _sdParseValCell(row.cells && row.cells[valColForRender.id]);
+        if (vp.state === 'miss' && vp.titles.indexOf(_sdColMarkTitle(col)) !== -1) {
+          var xm = document.createElement('span');
+          xm.className = 'sd-val-x';
+          xm.textContent = '\u00d7';
+          xm.title = 'Could not be located in the sample files';
+          xm.style.cssText = 'position:absolute;top:1px;right:5px;color:#dc2626;font-size:15px;font-weight:700;line-height:1;pointer-events:none';
+          td.style.position = 'relative';
+          td.appendChild(xm);
+        }
+      }
       tr.appendChild(td);
     });
     bodyEl.appendChild(tr);
@@ -44335,6 +44397,7 @@ function renderSampleDataGrid(ref) {
   _sdRepositionRowToolbar(ref);
   _sdEnsureRowDeselectListener();
   _sdUpdateRemoveExtractedColsButton(ref);
+  _sdUpdateValidationUI(ref);
 }
 
 // Enables "Remove all Extracted columns" only while the grid actually has at
@@ -44345,7 +44408,7 @@ function _sdUpdateRemoveExtractedColsButton(ref) {
   var btn = document.getElementById('sd-remove-extracted-cols-btn');
   if (!btn) return;
   var data = ref ? _daSampleDataFor(ref) : null;
-  var hasExtracted = !!(data && data.columns.some(function(c){ return c.systemAdded; }));
+  var hasExtracted = !!(data && data.columns.some(_sdIsExtractedCol));
   btn.disabled = !hasExtracted;
   btn.style.opacity = hasExtracted ? '' : '0.4';
   btn.style.cursor = hasExtracted ? '' : 'not-allowed';
@@ -44470,11 +44533,11 @@ async function removeSampleDataColumn(ref, colId) {
 // callers can build an accurate message.
 function _sdRemoveExtractedColumnsNoConfirm(ref) {
   var data = _daSampleDataFor(ref);
-  var extractedCols = data.columns.filter(function(c){ return c.systemAdded; });
+  var extractedCols = data.columns.filter(_sdIsExtractedCol);
   if (!extractedCols.length) return 0;
   var removedIds = {};
   extractedCols.forEach(function(c){ removedIds[c.id] = true; });
-  data.columns = data.columns.filter(function(c){ return !c.systemAdded; });
+  data.columns = data.columns.filter(function(c){ return !_sdIsExtractedCol(c); });
   data.rows.forEach(function(row){
     if (!row.cells) return;
     Object.keys(removedIds).forEach(function(id){ delete row.cells[id]; });
@@ -44487,7 +44550,7 @@ async function removeAllExtractedColumns(ref) {
   ref = ref || getWPRef?.();
   if (!ref) return;
   var data = _daSampleDataFor(ref);
-  var n = data.columns.filter(function(c){ return c.systemAdded; }).length;
+  var n = data.columns.filter(_sdIsExtractedCol).length;
   if (!n) return; // nothing to remove — button should already be disabled in this state
   var confirmed = await _sdShowGenericConfirm(
     'Remove Extracted columns',
@@ -45324,7 +45387,7 @@ async function readSampleFilesIntoGrid(ref) {
       // piling up duplicates on repeated extraction runs).
       var fieldColIds = {};
       fields.forEach(function(f){
-        var existing = gridData.columns.find(function(c){ return c.systemAdded && c.title === f.title; });
+        var existing = gridData.columns.find(function(c){ return _sdIsExtractedCol(c) && c.title === f.title; });
         if (existing) { fieldColIds[f.title] = existing.id; return; }
         var newCol = { id: 'ext_' + Date.now() + '_' + Math.floor(Math.random()*10000), title: f.title, width: SD_DEFAULT_COL_WIDTH, systemAdded: true };
         gridData.columns.push(newCol);
@@ -45352,12 +45415,16 @@ async function readSampleFilesIntoGrid(ref) {
     } else {
       msg += 'None matched an existing row in the grid above, so nothing was added there.';
     }
-    var extraRowCount = multiMatches.reduce(function(sum, m){ return sum + (m.rowIndexes.length - 1); }, 0) + unmatchedRecords.length;
+    var extraRowCount = multiMatches.reduce(function(sum, m){ return sum + (m.rowIndexes.length - 1); }, 0);
     if (extraRowCount > 0) {
-      msg += ' ' + extraRowCount + ' additional record' + (extraRowCount!==1?'s':'') + ' ' + (extraRowCount!==1?'were':'was') +
-        ' also found — you\'ll be asked next whether to add ' + (extraRowCount!==1?'them':'it') + ' as ' + (extraRowCount!==1?'new rows':'a new row') + '.';
+      msg += ' Based on the extracted fields, ' + extraRowCount + ' additional record' + (extraRowCount!==1?'s':'') + ' may split existing sample rows — you\'ll be asked next whether to add ' +
+        (extraRowCount!==1?'them':'it') + ' as ' + (extraRowCount!==1?'new rows':'a new row') + '.';
     }
-    alert(msg + dedupNote + failureNote);
+    if (unmatchedCount > 0) {
+      msg += ' ' + unmatchedCount + ' record' + (unmatchedCount!==1?'s':'') + ' in the files matched no sample row and ' + (unmatchedCount!==1?'were':'was') +
+        ' not offered here — use "Validate Sample Data Against Sample Files" to review ' + (unmatchedCount!==1?'them':'it') + '.';
+    }
+    alert(msg + dedupNote + _sdReadNotesText(readableFiles) + failureNote);
 
     // One combined prompt for everything that would result in a new row —
     // both records that matched more rows than the one already filled in,
@@ -45375,15 +45442,8 @@ async function readSampleFilesIntoGrid(ref) {
 // Builds the prompt and calls Claude for a single sample file, requesting a
 // strict JSON response so it can be parsed deterministically.
 async function _sdExtractFromOneFile(entry, fields, userRows, userColumnTitles) {
-  var base64 = await fileToBase64(entry.file);
-  var ext = (entry.name.split('.').pop() || '').toLowerCase();
-  var mediaType = null;
-  if (ext === 'pdf') mediaType = 'application/pdf';
-  else if (['png','jpg','jpeg','gif','webp'].includes(ext)) mediaType = ext === 'jpg' ? 'image/jpeg' : 'image/' + ext;
-  if (!mediaType) {
-    throw new Error('Unsupported file type (.' + ext + ') — only PDF and image sample files can currently be read directly. Excel/Word sample files aren\'t supported by this feature yet.');
-  }
-  var contentBlockType = mediaType === 'application/pdf' ? 'document' : 'image';
+  var conv = await _sdFileToContentBlocks(entry);
+  entry._readNotes = conv.notes; entry._readKind = conv.kind; entry._readConverted = conv.converted;
 
   var fieldDefs = fields.map(function(f){
     return { title: f.title || '(untitled)', description: f.desc || '', guidance: f.guidance || '' };
@@ -45460,10 +45520,7 @@ async function _sdExtractFromOneFile(entry, fields, userRows, userColumnTitles) 
 
   var messages = [{
     role: 'user',
-    content: [
-      { type: contentBlockType, source: { type: 'base64', media_type: mediaType, data: base64 } },
-      { type: 'text', text: instructions }
-    ]
+    content: conv.blocks.concat([{ type: 'text', text: instructions + (conv.kind === 'text' ? '\nNOTE: this file was supplied as extracted text, not as a page image, so there are no page numbers or layout; treat each separate document or section in the text as its own record where appropriate.' : '') }])
   }];
 
   var apiResult = await _callAI(messages, 3000);
@@ -45576,6 +45633,7 @@ function _sdFocusCell(ref, rowIdx, colIdx, placeCursorAtStart) {
 // existing content, per explicit confirmation ("cursor at the end of
 // whatever text is in the cell").
 function _sdEnterEditMode(el) {
+  if (el.dataset && el.dataset.valCol === '1') return; // the validation column is system-managed
   el.readOnly = false;
   el.style.cursor = 'text';
   el.focus();
@@ -45987,107 +46045,760 @@ function initSampleDataGridPaste() {
 // (including cells that don't exist yet, so the user sees the full footprint
 // of the paste) and listing any cells that already contain values.
 
-// State for the pending combined add-records confirmation. Each entry is
-// either a "duplicate" (an additional row this record matches, beyond the
-// one already filled in — sources its user columns from that other row)
-// or a "new" (a record that matched no existing row at all — sources its
-// user columns from the AI's own sampleData reading, see
-// _sdExtractFromOneFile). Both kinds end up as one new grid row each; the
-// only difference is where their user-column values come from.
-var _sdPendingAddRecords = null;
+// ══════════════════════════════════════════════════════════════════════════════
+//  VALIDATE SAMPLE DATA AGAINST SAMPLE FILES
+// ══════════════════════════════════════════════════════════════════════════════
+// Checks every row the auditor typed into the User Provided Sample Data grid
+// against the attached sample files. Result per row is stored in ONE
+// system-added "validation" column (id starts with "val_"), as plain text so
+// it persists in the existing sample_data_rows.cells JSON with no server
+// change and still reads sensibly in the Excel download:
+//   "✓"                      every populated value in the row was located
+//   "Not located: A; B"      those columns' values were not located (a red ×
+//                            is drawn in each of those cells)
+//   ""                       not validated, or edited since the last run
+// Records found in the files that are only a partial match for a row, or
+// match no row at all, are offered through the shared add-records modal.
+var SD_VAL_COL_PREFIX = 'val_';
+var SD_VAL_COL_TITLE  = 'Located in sample files';
+var SD_VAL_OK         = '\u2713';
+var SD_VAL_MISS_LEAD  = 'Not located: ';
 
-// Shows ONE combined confirmation for every record that would result in a
-// new grid row this run — whether because it matched more rows than the one
-// already filled in, or because it matched no row at all. Previously these
-// were two separate modals shown one after another; from the user's
-// perspective both are just "N more records to add," so they're now one
-// list with one count and one Add action.
-function _sdShowAddRecordsPrompt(ref, multiMatches, unmatchedRecords, fields, gridData) {
+function _sdIsValCol(c) { return !!(c && typeof c.id === 'string' && c.id.indexOf(SD_VAL_COL_PREFIX) === 0); }
+function _sdIsExtractedCol(c) { return !!(c && c.systemAdded && !_sdIsValCol(c)); }
+function _sdFindValCol(data) { return (data && data.columns || []).find(_sdIsValCol) || null; }
+function _sdEnsureValCol(data) {
+  var c = _sdFindValCol(data);
+  if (c) return c;
+  c = { id: SD_VAL_COL_PREFIX + Date.now() + '_' + Math.floor(Math.random()*100000), title: SD_VAL_COL_TITLE, width: 110, systemAdded: true };
+  data.columns.push(c);
+  data.rows.forEach(function(row){ if (!row.cells) row.cells = {}; if (row.cells[c.id] === undefined) row.cells[c.id] = ''; });
+  return c;
+}
+function _sdParseValCell(v) {
+  v = (v === undefined || v === null) ? '' : String(v);
+  if (v === SD_VAL_OK) return { state: 'ok', titles: [] };
+  if (v.indexOf(SD_VAL_MISS_LEAD) === 0) return { state: 'miss', titles: v.slice(SD_VAL_MISS_LEAD.length).split('; ').filter(Boolean) };
+  return { state: 'none', titles: [] };
+}
+function _sdBuildValCell(state, titles) {
+  if (state === 'ok') return SD_VAL_OK;
+  if (state === 'miss' && titles && titles.length) return SD_VAL_MISS_LEAD + titles.join('; ');
+  return '';
+}
+function _sdColMarkTitle(col) { return (col.title && String(col.title).trim()) ? col.title : '(untitled column)'; }
+
+// Called when the auditor edits a typed cell: that cell's red × goes away, and
+// a ✓ on the row is removed because the row no longer matches what was checked.
+function _sdValCellEdited(data, row, col, td) {
+  var vc = _sdFindValCol(data);
+  if (!vc || !row.cells) return;
+  var p = _sdParseValCell(row.cells[vc.id]);
+  if (p.state === 'none') return;
+  var next = '';
+  if (p.state === 'miss') {
+    var key = _sdColMarkTitle(col);
+    var left = p.titles.filter(function(t){ return t !== key; });
+    next = _sdBuildValCell('miss', left);
+  }
+  row.cells[vc.id] = next;
+  var x = td && td.querySelector('.sd-val-x'); if (x) x.remove();
+  var tr = td && td.parentNode;
+  var vta = tr && tr.querySelector('textarea[data-val-col="1"]');
+  if (vta) { vta.value = (next === SD_VAL_OK) ? SD_VAL_OK : ''; vta.title = next; }
+}
+
+function _sdUpdateValidationUI(ref) {
+  var data = ref ? _daSampleDataFor(ref) : null;
+  var has = !!(data && _sdFindValCol(data));
+  var leg = document.getElementById('sd-validation-legend');
+  if (leg) leg.style.display = has ? '' : 'none';
+  var btn = document.getElementById('sd-clear-validation-btn');
+  if (btn) { btn.disabled = !has; btn.style.opacity = has ? '' : '0.4'; btn.style.cursor = has ? '' : 'not-allowed'; }
+}
+
+async function clearSampleValidation(ref) {
+  ref = ref || getWPRef?.();
+  if (!ref) return;
+  var data = _daSampleDataFor(ref);
+  var vc = _sdFindValCol(data);
+  if (!vc) return;
+  var confirmed = await _sdShowGenericConfirm('Clear validation marks',
+    'Remove the "' + SD_VAL_COL_TITLE + '" column and every red × from this grid? Your own sample data is not affected.', 'Clear');
+  if (!confirmed) return;
+  pushUndo(ref);
+  data.columns = data.columns.filter(function(c){ return c.id !== vc.id; });
+  data.rows.forEach(function(row){ if (row.cells) delete row.cells[vc.id]; });
+  if (_sdSelectedColumn[ref] === vc.id) _sdSelectedColumn[ref] = null;
+  renderSampleDataGrid(ref);
+  saveSampleDataGrid(ref);
+}
+
+// Content blocks for one sample file as the Analyze request needs them: the
+// shared converter's blocks, with the file name attached so the AI can say
+// which file each piece of evidence came from.
+async function _anBlocksForFile(entry) {
+  const conv = await _sdFileToContentBlocks(entry);
+  const name = entry.name || (entry.file && entry.file.name) || 'file';
+  const out = [];
+  conv.blocks.forEach(b => {
+    if (b.type === 'document') out.push(Object.assign({}, b, { title: name }));
+    else if (b.type === 'image') { out.push({ type: 'text', text: '[Sample file: ' + name + ' — image]' }); out.push(b); }
+    else out.push(b);
+  });
+  return out;
+}
+
+// ══════════════════════════════════════════════════════════════════════════════
+//  SAMPLE FILE → CONTENT BLOCKS (shared by Validate and Extract New)
+// ══════════════════════════════════════════════════════════════════════════════
+// The AI reads PDFs and images natively. Every other file type is converted in
+// the browser to the closest faithful form first:
+//   PDF                       sent as is (scanned PDFs are fine)
+//   PNG/JPG/GIF/WEBP          sent as is; re-encoded to PNG, and shrunk if over
+//                             the AI's size limits (5 MB / 8000 px)
+//   BMP/SVG/AVIF/TIFF/HEIC    redrawn to PNG by the browser when it can decode
+//                             them, otherwise a clear "convert it" error
+//   Word (.docx)              text, with tables as tab-separated rows (mammoth)
+//   Excel (.xlsx/.xls/.xlsm)  one CSV block per sheet (SheetJS)
+//   CSV/TSV/TXT/MD/JSON/XML/HTML/LOG   read as text
+// A Word/Excel file is NOT turned into a PDF: that needs a desktop office
+// engine, and re-rendering would only lose the cell/table structure that the
+// text keeps. Failures throw an Error whose message is shown to the user.
+var SD_TEXT_EXTS  = ['txt','csv','tsv','md','json','xml','log','html','htm'];
+var SD_IMG_NATIVE = ['png','jpg','jpeg','gif','webp'];
+var SD_IMG_CONVERT = ['bmp','svg','avif','tif','tiff','heic','heif'];
+var SD_MAX_TEXT_CHARS = 400000;
+var SD_MAX_PDF_BYTES  = 32 * 1024 * 1024;
+var SD_MAX_IMG_BYTES  = 4.5 * 1024 * 1024;
+var SD_MAX_IMG_DIM    = 7500;
+
+function _sdTruncText(t, name, notes) {
+  if (t.length > SD_MAX_TEXT_CHARS) {
+    notes.push(name + ' is very large; only the first ' + SD_MAX_TEXT_CHARS.toLocaleString() + ' characters were read');
+    return t.slice(0, SD_MAX_TEXT_CHARS);
+  }
+  return t;
+}
+
+async function _sdImageToPngBlock(file, name, forceReencode, notes) {
+  var url = URL.createObjectURL(file);
+  try {
+    var img = await new Promise(function(res, rej){
+      var im = new Image(); im.onload = function(){ res(im); };
+      im.onerror = function(){ rej(new Error('The image file ' + name + ' could not be decoded by the browser. Convert it to PDF, PNG or JPG and attach it again.')); };
+      im.src = url;
+    });
+    var w = img.naturalWidth || img.width, h = img.naturalHeight || img.height;
+    if (!w || !h) throw new Error('The image file ' + name + ' has no readable size (an SVG needs explicit dimensions). Convert it to PNG and attach it again.');
+    var scale = Math.min(1, SD_MAX_IMG_DIM / Math.max(w, h));
+    var canvas = document.createElement('canvas');
+    canvas.width = Math.max(1, Math.round(w * scale)); canvas.height = Math.max(1, Math.round(h * scale));
+    var ctx = canvas.getContext('2d');
+    ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, canvas.width, canvas.height);
+    ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+    var mime = 'image/png', dataUrl = canvas.toDataURL('image/png');
+    // Still too big as PNG → JPEG, then progressively smaller
+    var q = 0.92;
+    while (dataUrl.length * 0.75 > SD_MAX_IMG_BYTES && q > 0.4) {
+      mime = 'image/jpeg'; dataUrl = canvas.toDataURL('image/jpeg', q); q -= 0.15;
+    }
+    while (dataUrl.length * 0.75 > SD_MAX_IMG_BYTES && canvas.width > 600) {
+      var c2 = document.createElement('canvas'); c2.width = Math.round(canvas.width * 0.7); c2.height = Math.round(canvas.height * 0.7);
+      var x2 = c2.getContext('2d'); x2.fillStyle = '#fff'; x2.fillRect(0,0,c2.width,c2.height); x2.drawImage(canvas, 0, 0, c2.width, c2.height);
+      canvas = c2; dataUrl = canvas.toDataURL('image/jpeg', 0.6); mime = 'image/jpeg';
+    }
+    if (scale < 1 || mime === 'image/jpeg') notes.push(name + ' was reduced in size to fit the reader\'s image limits');
+    return { type: 'image', source: { type: 'base64', media_type: mime, data: dataUrl.split(',')[1] } };
+  } finally { URL.revokeObjectURL(url); }
+}
+
+function _sdHtmlToText(html) {
+  var d = document.createElement('div'); d.innerHTML = html;
+  Array.prototype.forEach.call(d.querySelectorAll('script,style'), function(n){ n.remove(); });
+  Array.prototype.forEach.call(d.querySelectorAll('tr'), function(tr){
+    var cells = Array.prototype.map.call(tr.children, function(c){ return c.textContent.replace(/\s+/g, ' ').trim(); });
+    tr.textContent = cells.join('\t') + '\n';
+  });
+  Array.prototype.forEach.call(d.querySelectorAll('p,br,div,li,h1,h2,h3,h4,h5,h6'), function(n){ n.appendChild(document.createTextNode('\n')); });
+  return (d.textContent || '').replace(/\n{3,}/g, '\n\n').trim();
+}
+
+// Returns { blocks:[…content blocks…], kind:'pdf'|'image'|'text', converted:bool, notes:[…] }
+async function _sdFileToContentBlocks(entry) {
+  var name = entry.name || (entry.file && entry.file.name) || 'file';
+  var file = entry.file;
+  var ext = (name.split('.').pop() || '').toLowerCase();
+  var notes = [];
+  if (!file) throw new Error(name + ' is not available in this session. Attach it again.');
+  if (!file.size) throw new Error(name + ' is empty (0 bytes).');
+
+  if (ext === 'pdf') {
+    if (file.size > SD_MAX_PDF_BYTES) throw new Error(name + ' is larger than 32 MB, which is more than the reader accepts. Split it or reduce its size and attach it again.');
+    return { blocks: [{ type: 'document', source: { type: 'base64', media_type: 'application/pdf', data: await fileToBase64(file) } }], kind: 'pdf', converted: false, notes: notes };
+  }
+  if (SD_IMG_NATIVE.indexOf(ext) !== -1) {
+    if (file.size <= SD_MAX_IMG_BYTES) {
+      return { blocks: [{ type: 'image', source: { type: 'base64', media_type: ext === 'jpg' ? 'image/jpeg' : 'image/' + ext, data: await fileToBase64(file) } }], kind: 'image', converted: false, notes: notes };
+    }
+    return { blocks: [await _sdImageToPngBlock(file, name, true, notes)], kind: 'image', converted: true, notes: notes };
+  }
+  if (SD_IMG_CONVERT.indexOf(ext) !== -1) {
+    if (ext === 'heic' || ext === 'heif' || ext === 'tif' || ext === 'tiff') {
+      // Most browsers cannot decode these; try, and fall back to the clear message.
+      try { return { blocks: [await _sdImageToPngBlock(file, name, true, notes)], kind: 'image', converted: true, notes: notes }; }
+      catch (e) { throw new Error(name + ' is a ' + ext.toUpperCase() + ' image, which this browser cannot convert. Save it as PDF, PNG or JPG and attach it again.'); }
+    }
+    return { blocks: [await _sdImageToPngBlock(file, name, true, notes)], kind: 'image', converted: true, notes: notes };
+  }
+  if (ext === 'docx' || ext === 'docm') {
+    var mammoth;
+    try { mammoth = await loadMammoth(); } catch (e) { throw new Error('Could not load the Word converter, so ' + name + ' could not be read. Check the connection and try again, or save the file as PDF.'); }
+    var r;
+    try { r = await mammoth.convertToHtml({ arrayBuffer: await file.arrayBuffer() }); }
+    catch (e) { throw new Error(name + ' could not be opened as a Word document (' + (e.message || 'unreadable') + '). It may be corrupted or password-protected; save it as PDF and attach it again.'); }
+    var t = _sdHtmlToText(r.value || '');
+    if (!t) throw new Error(name + ' contains no readable text (it may be only images). Save it as PDF and attach it again.');
+    if (/<img/i.test(r.value || '')) notes.push(name + ' contains images; text inside images was not read');
+    return { blocks: [{ type: 'text', text: '[Sample file: ' + name + ' — converted from Word to text; tables are shown as tab-separated rows]\n' + _sdTruncText(t, name, notes) }], kind: 'text', converted: true, notes: notes };
+  }
+  if (ext === 'xlsx' || ext === 'xlsm' || ext === 'xls' || ext === 'xlsb') {
+    var X = window.XLSX;
+    if (!X) { try { X = await loadSheetJS(); } catch (e) { throw new Error('Could not load the Excel converter, so ' + name + ' could not be read. Check the connection and try again, or save the file as PDF.'); } }
+    var wb;
+    try { wb = X.read(new Uint8Array(await file.arrayBuffer()), { type: 'array' }); }
+    catch (e) { throw new Error(name + ' could not be opened as a spreadsheet (' + (e.message || 'unreadable') + '). It may be corrupted or password-protected.'); }
+    var parts = wb.SheetNames.map(function(sn){ return 'Sheet: ' + sn + '\n' + X.utils.sheet_to_csv(wb.Sheets[sn]); });
+    var txt = parts.join('\n\n').trim();
+    if (!txt.replace(/Sheet: [^\n]*\n?/g, '').replace(/[,\s]/g, '')) throw new Error(name + ' contains no data in any sheet.');
+    return { blocks: [{ type: 'text', text: '[Sample file: ' + name + ' — converted from Excel to CSV text, one section per sheet]\n' + _sdTruncText(txt, name, notes) }], kind: 'text', converted: true, notes: notes };
+  }
+  if (SD_TEXT_EXTS.indexOf(ext) !== -1) {
+    var raw = await file.text();
+    if (ext === 'html' || ext === 'htm') raw = _sdHtmlToText(raw);
+    raw = raw.trim();
+    if (!raw) throw new Error(name + ' contains no text.');
+    return { blocks: [{ type: 'text', text: '[Sample file: ' + name + ']\n' + _sdTruncText(raw, name, notes) }], kind: 'text', converted: false, notes: notes };
+  }
+  if (ext === 'doc' || ext === 'rtf' || ext === 'odt' || ext === 'pages' || ext === 'ppt' || ext === 'pptx') {
+    throw new Error(name + ' (.' + ext + ') can\'t be converted here. Save it as .docx or PDF and attach it again.');
+  }
+  throw new Error(name + ' (.' + (ext || 'no extension') + ') is a file type that can\'t be read. Supported: PDF, images (PNG, JPG, GIF, WEBP, BMP, SVG), Word (.docx), Excel (.xlsx/.xls), and text files (CSV, TXT, JSON, XML, HTML).');
+}
+
+async function _sdValidateOneFile(entry, rowDefs, colKeys) {
+  var conv = await _sdFileToContentBlocks(entry);
+  entry._readNotes = conv.notes; entry._readKind = conv.kind; entry._readConverted = conv.converted;
+  var defs = rowDefs.map(function(r){ return { rowNumber: r.rowNumber, values: r.values }; });
+  var instructions =
+    'You are checking an audit sample grid against a sample document.\n' +
+    'The auditor entered these sample rows by hand. Each has a rowNumber and the values typed under each column title:\n' +
+    JSON.stringify(defs) + '\n' +
+    'The grid\'s columns are: ' + JSON.stringify(colKeys) + '\n' +
+    'STEP 1 — Identify every distinct sample record in this file. A record is one transaction, payment, document or item of the same kind as the grid rows ' +
+    '(for example a check, an invoice, a contract, or a separate amendment to a contract). A file is often a bundle of several documents scanned together; ' +
+    'report each distinct record separately and look at every page. Do not report cover letters, blank pages, instructions or other material that is not itself a sample record.\n' +
+    'STEP 2 — For every record, report your best reading of the grid\'s columns from the document under "sampleData" ' +
+    '(a {"column title":"value"} object; JSON null for a column you looked for and could not find).\n' +
+    'STEP 3 — For every record, compare it with each sample row above. A row\'s value AGREES with the record when the same underlying value appears in that record, ' +
+    'ignoring formatting differences (leading zeros, date formats, currency symbols, thousands separators) and ignoring labels — judge by the value, not by the heading it appears under. ' +
+    'It DIFFERS when the record shows a different value for that same data element. It is ABSENT when the record does not contain that data element at all. ' +
+    'Report a comparison ONLY for rows where at least one value agrees. Use column titles exactly as given.\n' +
+    'Return ONLY minified JSON in exactly this shape:\n' +
+    '{"records":[{"summary":"one-line description of this record","sampleData":{"Column Title":"value or null"},' +
+    '"compare":[{"row":<rowNumber>,"agree":["Column Title"],"differ":["Column Title"],"absent":["Column Title"]}]}]}';
+  var messages = [{ role: 'user', content: conv.blocks.concat([{ type: 'text', text: instructions + (conv.kind === 'text' ? '\nNOTE: this file was supplied as extracted text, not as a page image, so there are no page numbers or layout; treat each separate document or section in the text as its own record where appropriate.' : '') }]) }];
+  var apiResult = await _callAI(messages, 4096);
+  var text = (apiResult.content || []).filter(function(b){ return b.type === 'text'; }).map(function(b){ return b.text; }).join('\n');
+  if (!text) throw new Error('Claude returned an empty response for ' + entry.name + '.');
+  var parsed = _sdParseExtractionJSON(text);
+  if (!parsed) throw new Error('Claude\'s response for ' + entry.name + ' was not valid JSON.');
+  return Array.isArray(parsed.records) ? parsed.records : [];
+}
+
+function _sdReadNotesText(files) {
+  var conv = [], notes = [];
+  files.forEach(function(e){
+    if (e._readConverted && e._readKind === 'text') conv.push(e.name);
+    (e._readNotes || []).forEach(function(n){ notes.push(n); });
+  });
+  var out = '';
+  if (conv.length) out += ' (' + conv.length + ' Word/Excel file' + (conv.length!==1?'s were':' was') + ' read as extracted text: ' + conv.join(', ') + '.)';
+  if (notes.length) out += ' Note: ' + notes.join('; ') + '.';
+  return out;
+}
+
+function _sdStrArr(x) { return Array.isArray(x) ? x.filter(function(s){ return typeof s === 'string'; }) : []; }
+
+async function validateSampleDataAgainstFiles(ref) {
+  ref = ref || getWPRef?.();
+  if (!ref) return;
+  if (_sdExtractionInProgress[ref]) {
+    console.warn('[Validate Sample Data] Ignored a click — a read of the sample files is already running for this workpaper.');
+    return;
+  }
+  var memFiles = (inMemoryFiles[ref] && inMemoryFiles[ref].sample) || [];
+  var staticSampleFiles = (WORKPAPERS[currentWPIndex] && WORKPAPERS[currentWPIndex].sampleFiles) || [];
+  if (memFiles.length === 0 && staticSampleFiles.length === 0) {
+    alert('Please attach at least one sample file before validating the sample data.');
+    return;
+  }
+  var readableFiles = memFiles.filter(function(e){ return e && e.file; });
+  if (readableFiles.length === 0) {
+    alert('The attached sample file(s) can\'t be read in this session (no file content available). Upload the file(s) again and try once more.');
+    return;
+  }
+
+  var data = _daSampleDataFor(ref);
+  var typedCols = data.columns.filter(function(c){ return !c.systemAdded; });
+  var keyByColId = {}, colIdByKey = {}, markTitleByKey = {}, usedKeys = {};
+  typedCols.forEach(function(c){
+    var base = _sdColMarkTitle(c), k = base, n = 2;
+    while (usedKeys[k]) { k = base + ' (' + (n++) + ')'; }
+    usedKeys[k] = true; keyByColId[c.id] = k; colIdByKey[k] = c.id; markTitleByKey[k] = base;
+  });
+  var colKeys = Object.keys(colIdByKey);
+  var rowDefs = [];
+  data.rows.forEach(function(row, ri){
+    var values = {}, keys = [];
+    typedCols.forEach(function(c){
+      var v = row.cells && row.cells[c.id];
+      if (v !== undefined && v !== null && String(v).trim() !== '') { values[keyByColId[c.id]] = v; keys.push(keyByColId[c.id]); }
+    });
+    if (keys.length) rowDefs.push({ rowIndex: ri, rowNumber: ri + 1, values: values, keys: keys });
+  });
+  if (!rowDefs.length) {
+    alert('The Sample Data grid has no data to validate. Enter sample data in the grid above first.');
+    return;
+  }
+
+  _sdExtractionInProgress[ref] = true;
+  var validateBtn = document.getElementById('sd-validate-btn');
+  var readfilesBtn = document.getElementById('sd-readfiles-btn');
+  [validateBtn, readfilesBtn].forEach(function(b){ if (b) { b.disabled = true; b.style.opacity = '0.6'; b.style.cursor = 'not-allowed'; } });
+  try {
+    _sdReadFilesCancelled = false;
+    var overlay = document.getElementById('sd-readfiles-overlay');
+    var titleEl = document.getElementById('sd-readfiles-title');
+    var closeBtn = document.getElementById('sd-readfiles-close-btn');
+    if (overlay) overlay.style.display = 'flex';
+    if (titleEl) titleEl.textContent = 'Validating sample data…';
+    if (closeBtn) { closeBtn.textContent = 'Cancel'; closeBtn.onclick = _sdCloseReadFilesModal; }
+    _sdSetReadProgress(0, 'Preparing ' + readableFiles.length + ' file' + (readableFiles.length!==1?'s':'') + '…');
+
+    var perFile = [], failures = [];
+    for (var i = 0; i < readableFiles.length; i++) {
+      if (_sdReadFilesCancelled) return;
+      var entry = readableFiles[i];
+      _sdSetReadProgress(Math.round((i / readableFiles.length) * 90), 'Reading ' + entry.name + ' (' + (i+1) + ' of ' + readableFiles.length + ')…');
+      try {
+        var recs = await _sdValidateOneFile(entry, rowDefs, colKeys);
+        perFile.push({ file: entry.name, recs: recs });
+      } catch (err) {
+        failures.push({ file: entry.name, error: err.message || String(err) });
+      }
+    }
+    if (_sdReadFilesCancelled) return;
+    _sdSetReadProgress(95, 'Processing results…');
+    if (overlay) overlay.style.display = 'none';
+
+    var failureNote = failures.length ? (' (' + failures.length + ' file(s) could not be read: ' +
+      failures.map(function(f){ return f.file + ' — ' + f.error; }).join('; ') + ')') : '';
+    if (failures.length === readableFiles.length) {
+      alert('None of the sample files could be read, so nothing was validated.' + failureNote);
+      return;
+    }
+
+    // Flatten every record from every file; drop exact duplicates within a file.
+    var records = [], seen = {};
+    perFile.forEach(function(fr){
+      fr.recs.forEach(function(r){
+        var sample = {};
+        colKeys.forEach(function(k){ if (r.sampleData && r.sampleData[k] !== undefined) sample[colIdByKey[k]] = r.sampleData[k]; });
+        var sig = fr.file + '||' + colKeys.map(function(k){ var v = sample[colIdByKey[k]]; return v === undefined || v === null ? '' : String(v); }).join('||');
+        if (seen[sig]) return;
+        seen[sig] = true;
+        var cmp = {};
+        (Array.isArray(r.compare) ? r.compare : []).forEach(function(c){
+          var rn = typeof c.row === 'number' ? c.row : parseInt(c.row, 10);
+          if (!rn) return;
+          cmp[rn] = { agree: _sdStrArr(c.agree), differ: _sdStrArr(c.differ), absent: _sdStrArr(c.absent) };
+        });
+        records.push({ sourceFile: fr.file, summary: r.summary || '', sampleByColId: sample, cmp: cmp, _agree: {} });
+      });
+    });
+
+    // Per row: located only if ONE record agrees with every populated value.
+    // Otherwise the red × marks go on the values the closest record did not bear out.
+    var rowResult = {}, okCount = 0, missCount = 0;
+    rowDefs.forEach(function(rd){
+      var full = false, bestN = 0, best = [];
+      records.forEach(function(rec){
+        var c = rec.cmp[rd.rowNumber];
+        if (!c) return;
+        var agree = c.agree.filter(function(k){ return rd.keys.indexOf(k) !== -1 && c.differ.indexOf(k) === -1; });
+        rec._agree[rd.rowNumber] = agree;
+        if (agree.length === rd.keys.length) full = true;
+        if (agree.length > bestN) { bestN = agree.length; best = agree; }
+      });
+      if (full) { rowResult[rd.rowIndex] = { ok: true, miss: [] }; okCount++; }
+      else { rowResult[rd.rowIndex] = { ok: false, miss: rd.keys.filter(function(k){ return best.indexOf(k) === -1; }) }; missCount++; }
+    });
+
+    // Records found in the files that are not a full match for any row.
+    var partialEntries = [], nomatchEntries = [];
+    function sampleSummary(rec) {
+      return typedCols.map(function(c){
+        var v = rec.sampleByColId[c.id];
+        return (v !== undefined && v !== null && String(v).trim() !== '') ? (_sdColMarkTitle(c) + ': ' + v) : null;
+      }).filter(Boolean).slice(0, 4).join(', ');
+    }
+    records.forEach(function(rec){
+      var fullAny = false, bestRd = null, bestN = 0, bestAgree = [];
+      rowDefs.forEach(function(rd){
+        var a = rec._agree[rd.rowNumber] || [];
+        if (a.length === rd.keys.length) fullAny = true;
+        if (a.length > bestN) { bestN = a.length; bestRd = rd; bestAgree = a; }
+      });
+      if (fullAny) return;
+      if (bestN > 0) {
+        var c = rec.cmp[bestRd.rowNumber] || { differ: [], absent: [] };
+        var differ = bestRd.keys.filter(function(k){ return bestAgree.indexOf(k) === -1 && c.differ.indexOf(k) !== -1; });
+        var absent = bestRd.keys.filter(function(k){ return bestAgree.indexOf(k) === -1 && differ.indexOf(k) === -1; });
+        var parts = ['Row ' + bestRd.rowNumber + ' — matches: ' + (bestAgree.join(', ') || 'none')];
+        if (differ.length) parts.push('differs: ' + differ.join(', '));
+        if (absent.length) parts.push('not found: ' + absent.join(', '));
+        partialEntries.push({ kind: 'partial', record: rec, srcHtml: escHtml(parts.join('; ')), valuesText: sampleSummary(rec) });
+      } else {
+        nomatchEntries.push({ kind: 'nomatch', record: rec, srcHtml: escHtml(rec.summary || rec.sourceFile), valuesText: sampleSummary(rec) });
+      }
+    });
+
+    // Write the marks: one validation column, one cell per row.
+    pushUndo(ref);
+    var valCol = _sdEnsureValCol(data);
+    data.rows.forEach(function(row, ri){
+      if (!row.cells) row.cells = {};
+      var rr = rowResult[ri];
+      row.cells[valCol.id] = !rr ? '' : (rr.ok ? SD_VAL_OK : _sdBuildValCell('miss', rr.miss.map(function(k){ return markTitleByKey[k]; })));
+    });
+    renderSampleDataGrid(ref);
+    saveSampleDataGrid(ref);
+
+    var extraCount = partialEntries.length + nomatchEntries.length;
+    var msg = 'Validated ' + rowDefs.length + ' sample row' + (rowDefs.length!==1?'s':'') + ' against ' + readableFiles.length + ' file' + (readableFiles.length!==1?'s':'') + ': ' +
+      okCount + ' fully located (✓), ' + missCount + ' not fully located (red × on the values that could not be found).';
+    if (extraCount > 0) {
+      msg += ' ' + extraCount + ' record' + (extraCount!==1?'s':'') + ' in the files ' + (extraCount!==1?'are':'is') +
+        ' not fully reflected in the grid — you\'ll be asked next whether to add ' + (extraCount!==1?'them':'it') + ' as ' + (extraCount!==1?'new rows':'a new row') + '.';
+    }
+    alert(msg + _sdReadNotesText(readableFiles) + failureNote);
+
+    if (extraCount > 0) {
+      _sdShowAddRecordsModal({
+        ref: ref, mode: 'validate', gridData: data, fields: [],
+        title: 'Sample records found in the files',
+        msg: 'Wavefire found ' + extraCount + ' sample record' + (extraCount!==1?'s':'') + ' in the attached files that ' + (extraCount!==1?'are':'is') +
+             ' not fully reflected in the grid above. Select which ones to add as new rows — values are Wavefire\'s reading of the grid\'s columns from each document, with "Not Found" where it could not locate one.',
+        sections: [
+          { title: 'Partial Match Records', desc: 'Some values match a row in the grid and others do not. The closest row is shown.', colLabel: 'Closest sample row', entries: partialEntries },
+          { title: 'Records Matching No Sample Row', desc: 'No value in these records matches any row in the grid.', colLabel: 'Record', entries: nomatchEntries }
+        ]
+      });
+    }
+  } finally {
+    _sdExtractionInProgress[ref] = false;
+    var vb = document.getElementById('sd-validate-btn');
+    var rb = document.getElementById('sd-readfiles-btn');
+    [vb, rb].forEach(function(b){ if (b) { b.disabled = false; b.style.opacity = ''; b.style.cursor = ''; } });
+  }
+}
+
+// ══════════════════════════════════════════════════════════════════════════════
+//  "?" HELP BESIDE THE VALIDATE / EXTRACT NEW BUTTONS
+// ══════════════════════════════════════════════════════════════════════════════
+// Hover (or click, to pin) shows the one-line-per-button summary. "Full
+// explanation" inside it swaps that for the check-by-check table. A click
+// outside closes it; a click on the ? again unpins it.
+var SD_HELP_SUMMARY = {
+  head: ['Button', 'Question it answers', 'Needs grid data?', 'File types it reads', 'Conversion step', 'Changes your existing grid data?', 'Adds new rows (with your approval) for', 'Main output'],
+  rows: [
+    { key: 'validate', cells: ['Validate Sample Data Against Sample Files', 'Is what I entered actually in the files?', 'Yes. It stops if the grid has no data.', 'PDF, images, Word, Excel, CSV and text', 'Word, Excel, CSV, text and images are converted to PDF when attached. Anything still not a PDF is read as text (Word, Excel, text) or as a resized image when the button runs.', 'No. It only adds the validation column and the red ×.', 'Partial-match records and records matching no sample row', '✓ / × marks, plus the add-records modal'] },
+    { key: 'extract', cells: ['Extract New Sample Data from Sample Files', 'What additional data do the files hold for my existing samples?', 'Only when "Add extracted data to the Sample Data grid" is checked. With an empty grid it unchecks that box and runs on its own.', 'PDF, images, Word, Excel, CSV and text', 'Same as Validate', 'No existing cell is overwritten. It fills new extracted columns.', 'Records that may split an existing row (for example an original contract and its amendment)', 'New "Extracted" columns, plus the split modal'] }
+  ]
+};
+var SD_HELP_FULL = {
+  head: ['Stage', 'Check', 'Validate Sample Data Against Sample Files', 'Extract New Sample Data from Sample Files'],
+  rows: [
+    ['Before running', 'At least one sample file is attached', '✓', '✓'],
+    ['', 'Attached files are readable in this session', '✓', '✓'],
+    ['', 'File is supported and not empty, corrupt, password-protected or too large (PDF 32 MB)', '✓', '✓'],
+    ['', 'Blocks a second run while one is in progress', '✓', '✓'],
+    ['', 'Grid has at least one populated value', '✓ (stops the run)', 'Only with the add-to-grid box checked (otherwise it runs independently)'],
+    ['', 'Extract fields are defined (the field explanation)', 'n/a', '✓'],
+    ['Preparing each file', 'PDF: sent as is. Image: sent as is, or redrawn and shrunk if over the size limits.', '✓', '✓'],
+    ['', 'Word or Excel that was not converted to PDF on attach: read as extracted text (tables as tab-separated rows, one CSV section per sheet). Text files read as text.', '✓', '✓'],
+    ['', 'One unreadable file does not stop the run; it is listed in the alert with the reason', '✓', '✓'],
+    ['Reading each file', 'Finds every distinct sample record (bundles are split; cover letters are skipped)', '✓', '✓'],
+    ['', 'Reads the grid\u2019s columns from each record', '✓', 'n/a'],
+    ['', 'Locates each extract field in each record', 'n/a', '✓'],
+    ['', 'Removes exact duplicate records within one file', '✓', '✓'],
+    ['Matching to the grid', 'Compares each record to each grid row, tolerating formatting and judging by value, not label', '✓', '✓ (add-to-grid box only)'],
+    ['', 'Ignores blank grid cells when matching', '✓', '✓ (add-to-grid box only)'],
+    ['', 'Flags a row as complete only if one record agrees on every populated value', '✓', 'n/a'],
+    ['', 'Identifies the best partial match (matching, differing and not-found values)', '✓', 'n/a'],
+    ['Writing to the grid', '✓ in the "Located in sample files" column', '✓', 'n/a'],
+    ['', 'Red × on each value not located', '✓', 'n/a'],
+    ['', 'Fills the new extracted columns ("Not Found" if blank)', 'n/a', '✓'],
+    ['', 'Adds or reuses the orange "Extracted" columns', 'n/a', '✓'],
+    ['', 'Saves the result with the grid', '✓', '✓'],
+    ['Records offered for adding', 'Partial-match records', '✓', 'n/a'],
+    ['', 'Records matching no grid row', '✓', 'n/a (counted in the alert only)'],
+    ['', 'Records that may split an existing row', 'n/a', '✓'],
+    ['', 'First 20 shown, select all, download all as Excel', '✓', '✓'],
+    ['After', 'Alert reports which files were read as converted text and which images were shrunk', '✓', '✓'],
+    ['', 'Editing a cell removes its × (or the row\u2019s ✓)', '✓', 'n/a'],
+    ['', '"Clear validation marks" button', '✓', 'n/a']
+  ]
+};
+var _sdHelp = { pinned: false, view: 'summary', key: null, anchor: null, hideTimer: null };
+
+function _sdHelpEl() {
+  var el = document.getElementById('sd-help-pop');
+  if (el) return el;
+  el = document.createElement('div');
+  el.id = 'sd-help-pop';
+  el.style.cssText = 'display:none;position:fixed;z-index:10050;background:var(--bg-primary,#fff);border:0.5px solid var(--border-light,#d9dee5);border-radius:10px;box-shadow:0 12px 36px rgba(0,0,0,0.22);width:min(980px,94vw);max-height:86vh;overflow:auto;padding:14px 16px;font-size:12px;color:var(--text-primary,#1f2937)';
+  el.addEventListener('mouseenter', function(){ clearTimeout(_sdHelp.hideTimer); });
+  el.addEventListener('mouseleave', function(){ if (!_sdHelp.pinned) _sdHelp.hideTimer = setTimeout(_sdHelpClose, 250); });
+  el.addEventListener('click', function(e){ e.stopPropagation(); });
+  document.body.appendChild(el);
+  return el;
+}
+
+function _sdHelpTable(spec, highlightKey) {
+  var th = 'white-space:normal;padding:6px 8px;text-align:left;background:var(--bg-secondary,#f3f5f8);border-bottom:0.5px solid var(--border-light,#d9dee5);font-weight:700;vertical-align:bottom';
+  var html = '<table style="width:100%;min-width:0;table-layout:auto;border-collapse:collapse;line-height:1.45;white-space:normal"><thead><tr>' +
+    spec.head.map(function(h){ return '<th style="' + th + '">' + escHtml(h) + '</th>'; }).join('') + '</tr></thead><tbody>';
+  spec.rows.forEach(function(r){
+    var cells = r.cells || r, hl = r.key && r.key === highlightKey;
+    var isStage = !r.cells && cells[0];
+    html += '<tr style="border-bottom:0.5px solid var(--border-light,#e5e7eb);' + (hl ? 'background:#fff7ed;' : '') + (isStage ? 'border-top:1px solid #cbd5e1;' : '') + '">' +
+      cells.map(function(c, i){
+        var bold = (r.cells && i === 0) || (!r.cells && i === 0);
+        var center = (!r.cells && (i === 2 || i === 3)) || (r.cells && i === 0);
+        return '<td style="white-space:normal;word-break:normal;overflow-wrap:anywhere;padding:6px 8px;vertical-align:top;' + (bold ? 'font-weight:700;' : '') + (center ? 'min-width:150px;' : '') + '">' + escHtml(c) + '</td>';
+      }).join('') + '</tr>';
+  });
+  return html + '</tbody></table>';
+}
+
+function _sdHelpRender() {
+  var el = _sdHelpEl();
+  var full = _sdHelp.view === 'full';
+  var title = full ? 'What each button checks (full explanation)' : 'What each button does';
+  var btn = full
+    ? '<button type="button" id="sd-help-toggle" class="btn-s" style="font-size:11px;padding:3px 10px">Back to summary</button>'
+    : '<button type="button" id="sd-help-toggle" class="btn-s" style="font-size:11px;padding:3px 10px;background:#ea580c;color:#fff;border-color:#ea580c">Full explanation</button>';
+  el.innerHTML = '<div style="display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:10px">' +
+      '<div style="font-size:13px;font-weight:700">' + title + '</div>' + btn + '</div>' +
+    (full ? _sdHelpTable(SD_HELP_FULL, null) +
+            '<div style="margin-top:8px;font-size:11px;color:var(--text-tertiary,#6b7280)">✓ = the button does this. n/a = not part of that button. Click anywhere outside this box to close it.</div>'
+          : _sdHelpTable(SD_HELP_SUMMARY, _sdHelp.key) +
+            '<div style="margin-top:8px;font-size:11px;color:var(--text-tertiary,#6b7280)">The row for this button is shaded. Click the ? to keep this box open; click outside it to close it.</div>');
+  document.getElementById('sd-help-toggle').onclick = function(e){
+    e.stopPropagation(); _sdHelp.view = full ? 'summary' : 'full'; _sdHelp.pinned = true; _sdHelpRender(); _sdHelpPosition();
+  };
+}
+
+function _sdHelpPosition() {
+  var el = _sdHelpEl(), a = _sdHelp.anchor;
+  if (!a) return;
+  el.style.visibility = 'hidden'; el.style.display = 'block';
+  var r = a.getBoundingClientRect(), vw = window.innerWidth, vh = window.innerHeight, m = 10;
+  var w = el.offsetWidth, h = el.offsetHeight;
+  var left = Math.min(Math.max(m, r.left), Math.max(m, vw - w - m));
+  var top = r.bottom + 8;
+  if (top + h > vh - m) {                 // not enough room below: use the larger side
+    var above = r.top - 8 - m, below = vh - (r.bottom + 8) - m;
+    if (above > below) { top = Math.max(m, r.top - 8 - h); } else { top = r.bottom + 8; }
+  }
+  top = Math.max(m, Math.min(top, vh - m - Math.min(h, vh - 2 * m)));
+  el.style.maxHeight = (vh - 2 * m) + 'px';
+  el.style.left = left + 'px'; el.style.top = top + 'px'; el.style.visibility = 'visible';
+}
+
+function _sdHelpOpen(anchor, key, pin) {
+  clearTimeout(_sdHelp.hideTimer);
+  if (_sdHelp.anchor !== anchor || _sdHelpEl().style.display === 'none') _sdHelp.view = 'summary';
+  _sdHelp.anchor = anchor; _sdHelp.key = key; if (pin) _sdHelp.pinned = true;
+  _sdHelpRender(); _sdHelpPosition();
+}
+function _sdHelpClose() {
+  clearTimeout(_sdHelp.hideTimer);
+  var el = document.getElementById('sd-help-pop'); if (el) el.style.display = 'none';
+  _sdHelp.pinned = false; _sdHelp.view = 'summary';
+}
+function _sdHelpHover(anchor, key) { if (!_sdHelp.pinned) _sdHelpOpen(anchor, key, false); }
+function _sdHelpLeave() { if (!_sdHelp.pinned) { clearTimeout(_sdHelp.hideTimer); _sdHelp.hideTimer = setTimeout(_sdHelpClose, 250); } }
+function _sdHelpClick(anchor, key, ev) {
+  if (ev) ev.stopPropagation();
+  var el = document.getElementById('sd-help-pop'), open = el && el.style.display !== 'none';
+  if (_sdHelp.pinned && _sdHelp.anchor === anchor && open) { _sdHelpClose(); return; }  // second click unpins
+  _sdHelp.pinned = false; _sdHelpOpen(anchor, key, true);
+}
+document.addEventListener('click', function(e){
+  var el = document.getElementById('sd-help-pop');
+  if (el && el.style.display !== 'none' && !el.contains(e.target) && !(e.target.closest && e.target.closest('.sd-help-q'))) _sdHelpClose();
+});
+document.addEventListener('keydown', function(e){ if (e.key === 'Escape') _sdHelpClose(); });
+window.addEventListener('resize', function(){ var el = document.getElementById('sd-help-pop'); if (el && el.style.display !== 'none') _sdHelpPosition(); });
+
+// ── Shared add-records modal ─────────────────────────────────────────────────
+// Used by Validate (partial and no-match records) and by Extract New (records
+// that may split an existing sample row). At most 20 entries are listed with
+// checkboxes; every entry can be downloaded as an Excel file in the grid's
+// column order, to review and paste into the grid.
+var _sdPendingAddRecords = null;
+var SD_ADDREC_SHOW_MAX = 20;
+
+function _sdShowAddRecordsModal(cfg) {
   var overlay = document.getElementById('sd-addrecords-overlay');
   if (!overlay) return;
-
-  var multiEntries = [];
-  multiMatches.forEach(function(m){
-    for (var i = 1; i < m.rowIndexes.length; i++) {
-      multiEntries.push({ kind: 'duplicate', record: m.record, duplicateFromRowIndex: m.rowIndexes[i] });
-    }
-  });
-  var unmatchedEntries = unmatchedRecords.map(function(r){ return { kind: 'new', record: r }; });
-
-  // Every entry gets a stable id (independent of any DOM position) so its
-  // checkbox state survives re-rendering the list — not strictly needed
-  // today since the list is only built once per modal open, but keeps the
-  // checkbox-to-entry link explicit and unambiguous either way.
-  var allEntries = multiEntries.concat(unmatchedEntries);
-  allEntries.forEach(function(e, i){ e._entryId = 'addrec_' + i; });
-  // Selection state defaults to UNCHECKED for every entry — the user opts
-  // each one in individually rather than starting from "everything selected."
+  var all = [];
+  cfg.sections.forEach(function(sec, si){ sec.entries.forEach(function(e){ e._section = si; all.push(e); }); });
+  if (!all.length) return;
+  all.forEach(function(e, i){ e._entryId = 'addrec_' + i; });
   var selected = {};
-  allEntries.forEach(function(e){ selected[e._entryId] = false; });
+  all.forEach(function(e){ selected[e._entryId] = false; });
+  var shown = all.slice(0, SD_ADDREC_SHOW_MAX);
+  _sdPendingAddRecords = { ref: cfg.ref, mode: cfg.mode, entries: all, shown: shown, fields: cfg.fields || [], gridData: cfg.gridData, selected: selected };
 
-  _sdPendingAddRecords = { ref: ref, entries: allEntries, fields: fields, gridData: gridData, selected: selected };
+  document.getElementById('sd-addrecords-title').textContent = cfg.title;
+  document.getElementById('sd-addrecords-msg').textContent = cfg.msg;
 
-  var n = allEntries.length;
-  document.getElementById('sd-addrecords-msg').textContent =
-    'Wavefire found ' + n + ' additional sample record' + (n!==1?'s':'') + ' in the attached files beyond what\'s ' +
-    'already reflected in the grid above. Select which ones to add — extracted values will be filled in for each, ' +
-    'along with the rest of the sample data where Wavefire could find it.';
-
-  function buildEntryRowHtml(e, displayIdx, srcColLabel) {
-    var sourceFileText = e.record.sourceFile || '';
-    var srcCellHtml;
-    if (e.kind === 'duplicate') {
-      var srcRow = gridData.rows[e.duplicateFromRowIndex];
-      var srcSummary = gridData.columns.slice(0, 2).map(function(col){
-        return (srcRow.cells && srcRow.cells[col.id]) ? (col.title + ': ' + srcRow.cells[col.id]) : null;
-      }).filter(Boolean).join(', ') || ('row ' + (e.duplicateFromRowIndex+1));
-      srcCellHtml = escHtml(srcSummary);
-    } else {
-      srcCellHtml = escHtml(sourceFileText);
-    }
-    var extractedSummary = fields.map(function(f){
-      var v = e.record.values && e.record.values[f.title];
-      return (v !== undefined && v !== null && String(v).trim() !== '') ? (f.title + ': ' + v) : null;
-    }).filter(Boolean).slice(0, 3).join(', ');
+  var running = 0;
+  function rowHtml(e) {
+    running++;
+    var src = e.record.sourceFile || '';
     return '<tr style="border-bottom:0.5px solid var(--border-light)">' +
-      '<td style="padding:5px 8px;width:24px">' +
-        '<input type="checkbox" data-entry-id="' + e._entryId + '" onchange="_sdToggleAddRecordEntry(this)" style="accent-color:var(--wf-navy);cursor:pointer">' +
-      '</td>' +
-      '<td style="padding:5px 8px;color:var(--text-tertiary)">' + (displayIdx+1) + '</td>' +
-      '<td style="padding:5px 8px;color:var(--text-tertiary);font-style:italic">' + escHtml(sourceFileText) + '</td>' +
-      '<td style="padding:5px 8px">' + srcCellHtml + '</td>' +
-      '<td style="padding:5px 8px">' + escHtml(extractedSummary) + '</td>' +
+      '<td style="padding:5px 8px;width:24px"><input type="checkbox" data-entry-id="' + e._entryId + '" onchange="_sdToggleAddRecordEntry(this)" style="accent-color:var(--wf-navy);cursor:pointer"></td>' +
+      '<td style="padding:5px 8px;color:var(--text-tertiary)">' + running + '</td>' +
+      '<td style="padding:5px 8px;color:var(--text-tertiary);font-style:italic">' + escHtml(src) + '</td>' +
+      '<td style="padding:5px 8px">' + (e.srcHtml || '') + '</td>' +
+      '<td style="padding:5px 8px">' + escHtml(e.valuesText || '') + '</td>' +
     '</tr>';
   }
-
-  function buildSectionHtml(title, entries, srcColLabel) {
-    if (!entries.length) return ''; // only the relevant header(s) render at all
-    var shown = entries.slice(0, 20);
-    var rowsHtml = shown.map(function(e, i){ return buildEntryRowHtml(e, i, srcColLabel); }).join('');
-    var toolargeHtml = entries.length > 20
-      ? '<div style="padding:8px 8px;font-size:11px;color:var(--text-tertiary);font-style:italic">Showing the first 20 — additional records beyond this follow the same choice.</div>'
-      : '';
-    return '<div style="margin-bottom:16px">' +
-      '<div style="font-size:12px;font-weight:700;color:var(--text-primary);padding:10px 8px 6px">' + escHtml(title) + '</div>' +
-      '<table style="width:100%;border-collapse:collapse;font-size:12px">' +
-        '<thead><tr style="background:var(--bg-secondary)">' +
-          '<th style="padding:6px 8px;width:24px;border-bottom:0.5px solid var(--border-light)"></th>' +
-          '<th style="padding:6px 8px;text-align:left;border-bottom:0.5px solid var(--border-light)">#</th>' +
-          '<th style="padding:6px 8px;text-align:left;border-bottom:0.5px solid var(--border-light)">Source file</th>' +
-          '<th style="padding:6px 8px;text-align:left;border-bottom:0.5px solid var(--border-light)">' + escHtml(srcColLabel) + '</th>' +
-          '<th style="padding:6px 8px;text-align:left;border-bottom:0.5px solid var(--border-light)">Values to add</th>' +
-        '</tr></thead>' +
-        '<tbody>' + rowsHtml + '</tbody>' +
-      '</table>' + toolargeHtml +
-    '</div>';
-  }
-
-  var html =
-    buildSectionHtml('Multiple Matched Sample Records', multiEntries, 'Also matches') +
-    buildSectionHtml('Possible Additional Sample Records', unmatchedEntries, 'Reason');
-
+  var html = '';
+  cfg.sections.forEach(function(sec, si){
+    var entries = shown.filter(function(e){ return e._section === si; });
+    if (!entries.length) return;
+    html += '<div style="margin-bottom:16px">' +
+      '<div style="font-size:12px;font-weight:700;color:var(--text-primary);padding:10px 8px 2px">' + escHtml(sec.title) + '</div>' +
+      (sec.desc ? '<div style="font-size:11px;color:var(--text-tertiary);padding:0 8px 6px;line-height:1.5">' + escHtml(sec.desc) + '</div>' : '') +
+      '<table style="width:100%;border-collapse:collapse;font-size:12px"><thead><tr style="background:var(--bg-secondary)">' +
+        '<th style="padding:6px 8px;width:24px;border-bottom:0.5px solid var(--border-light)"></th>' +
+        '<th style="padding:6px 8px;text-align:left;border-bottom:0.5px solid var(--border-light)">#</th>' +
+        '<th style="padding:6px 8px;text-align:left;border-bottom:0.5px solid var(--border-light)">Source file</th>' +
+        '<th style="padding:6px 8px;text-align:left;border-bottom:0.5px solid var(--border-light)">' + escHtml(sec.colLabel) + '</th>' +
+        '<th style="padding:6px 8px;text-align:left;border-bottom:0.5px solid var(--border-light)">Values to add</th>' +
+      '</tr></thead><tbody>' + entries.map(rowHtml).join('') + '</tbody></table></div>';
+  });
   document.getElementById('sd-addrecords-list-wrap').innerHTML = html;
+
+  var sa = document.getElementById('sd-addrecords-selectall'); if (sa) sa.checked = false;
+  var cnt = document.getElementById('sd-addrecords-count');
+  if (cnt) cnt.textContent = all.length > shown.length ? ('Showing ' + shown.length + ' of ' + all.length) : (all.length + ' record' + (all.length!==1?'s':''));
+  var more = document.getElementById('sd-addrecords-more');
+  var dl = document.getElementById('sd-addrecords-dl');
+  if (more) {
+    if (all.length > shown.length) {
+      more.style.display = '';
+      more.textContent = (all.length - shown.length) + ' more record' + ((all.length - shown.length)!==1?'s':'') + ' not shown here. Download all ' + all.length +
+        ' as an Excel file to review them; its columns are in the grid\'s order, so you can copy the rows you want and paste them into the grid.';
+    } else { more.style.display = 'none'; more.textContent = ''; }
+  }
+  if (dl) dl.style.display = all.length > shown.length ? '' : 'none';
   overlay.style.display = 'flex';
+}
+
+function _sdAddRecordsSelectAll(cb) {
+  var p = _sdPendingAddRecords;
+  if (!p) return;
+  p.shown.forEach(function(e){ p.selected[e._entryId] = !!cb.checked; });
+  Array.prototype.forEach.call(document.querySelectorAll('#sd-addrecords-list-wrap input[data-entry-id]'), function(i){ i.checked = !!cb.checked; });
+}
+
+function _sdDownloadPendingAddRecords() {
+  var p = _sdPendingAddRecords;
+  if (!p) return;
+  if (typeof XLSX === 'undefined') { alert('Excel export is not available right now (the spreadsheet library did not load).'); return; }
+  var gd = p.gridData, fields = p.fields || [];
+  var headers = gd.columns.map(function(c){ return c.title || '(untitled column)'; });
+  var extraFields = fields.filter(function(f){
+    return f.title && !gd.columns.some(function(c){ return _sdIsExtractedCol(c) && c.title === f.title; });
+  });
+  extraFields.forEach(function(f){ headers.push(f.title); });
+  var aoa = [headers];
+  p.entries.forEach(function(e){
+    var srcRow = (e.kind === 'duplicate') ? gd.rows[e.duplicateFromRowIndex] : null;
+    var row = [];
+    gd.columns.forEach(function(c){
+      if (_sdIsValCol(c)) { row.push(''); return; }
+      if (c.systemAdded) {
+        var f = fields.find(function(f2){ return f2.title === c.title; });
+        row.push(f && e.record.values && e.record.values[f.title] !== undefined ? _sdValueOrNotFound(e.record.values[f.title]) : '');
+        return;
+      }
+      if (srcRow) { row.push((srcRow.cells && srcRow.cells[c.id] !== undefined) ? srcRow.cells[c.id] : ''); return; }
+      var v = e.record.sampleByColId && e.record.sampleByColId[c.id];
+      row.push(v === undefined ? '' : _sdValueOrNotFound(v));
+    });
+    extraFields.forEach(function(f){
+      row.push(e.record.values && e.record.values[f.title] !== undefined ? _sdValueOrNotFound(e.record.values[f.title]) : '');
+    });
+    aoa.push(row);
+  });
+  var wb = XLSX.utils.book_new();
+  var ws = XLSX.utils.aoa_to_sheet(aoa);
+  ws['!cols'] = headers.map(function(){ return { wch: 22 }; });
+  XLSX.utils.book_append_sheet(wb, ws, 'Additional records');
+  var now = new Date();
+  var ts = now.getFullYear() + String(now.getMonth()+1).padStart(2,'0') + String(now.getDate()).padStart(2,'0');
+  var hhmm = String(now.getHours()).padStart(2,'0') + String(now.getMinutes()).padStart(2,'0');
+  XLSX.writeFile(wb, (p.ref || 'SampleData') + '_AdditionalSampleRecords_' + ts + '_' + hhmm + '.xlsx');
+}
+
+// Extract New's entry into the shared modal: only records that may split an
+// existing sample row (several records, or one record, matching a row that is
+// already filled). Records matching no row are not offered here — Validate
+// Sample Data Against Sample Files reviews those.
+function _sdShowAddRecordsPrompt(ref, multiMatches, unmatchedRecords, fields, gridData) {
+  var entries = [];
+  multiMatches.forEach(function(m){
+    for (var i = 1; i < m.rowIndexes.length; i++) {
+      var srcRow = gridData.rows[m.rowIndexes[i]];
+      var srcSummary = gridData.columns.filter(function(c){ return !c.systemAdded; }).slice(0, 2).map(function(col){
+        return (srcRow && srcRow.cells && srcRow.cells[col.id]) ? (col.title + ': ' + srcRow.cells[col.id]) : null;
+      }).filter(Boolean).join(', ') || ('row ' + (m.rowIndexes[i] + 1));
+      var extractedSummary = fields.map(function(f){
+        var v = m.record.values && m.record.values[f.title];
+        return (v !== undefined && v !== null && String(v).trim() !== '') ? (f.title + ': ' + v) : null;
+      }).filter(Boolean).slice(0, 3).join(', ');
+      entries.push({ kind: 'duplicate', record: m.record, duplicateFromRowIndex: m.rowIndexes[i], srcHtml: escHtml(srcSummary), valuesText: extractedSummary });
+    }
+  });
+  if (!entries.length) return;
+  var n = entries.length;
+  _sdShowAddRecordsModal({
+    ref: ref, mode: 'extract', gridData: gridData, fields: fields,
+    title: 'Existing samples that may split into more than one record',
+    msg: 'Based on the newly extracted fields, ' + n + ' sample record' + (n!==1?'s':'') + ' in the attached files ' + (n!==1?'are':'is') +
+         ' separate from, but belong to, a sample row already in the grid (for example an original contract and a later amendment). Select which to add as new rows — each copies that row\'s data with its own extracted values.',
+    sections: [
+      { title: 'Possible Splits of Existing Samples', desc: 'The first record found for each row has already been filled in above.', colLabel: 'Splits sample row', entries: entries }
+    ]
+  });
 }
 
 // Toggles one entry's selection state — called directly from each row's
@@ -46110,53 +46821,58 @@ function _sdConfirmAddRecords() {
   if (overlay) overlay.style.display = 'none';
   if (!pending) return;
 
-  var ref = pending.ref, gridData = pending.gridData, fields = pending.fields;
+  var ref = pending.ref, gridData = pending.gridData, fields = pending.fields || [];
+  var isValidate = pending.mode === 'validate';
   var selectedEntries = pending.entries.filter(function(e){ return pending.selected[e._entryId]; });
   if (!selectedEntries.length) { _sdPendingAddRecords = null; return; } // nothing checked — nothing to do, no unnecessary undo/save
 
   pushUndo(ref);
 
-  // Reuse an existing system-added column for each field if the matched-
-  // records pass already created one this run (or a prior run); create one
-  // now if not — so a run consisting ONLY of duplicates/unmatched records
-  // (nothing single-matched) still ends up with properly-flagged,
-  // correctly-titled columns rather than none.
+  // Extract New only: reuse an existing system-added column for each field if
+  // one exists, create one if not. Validate adds no extracted fields.
   var fieldColIds = {};
-  fields.forEach(function(f){
-    var existing = gridData.columns.find(function(c){ return c.systemAdded && c.title === f.title; });
-    if (existing) { fieldColIds[f.title] = existing.id; return; }
-    var newCol = { id: 'ext_' + Date.now() + '_' + Math.floor(Math.random()*10000), title: f.title, width: SD_DEFAULT_COL_WIDTH, systemAdded: true };
-    gridData.columns.push(newCol);
-    fieldColIds[f.title] = newCol.id;
-    gridData.rows.forEach(function(row){ if (!row.cells) row.cells = {}; if (row.cells[newCol.id] === undefined) row.cells[newCol.id] = ''; });
-  });
+  if (!isValidate) {
+    fields.forEach(function(f){
+      var existing = gridData.columns.find(function(c){ return _sdIsExtractedCol(c) && c.title === f.title; });
+      if (existing) { fieldColIds[f.title] = existing.id; return; }
+      var newCol = { id: 'ext_' + Date.now() + '_' + Math.floor(Math.random()*10000), title: f.title, width: SD_DEFAULT_COL_WIDTH, systemAdded: true };
+      gridData.columns.push(newCol);
+      fieldColIds[f.title] = newCol.id;
+      gridData.rows.forEach(function(row){ if (!row.cells) row.cells = {}; if (row.cells[newCol.id] === undefined) row.cells[newCol.id] = ''; });
+    });
+  }
 
+  var valCol = _sdFindValCol(gridData);
   selectedEntries.forEach(function(e){
     var cells;
     if (e.kind === 'duplicate') {
-      // Same user-entered cell values as the row it also matches (a real,
-      // shallow copy — editing the new row afterward never affects the
-      // original) — this is the one case where an existing row's own data
-      // is genuinely the right source to copy from.
+      // Same user-entered cell values as the row it belongs to (a shallow copy,
+      // so editing the new row never affects the original). The validation
+      // mark is NOT copied — the new row has not been validated.
       var sourceRow = gridData.rows[e.duplicateFromRowIndex];
       cells = Object.assign({}, (sourceRow && sourceRow.cells) || {});
+      if (valCol) cells[valCol.id] = '';
     } else {
-      // No existing row to copy from — user columns come from the AI's own
-      // sampleData reading of the document instead of being left blank.
+      // No existing row to copy from — the user's columns come from the AI's
+      // own reading of the document (sampleByColId from Validate, sampleData
+      // from Extract), "Not Found" where it looked and could not find one.
       cells = {};
       gridData.columns.forEach(function(col){
-        if (!col.systemAdded && e.record.sampleData && e.record.sampleData[col.title] !== undefined) {
-          cells[col.id] = _sdValueOrNotFound(e.record.sampleData[col.title]);
-        } else {
-          cells[col.id] = '';
+        var v;
+        if (!col.systemAdded) {
+          if (e.record.sampleByColId && e.record.sampleByColId[col.id] !== undefined) v = e.record.sampleByColId[col.id];
+          else if (e.record.sampleData && e.record.sampleData[col.title] !== undefined) v = e.record.sampleData[col.title];
+        }
+        cells[col.id] = v !== undefined ? _sdValueOrNotFound(v) : '';
+      });
+    }
+    if (!isValidate) {
+      fields.forEach(function(f){
+        if (e.record.values && e.record.values[f.title] !== undefined) {
+          cells[fieldColIds[f.title]] = _sdValueOrNotFound(e.record.values[f.title]);
         }
       });
     }
-    fields.forEach(function(f){
-      if (e.record.values && e.record.values[f.title] !== undefined) {
-        cells[fieldColIds[f.title]] = _sdValueOrNotFound(e.record.values[f.title]);
-      }
-    });
     gridData.rows.push({ cells: cells, height: null });
   });
 
@@ -46536,7 +47252,7 @@ async function clearExtractedDataResults(ref) {
   // the user needs to know clearing results also removes real columns (and
   // their data) from the grid above, not just an on-screen list.
   var gridData = _daSampleDataFor(ref);
-  var extractedColCount = gridData ? gridData.columns.filter(function(c){ return c.systemAdded; }).length : 0;
+  var extractedColCount = gridData ? gridData.columns.filter(_sdIsExtractedCol).length : 0;
 
   var message = extractedColCount > 0
     ? 'Clear all extraction results? The Sample Data grid above currently has ' + extractedColCount +
@@ -52580,4 +53296,5 @@ async function _impSaveNow(withSource) {
   } catch (e) { console.warn('[Import] ' + e.message); if (withSource) _impPush('assistant', 'Note: I could not save this import yet (' + e.message + '). You can keep working; it will retry on the next change.'); return false; }
 }
 </script>
+<script src="/pbc-auditor.js" defer></script>
 </body></html>

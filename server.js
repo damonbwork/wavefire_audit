@@ -3456,6 +3456,10 @@ app.use(async (req, res, next) => {
   }
 });
 
+// Contributor login accounts (Audit Requests only): fail-closed guard. Confines role 'contributor' users to
+// /api/auth/*, /api/pbc/my/* and /api/pbc/status, and pins them to their assigned environment. See pbc.js.
+app.use(require('./pbc').contributorGuard(pool));
+
 // Real, new, reusable authorization middleware — distinct from the
 // broader authentication middleware above (which only confirms someone
 // is genuinely logged in, not which specific role they hold). Applied
@@ -6234,6 +6238,7 @@ app.post('/api/admin/users', requireSuperAdmin, async (req, res) => {
   if (!pool) return res.status(503).json({ error: 'No database configured' });
   const { email, login_id, first_name, last_name, role, is_superadmin, is_active, tenant_id } = req.body;
   if (!email) return res.status(400).json({ error: 'email required' });
+  if (role === 'contributor' && is_superadmin) return res.status(400).json({ error: 'A contributor account cannot be a super admin.' });
   try {
     // Check whether this is a genuinely NEW user before writing anything —
     // only a brand-new user gets a password-setup token and email. Checked
@@ -6451,6 +6456,7 @@ app.post('/api/admin/users/:id/set-password', requireSuperAdmin, async (req, res
 app.patch('/api/admin/users/:id', requireSuperAdmin, async (req, res) => {
   if (!pool) return res.status(503).json({ error: 'No database configured' });
   const { email, login_id, first_name, last_name, role, is_superadmin, is_active, security_disabled } = req.body;
+  if (role === 'contributor' && is_superadmin) return res.status(400).json({ error: 'A contributor account cannot be a super admin.' });
   try {
     // Real, genuine re-enable, per explicit request — when a superadmin
     // is explicitly clearing security_disabled back to false, also
@@ -10203,6 +10209,14 @@ app.get('/set-password', (req, res) => {
 // Identifies the running deploy so the browser can tell a refresh after a new release from a plain refresh.
 const _BUILD_ID = process.env.RAILWAY_DEPLOYMENT_ID || process.env.RAILWAY_GIT_COMMIT_SHA || String(Date.now());
 app.get('/build-id.json', (req, res) => { res.set('Cache-Control', 'no-store'); res.json({ id: _BUILD_ID }); });
+
+// ── Document requests (PBC) — off unless PBC_ENABLED=true. See pbc.js. Must be mounted after the auth
+// middleware above (so /api/pbc/* is session-protected) and before static files / the 404 catch-all.
+require('./pbc')({
+  app, pool, express, multer, crypto, path, fail, DEFAULT_TENANT_ID, STORAGE_CONFIGURED,
+  uploadFileToStorage, verifyFileInStorage, getFileFromStorage, deleteFileFromStorage,
+  generateSecureToken, hashSetupToken: hashToken, sendPasswordSetupEmail, SMTP_CONFIGURED, APP_BASE_URL,
+});
 
 // ── Serve the frontend HTML (after all /api routes) ──────────────────────────
 app.use(express.static(path.join(__dirname, 'public')));
