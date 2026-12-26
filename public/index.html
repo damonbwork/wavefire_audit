@@ -44639,8 +44639,13 @@ function _sdRepositionColumnToolbar(ref) {
   var wrap = document.getElementById('sd-grid-wrap');
   if (!toolbar || !wrap) return;
   var colId = _sdSelectedColumn[ref];
-  if (!colId) { toolbar.style.display = 'none'; return; }
-  var th = document.getElementById('sd-th-' + colId);
+  // A strip is reserved above the header row while a column is selected, so the toolbar sits
+  // immediately above the column instead of covering its header.
+  var th = colId ? document.getElementById('sd-th-' + colId) : null;
+  var wantStrip = !!th;
+  var hadStrip = wrap.style.paddingTop !== '';
+  wrap.style.paddingTop = wantStrip ? '30px' : '';
+  if (hadStrip !== wantStrip) _sdRepositionRowToolbar(ref); // the rows moved down/up by the strip
   if (!th) { toolbar.style.display = 'none'; return; }
 
   var data = _daSampleDataFor(ref);
@@ -44653,8 +44658,9 @@ function _sdRepositionColumnToolbar(ref) {
   // th.offsetLeft/offsetTop are relative to the nearest positioned ancestor,
   // which is #sd-grid-wrap (position:relative) — exactly the toolbar's own
   // containing block, so no additional scroll-offset math is needed.
-  toolbar.style.left = (th.offsetLeft + th.offsetWidth - 97) + 'px';
-  toolbar.style.top  = Math.max(0, th.offsetTop - 28) + 'px';
+  var wr = wrap.getBoundingClientRect(), tr = th.getBoundingClientRect();
+  toolbar.style.left = Math.max(0, tr.left - wr.left + wrap.scrollLeft) + 'px';
+  toolbar.style.top  = Math.max(0, tr.top - wr.top + wrap.scrollTop - 28) + 'px';
   toolbar.style.display = 'flex';
 }
 
@@ -44821,8 +44827,9 @@ function _sdRepositionRowToolbar(ref) {
   // Floats just above the row's number cell (same "overlap the top edge"
   // pattern the column toolbar uses above a column header) — there's no
   // room to the left of a narrow "#" column for a toolbar to sit beside it.
-  toolbar.style.left = numTd.offsetLeft + 'px';
-  toolbar.style.top  = Math.max(0, numTd.offsetTop - 100) + 'px';
+  var _wr = wrap.getBoundingClientRect(), _nr = numTd.getBoundingClientRect();
+  toolbar.style.left = Math.max(0, _nr.left - _wr.left + wrap.scrollLeft) + 'px';
+  toolbar.style.top  = Math.max(0, _nr.top - _wr.top + wrap.scrollTop - 100) + 'px';
   toolbar.style.display = 'flex';
 }
 
