@@ -13,7 +13,7 @@
     btn.type = 'button'; btn.id = 'sel-wp-ref-btn'; btn.className = sel.className;
     btn.setAttribute('aria-label', sel.getAttribute('aria-label') || 'Select workpaper reference');
     btn.setAttribute('aria-haspopup', 'listbox'); btn.setAttribute('aria-expanded', 'false');
-    btn.style.cssText = 'text-align:left;cursor:pointer;display:inline-flex;align-items:center;justify-content:space-between;gap:8px;min-width:' + Math.max(sel.offsetWidth, 110) + 'px';
+    btn.style.cssText = 'text-align:left;cursor:pointer;display:inline-flex;align-items:center;justify-content:space-between;gap:8px;white-space:nowrap;min-width:' + Math.max(sel.offsetWidth, 110) + 'px';
     var txt = document.createElement('span'), caret = document.createElement('span');
     caret.textContent = '▾'; caret.style.opacity = '.6'; caret.setAttribute('aria-hidden', 'true');
     btn.appendChild(txt); btn.appendChild(caret);
@@ -53,14 +53,27 @@
     function open() {
       if (panel || sel.disabled) return;
       var el = document.createElement('div'); el.setAttribute('role', 'listbox');
-      el.style.cssText = 'position:fixed;z-index:9600;background:var(--bg-primary,#fff);color:var(--text-primary,#1a2433);border:1px solid var(--border-medium,#b9c1ce);border-radius:8px;box-shadow:0 8px 24px rgba(0,0,0,.22);padding:6px;font-size:13px;min-width:460px;max-width:min(760px,94vw)';
+      el.style.cssText = 'position:fixed;z-index:9600;background:var(--bg-primary,#fff);color:var(--text-primary,#1a2433);border:1px solid var(--border-medium,#b9c1ce);border-radius:8px;box-shadow:0 8px 24px rgba(0,0,0,.22);padding:6px;font-size:13px;min-width:460px;max-width:96vw;box-sizing:border-box';
       var q = document.createElement('input'); q.type = 'text'; q.placeholder = 'Search workpapers'; q.setAttribute('aria-label', 'Search workpapers');
       q.style.cssText = 'width:100%;box-sizing:border-box;padding:6px 8px;border:1px solid var(--border-light,#d9dee7);border-radius:6px;margin-bottom:6px;font:inherit;background:var(--bg-primary,#fff);color:inherit';
       var head = document.createElement('div'), list = document.createElement('div');
-      var grid = 'display:grid;grid-template-columns:110px minmax(160px,1fr) 120px;gap:12px;align-items:baseline;padding:5px 8px';
-      head.style.cssText = grid + ';font-size:11px;text-transform:uppercase;letter-spacing:.04em;color:var(--text-tertiary,#777);border-bottom:1px solid var(--border-light,#e1e5ec)';
+      var grid = 'display:grid;grid-template-columns:110px 160px 120px;gap:12px;align-items:baseline;padding:5px 8px';
+      head.style.cssText = grid + ';white-space:nowrap;font-size:11px;text-transform:uppercase;letter-spacing:.04em;color:var(--text-tertiary,#777);border-bottom:1px solid var(--border-light,#e1e5ec)';
       ['Workpaper', 'Title', 'Status'].forEach(function (t) { var s = document.createElement('span'); s.textContent = t; head.appendChild(s); });
       list.style.cssText = 'max-height:min(340px,55vh);overflow:auto';
+      // Every column stays on one line: after the rows are built, each column is sized to its widest entry.
+      function fit() {
+        var rowEls = Array.prototype.filter.call(list.children, function (c) { return c.getAttribute('role') === 'option' && c.children.length === 3; });
+        if (!rowEls.length) { head.style.gridTemplateColumns = '110px 160px 120px'; return; }
+        var all = [head].concat(rowEls), tpl = 'max-content max-content max-content';
+        all.forEach(function (r) { r.style.gridTemplateColumns = tpl; r.style.width = 'max-content'; });
+        var w = [0, 0, 0];
+        all.forEach(function (r) { for (var i = 0; i < 3; i++) w[i] = Math.max(w[i], Math.ceil(r.children[i].getBoundingClientRect().width)); });
+        var px = w.map(function (x) { return x + 'px'; }).join(' ');
+        all.forEach(function (r) { r.style.gridTemplateColumns = px; r.style.width = ''; });
+        var inner = w[0] + w[1] + w[2] + 24 + 16 + 14;
+        el.style.width = Math.max(460, inner) + 'px';
+      }
       el.appendChild(q); el.appendChild(head); el.appendChild(list); document.body.appendChild(el);
       var rows = [], cur = -1;
       function paint() { rows.forEach(function (r, i) { r.el.style.background = i === cur ? 'var(--bg-secondary,#eef2f8)' : (r.value === selectedRef() ? 'var(--bg-secondary,#f3f6fa)' : ''); }); }
@@ -72,7 +85,7 @@
           if (ql && !v) return;
           var r = document.createElement('div'); r.setAttribute('role', 'option'); r.style.cssText = grid + ';cursor:pointer;border-radius:5px' + (v === selectedRef() ? ';font-weight:600' : '');
           var a = document.createElement('span'), b = document.createElement('span'), c = document.createElement('span');
-          a.textContent = v || o.textContent; b.textContent = info.title; c.textContent = info.status; b.style.cssText = 'overflow:hidden;text-overflow:ellipsis;white-space:nowrap'; b.title = info.title; c.style.cssText = 'color:var(--text-secondary,#555);white-space:nowrap';
+          a.textContent = v || o.textContent; b.textContent = info.title; c.textContent = info.status; b.style.cssText = 'white-space:nowrap'; a.style.whiteSpace = 'nowrap'; b.title = info.title; c.style.cssText = 'color:var(--text-secondary,#555);white-space:nowrap';
           if (!v) { a.style.color = 'var(--text-secondary,#555)'; r.style.gridTemplateColumns = '1fr'; }
           r.appendChild(a); if (v) { r.appendChild(b); r.appendChild(c); }
           r.addEventListener('mousedown', function (e) { e.preventDefault(); choose(v); });
@@ -80,7 +93,7 @@
           var entry = { el: r, value: v }; rows.push(entry); list.appendChild(r);
         });
         if (!rows.length) { var n = document.createElement('div'); n.textContent = 'No matching workpapers.'; n.style.cssText = 'padding:8px;color:var(--text-secondary,#555)'; list.appendChild(n); }
-        if (cur >= rows.length) cur = rows.length - 1; paint();
+        if (cur >= rows.length) cur = rows.length - 1; paint(); fit();
       }
       panel = { el: el, redraw: redraw, move: function (d) { if (!rows.length) return; cur = Math.max(0, Math.min(rows.length - 1, cur + d)); paint(); rows[cur].el.scrollIntoView({ block: 'nearest' }); }, pick: function () { if (cur >= 0 && rows[cur]) choose(rows[cur].value); } };
       q.addEventListener('input', function () { cur = rows.length ? 0 : -1; redraw(); if (rows.length) cur = 0; paint(); });
