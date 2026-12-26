@@ -344,6 +344,8 @@
   #sd-table tbody tr:hover { background: inherit; }
   #sd-table tbody td { padding: 0; overflow: visible; text-overflow: clip; white-space: normal; font-size: inherit; color: inherit; }
   #sd-table .sd-cell-input { cursor: text; }
+  /* Whatever the last column is (user, Extracted or Located), its right edge gets the same full-strength grid line as the other columns. The inline 0.5px border can render faint or vanish at the table edge, so the last column's is set here. */
+  #sd-table tr > :last-child { border-right: 1px solid var(--border-light) !important; box-shadow: none; }
 
   /* PILLS & TAGS */
   .pill { display: inline-flex; align-items: center; gap: 4px; font-size: 11px; font-weight: 500; padding: 3px 8px; border-radius: 99px; }
@@ -908,7 +910,7 @@
   .fs-account-tag i { font-size: 12px; }
   .entity-tag i, .entity-tag-app i, .entity-tag-biomed i { font-size: 12px; }
   .sd-help-q{display:inline-flex;align-items:center;justify-content:center;width:18px;height:18px;border-radius:50%;border:1px solid #94a3b8;color:#475569;font-size:11px;font-weight:700;cursor:pointer;flex-shrink:0;align-self:center;user-select:none;background:#fff}
-  .sd-help-q:hover,.sd-help-q:focus{background:#ea580c;border-color:#ea580c;color:#fff;outline:none}
+  .sd-help-q:hover,.sd-help-q:focus{background:#e2e8f0;border-color:#475569;color:#1e293b;outline:none}
 </style>
 <style>
     /* Subtle, real, gray background, no border/outline at all, per
@@ -3280,7 +3282,7 @@
                 Remove all Extracted columns
               </button>
               <button class="btn-s" id="sd-clear-validation-btn" onclick="clearSampleValidation()" title="Remove the Located column and every red x added by Locate Sample Data in Sample Files — does not affect your own sample data" disabled style="font-size:10px;padding:2px 8px;white-space:nowrap;opacity:0.4;cursor:not-allowed">
-                Clear location marks
+                Clear Located marks
               </button>
               <button class="btn-s" onclick="exportSampleDataXLSX()" style="font-size:10px;padding:2px 8px;white-space:nowrap">
                 <svg xmlns="http://www.w3.org/2000/svg" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
@@ -3323,7 +3325,7 @@
                   <svg xmlns="http://www.w3.org/2000/svg" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>
                 </button>
                 <button id="sd-col-toolbar-delete" class="icon-btn" title="Remove column" style="width:22px;height:22px" onclick="event.stopPropagation();_sdToolbarDeleteColumn()">
-                  <svg xmlns="http://www.w3.org/2000/svg" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
+                  <svg xmlns="http://www.w3.org/2000/svg" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/><path d="M10 11v6"/><path d="M14 11v6"/><path d="M9 6V4a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2"/></svg>
                 </button>
                 <!-- Real, new, per direct request — resets an existing
                      column's own explicitly-saved width back to the
@@ -3360,13 +3362,12 @@
               <span style="color:#16a34a;font-weight:700">✓</span> Sample data (all fields) was found in one or more of the attached Sample Files.
               &nbsp;&nbsp;<span style="color:#dc2626;font-weight:700;font-size:14px">×</span> This value could not be located in the sample files.
             </div>
-            <div id="sd-grid-note" style="padding:6px 12px;border-top:0.5px solid var(--border-light);font-size:11px;color:var(--text-tertiary);line-height:1.5">Note:&nbsp; Double click or select +&lt;enter&gt; on a row or column header to add, move, or delete the row/column.</div>
+            <div id="sd-grid-note" style="padding:6px 12px;border-top:0.5px solid var(--border-light);font-size:11px;color:var(--text-tertiary);line-height:1.5">Note:&nbsp; Double click or select +&lt;enter&gt; on a row or column header to add, move, or delete the row/column.&nbsp; Select one or more rows via checkbox to delete multiple rows at once.</div>
             <div style="display:flex;align-items:flex-start;gap:14px;padding:10px 12px;border-top:0.5px solid var(--border-light);background:var(--bg-secondary)">
               <button class="btn-s" style="font-size:12px;padding:7px 14px;gap:6px;background:#ea580c;color:#fff;border-color:#ea580c;flex-shrink:0;white-space:nowrap" onclick="validateSampleDataAgainstFiles()" id="sd-validate-btn" title="Looks for every row of the Sample Data grid above in the attached sample files. A row whose values are all found gets a checkmark and the name of each file where it was found (click a name to open the file); a value that could not be found gets a red x.">
                 <i class="ti ti-circle-check"></i>Locate Sample Data in Sample Files
               </button>
               <span class="sd-help-q" role="button" tabindex="0" aria-label="Explain what this button does" onmouseenter="_sdHelpHover(this,'validate')" onmouseleave="_sdHelpLeave()" onclick="_sdHelpClick(this,'validate',event)" onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();_sdHelpClick(this,'validate',event)}">?</span>
-              <span style="font-size:11px;color:var(--text-tertiary);line-height:1.5;padding-top:2px">Looks for each value you entered in the grid in the attached sample files. Rows fully found get a checkmark and the name of the file(s) where they were found; values not found get a red x. Records in the files that only partly match, or match no row, can be added as new rows.</span>
             </div>
             <div style="padding:10px 12px;border-top:0.5px solid var(--border-light);display:flex;align-items:center;gap:10px">
               <span id="sd-empty-hint" style="font-size:11px;color:var(--text-tertiary);font-style:italic;display:none">Click "Add column" to start building your sample data grid.</span>
@@ -3401,24 +3402,11 @@
             <div id="extdata-rows"></div>
           </div>
           <div style="padding:14px 16px;border-top:0.5px solid var(--border-light);background:var(--bg-secondary)">
-            <label style="display:flex;align-items:flex-start;gap:8px;cursor:pointer;margin-bottom:12px" id="extdata-append-label">
-              <input type="checkbox" id="extdata-append-checkbox" style="margin-top:2px;accent-color:var(--wf-navy);cursor:pointer" onchange="toggleExtDataAppendMode(this)">
-              <span style="font-size:12px;color:var(--text-secondary);line-height:1.5">
-                <strong>Add extracted data to the Sample Data grid above</strong> — matches found records against your existing sample data rows and appends the results as new, system-added columns.
-                Requires at least one row of data already entered in the grid above. If left unchecked, extraction runs independently below and has no effect on the grid above, even if it already has data.
-              </span>
-            </label>
-            <div id="extdata-append-error" style="display:none;font-size:11px;color:#dc2626;background:#fef2f2;border:0.5px solid #fecaca;border-radius:6px;padding:6px 10px;margin-bottom:12px">
-              This option is only available once you've entered sample data in the grid above.
-            </div>
             <div style="display:flex;align-items:flex-start;gap:14px">
               <button class="btn-s" style="font-size:12px;padding:7px 14px;gap:6px;background:#ea580c;color:#fff;border-color:#ea580c;flex-shrink:0;white-space:nowrap" onclick="readSampleFilesIntoGrid()" id="sd-readfiles-btn" title="For each field listed above, the application will search all attached sample files and attempt to populate the data.">
                 <i class="ti ti-sparkles"></i>Extract New Sample Data from Sample Files
               </button>
               <span class="sd-help-q" role="button" tabindex="0" aria-label="Explain what this button does" onmouseenter="_sdHelpHover(this,'extract')" onmouseleave="_sdHelpLeave()" onclick="_sdHelpClick(this,'extract',event)" onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();_sdHelpClick(this,'extract',event)}">?</span>
-              <button class="btn-s" style="font-size:12px;padding:7px 14px;gap:6px;flex-shrink:0;white-space:nowrap" onclick="_openMockExtractionResults()" id="sd-mockextract-btn" title="Free, instant preview of the column shape a real extraction would produce — synthetic example values only, no sample files are read and nothing is saved.">
-                <i class="ti ti-flask"></i>Mock Extraction Results
-              </button>
             </div>
           </div>
           </div>
@@ -6229,16 +6217,28 @@ Testwork Grid" to build a blank grid and record each result yourself.
        (renderExtractedDataResults keeps both in sync) until this modal is
        confirmed working, at which point the inline copy is slated for
        removal. -->
-  <div id="extract-results-overlay" class="notes-window" style="display:none;width:640px;height:420px;top:110px;left:calc(50% - 320px)">
+  <div id="extract-results-overlay" class="notes-window" style="display:none;width:880px;max-width:96vw;height:560px;top:90px;left:calc(50% - 440px)">
     <div id="extract-results-hdr" class="notes-window-hdr">
       <div style="display:flex;align-items:center;gap:8px;min-width:0;overflow:hidden">
         <i class="ti ti-table" style="font-size:15px"></i>
         <span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">Extraction Results</span>
       </div>
-      <button onclick="_closeExtractResultsModal()" title="Close" style="background:rgba(255,255,255,0.15);border:none;cursor:pointer;color:#fff;width:22px;height:22px;border-radius:3px;display:flex;align-items:center;justify-content:center;font-size:13px;line-height:1;flex-shrink:0" onmouseover="this.style.background='#c42b1c'" onmouseout="this.style.background='rgba(255,255,255,0.15)'">✕</button>
+      <button onclick="_cancelExtractResults()" title="Cancel" style="background:rgba(255,255,255,0.15);border:none;cursor:pointer;color:#fff;width:22px;height:22px;border-radius:3px;display:flex;align-items:center;justify-content:center;font-size:13px;line-height:1;flex-shrink:0" onmouseover="this.style.background='#c42b1c'" onmouseout="this.style.background='rgba(255,255,255,0.15)'">✕</button>
+    </div>
+    <div style="padding:10px 14px;border-bottom:0.5px solid var(--border-light);flex-shrink:0">
+      <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap">
+        <button class="btn-s" id="extract-modal-cancel-btn" onclick="_cancelExtractResults()" style="font-size:12px;padding:6px 14px">Cancel</button>
+        <button class="btn-s" id="extract-modal-add-btn" onclick="_sdApplyPendingExtract()" style="font-size:12px;padding:6px 14px;background:#ea580c;color:#fff;border-color:#ea580c" title="Add the extracted results to the Sample Data grid">Add Extracted Results</button>
+        <div id="extract-modal-legend" style="display:none;align-items:center;gap:14px;flex-wrap:wrap;font-size:11px;color:var(--text-secondary);margin-left:6px">
+          <span style="display:inline-flex;align-items:center;gap:5px"><span style="display:inline-block;width:14px;height:14px;border:0.5px solid var(--border-medium,#b9c1ce);background:#fff"></span>Matches the value already in the grid</span>
+          <span style="display:inline-flex;align-items:center;gap:5px"><span style="display:inline-block;width:14px;height:14px;border:0.5px solid #86efac;background:#dcfce7"></span>New: not yet in the grid</span>
+          <span style="display:inline-flex;align-items:center;gap:5px"><span style="display:inline-block;width:14px;height:14px;border:0.5px solid #fdba74;background:#fed7aa"></span>Conflicts with the value already in the grid (replaced when added)</span>
+        </div>
+      </div>
+      <div id="extract-modal-note" style="display:none;margin-top:8px;font-size:11px;color:var(--text-secondary);line-height:1.5"></div>
     </div>
     <div style="flex:1;overflow:auto;padding:14px;min-height:0">
-      <table style="width:100%;border-collapse:collapse;font-size:12px">
+      <table id="extract-modal-table" style="width:auto;min-width:100%;border-collapse:collapse;font-size:12px">
         <thead><tr id="extract-modal-results-hdr" style="background:var(--bg-secondary)"></tr></thead>
         <tbody id="extract-modal-results-body"></tbody>
       </table>
@@ -6252,8 +6252,6 @@ Testwork Grid" to build a blank grid and record each result yourself.
         <svg xmlns="http://www.w3.org/2000/svg" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/><path d="M10 11v6"/><path d="M14 11v6"/><path d="M9 6V4a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2"/></svg>
         Clear extraction results
       </button>
-      <div style="flex:1"></div>
-      <button class="btn-p" onclick="_closeExtractResultsModal()">Close</button>
     </div>
   </div>
 </div><!-- /app -->
@@ -45213,34 +45211,18 @@ async function readSampleFilesIntoGrid(ref) {
     return;
   }
 
-  var appendCheckbox = document.getElementById('extdata-append-checkbox');
-  var appendMode = !!(appendCheckbox && appendCheckbox.checked);
-
-  // Re-validate NOW, not just at the moment the checkbox was originally
-  // checked — the grid can be cleared or emptied afterward (e.g. via
-  // "Clear Sample Data," deleting rows individually, or removing extracted
-  // columns) while the checkbox itself stays checked, since nothing
-  // currently un-checks it automatically. Running Mode A against an
-  // empty grid isn't an error exactly — every record correctly comes back
-  // unmatched, since there's genuinely nothing to correlate against — but
-  // it looks exactly like a mysterious failure: results populate, no
-  // columns ever appear, no explanation. Catching it here and falling back
-  // to Mode B (with a clear explanation) is far more useful than letting
-  // that confusing-but-technically-correct outcome happen silently.
-  if (appendMode) {
-    var gridForValidation = _daSampleDataFor(ref);
-    var stillHasRealData = (gridForValidation.rows || []).some(function(row){
-      return row.cells && Object.keys(row.cells).some(function(colId){
-        var v = row.cells[colId];
+  // Matching is on whenever the grid has data the user entered; nothing is written to the grid
+  // until the user clicks "Add Extracted Results" in the Extraction Results window.
+  var appendMode = (function(){
+    var g = _daSampleDataFor(ref);
+    return (g.rows || []).some(function(row){
+      return (g.columns || []).some(function(col){
+        if (col.systemAdded || _sdIsValCol(col)) return false;
+        var v = row.cells && row.cells[col.id];
         return v !== undefined && v !== null && String(v).trim() !== '';
       });
     });
-    if (!stillHasRealData) {
-      appendMode = false;
-      if (appendCheckbox) appendCheckbox.checked = false;
-      alert('The Sample Data grid above no longer has any data to match against, so "Add extracted data to the Sample Data grid above" has been unchecked. Extraction will run independently instead — add sample data to the grid first if you want results appended there.');
-    }
-  }
+  })();
 
   // Built only in Mode A — Mode B's contract is "zero interaction with the
   // grid above, even if it already has data," so it must never even SEE the
@@ -45395,9 +45377,10 @@ async function readSampleFilesIntoGrid(ref) {
     var dedupNote = duplicatesRemoved > 0 ? (' (' + duplicatesRemoved + ' exact duplicate' + (duplicatesRemoved!==1?'s':'') + ' removed.)') : '';
 
     if (!appendMode) {
-      // Mode B: independent. Nothing further to do — the grid above was
-      // never touched, even though it may already have data.
-      alert('Extracted ' + allRecords.length + ' record' + (allRecords.length!==1?'s':'') + ' from ' + readableFiles.length + ' file(s).' + dedupNote + failureNote);
+      // The grid has no entered data to match against: show the records only. Nothing can be added.
+      _sdPendingExtract[ref] = { independent: true, note: 'Extracted ' + allRecords.length + ' record' + (allRecords.length!==1?'s':'') + ' from ' + readableFiles.length + ' file(s).' + dedupNote +
+        ' The Sample Data grid has no entered data to match these records against, so they cannot be added to it. Enter sample data in the grid and run Extract again.' + _sdReadNotesText(readableFiles) + failureNote };
+      renderExtractedDataResults(ref);
       return;
     }
 
@@ -45479,60 +45462,25 @@ async function readSampleFilesIntoGrid(ref) {
     var unmatchedCount = unmatchedRecords.length;
     var matchedCount = singleMatches.length;
 
-    if (matchedCount > 0) {
-      pushUndo(ref);
-      // Create one new, system-added column per field NOW that we know at
-      // least one record actually matched (reusing an existing system-added
-      // column of the same title if this isn't the first run, rather than
-      // piling up duplicates on repeated extraction runs).
-      var fieldColIds = {};
-      fields.forEach(function(f){
-        var existing = gridData.columns.find(function(c){ return _sdIsExtractedCol(c) && c.title === f.title; });
-        if (existing) { fieldColIds[f.title] = existing.id; return; }
-        var newCol = { id: 'ext_' + Date.now() + '_' + Math.floor(Math.random()*10000), title: f.title, width: SD_DEFAULT_COL_WIDTH, systemAdded: true };
-        gridData.columns.push(newCol);
-        fieldColIds[f.title] = newCol.id;
-        gridData.rows.forEach(function(row){ if (!row.cells) row.cells = {}; if (row.cells[newCol.id] === undefined) row.cells[newCol.id] = ''; });
-      });
-
-      singleMatches.forEach(function(m){
-        var row = gridData.rows[m.rowIndex];
-        if (!row.cells) row.cells = {};
-        fields.forEach(function(f){
-          if (m.record.values && m.record.values[f.title] !== undefined) {
-            row.cells[fieldColIds[f.title]] = _sdValueOrNotFound(m.record.values[f.title]);
-          }
-        });
-      });
-
-      renderSampleDataGrid(ref);
-      saveSampleDataGrid(ref);
-    }
-
-    var msg = 'Extracted ' + allRecords.length + ' record' + (allRecords.length!==1?'s':'') + ' from ' + readableFiles.length + ' file(s). ';
-    if (matchedCount > 0) {
-      msg += matchedCount + ' matched an existing row and ' + (matchedCount!==1?'were':'was') + ' added to the grid above.';
-    } else {
-      msg += 'None matched an existing row in the grid above, so nothing was added there.';
-    }
     var extraRowCount = multiMatches.reduce(function(sum, m){ return sum + (m.rowIndexes.length - 1); }, 0);
+    var note = 'Extracted ' + allRecords.length + ' record' + (allRecords.length!==1?'s':'') + ' from ' + readableFiles.length + ' file(s). ';
+    note += matchedCount > 0
+      ? matchedCount + ' matched a row in the grid and ' + (matchedCount!==1?'are':'is') + ' previewed below.'
+      : 'None matched a row in the grid, so there is nothing to add.';
     if (extraRowCount > 0) {
-      msg += ' Based on the extracted fields, ' + extraRowCount + ' additional record' + (extraRowCount!==1?'s':'') + ' may split existing sample rows — you\'ll be asked next whether to add ' +
+      note += ' ' + extraRowCount + ' additional record' + (extraRowCount!==1?'s':'') + ' relate to existing sample rows and can be added as new rows; after you click Add Extracted Results you will be asked whether to add ' +
         (extraRowCount!==1?'them':'it') + ' as ' + (extraRowCount!==1?'new rows':'a new row') + '.';
     }
     if (unmatchedCount > 0) {
-      msg += ' ' + unmatchedCount + ' record' + (unmatchedCount!==1?'s':'') + ' in the files matched no sample row and ' + (unmatchedCount!==1?'were':'was') +
-        ' not offered here — use "Locate Sample Data in Sample Files" to review ' + (unmatchedCount!==1?'them':'it') + '.';
+      note += ' ' + unmatchedCount + ' record' + (unmatchedCount!==1?'s':'') + ' in the files matched no sample row and ' + (unmatchedCount!==1?'are':'is') +
+        ' not offered here; use "Locate Sample Data in Sample Files" to review ' + (unmatchedCount!==1?'them':'it') + '.';
     }
-    alert(msg + dedupNote + _sdReadNotesText(readableFiles) + failureNote);
-
-    // One combined prompt for everything that would result in a new row —
-    // both records that matched more rows than the one already filled in,
-    // and records that matched no row at all — rather than two separate
-    // modals shown one after another. See _sdShowAddRecordsPrompt.
-    if (extraRowCount > 0) {
-      _sdShowAddRecordsPrompt(ref, multiMatches, unmatchedRecords, fields, gridData);
-    }
+    _sdPendingExtract[ref] = {
+      ref: ref, fields: fields, singleMatches: singleMatches, multiMatches: multiMatches, unmatchedRecords: unmatchedRecords,
+      rowCount: gridData.rows.length,
+      note: note + dedupNote + _sdReadNotesText(readableFiles) + failureNote
+    };
+    renderExtractedDataResults(ref);
   } finally {
     _sdExtractionInProgress[ref] = false;
     if (readfilesBtn) { readfilesBtn.disabled = false; readfilesBtn.style.opacity = ''; readfilesBtn.style.cursor = ''; }
@@ -46243,7 +46191,7 @@ async function clearSampleValidation(ref) {
   var data = _daSampleDataFor(ref);
   var vc = _sdFindValCol(data);
   if (!vc) return;
-  var confirmed = await _sdShowGenericConfirm('Clear location marks',
+  var confirmed = await _sdShowGenericConfirm('Clear Located marks',
     'Remove the "' + SD_VAL_COL_TITLE + '" column and every red × from this grid? Your own sample data is not affected.', 'Clear');
   if (!confirmed) return;
   pushUndo(ref);
@@ -46641,10 +46589,19 @@ async function validateSampleDataAgainstFiles(ref) {
 // explanation" inside it swaps that for the check-by-check table. A click
 // outside closes it; a click on the ? again unpins it.
 var SD_HELP_SUMMARY = {
-  head: ['Button', 'Question it answers', 'Needs grid data?', 'File types it reads', 'Conversion step', 'Changes your existing grid data?', 'Adds new rows (with your approval) for', 'Main output'],
+  plainHead: true,
+  head: ['Button', 'Purpose', 'Modifies the Sample Data Grid?', 'Other'],
   rows: [
-    { key: 'validate', cells: ['Locate Sample Data in Sample Files', 'Where in the sample files is what I entered?', 'Yes. It stops if the grid has no data.', 'PDF, images, Word, Excel, CSV and text', 'Word, Excel, CSV, text and images are converted to PDF when attached. Anything still not a PDF is read as text (Word, Excel, text) or as a resized image when the button runs.', 'No. It only adds the "Located in sample files" column and the red ×.', 'Partial-match records and records matching no sample row (then asks whether to extract the Extracted columns for the added rows)', '✓ with source file name(s) / × marks, plus the add-records modal'] },
-    { key: 'extract', cells: ['Extract New Sample Data from Sample Files', 'What additional data do the files hold for my existing samples?', 'Only when "Add extracted data to the Sample Data grid" is checked. With an empty grid it unchecks that box and runs on its own.', 'PDF, images, Word, Excel, CSV and text', 'Same as Locate Sample Data in Sample Files', 'No existing cell is overwritten. It fills new extracted columns.', 'Records that may split an existing row (for example an original contract and its amendment)', 'New "Extracted" columns, plus the split modal'] }
+    { key: 'validate', cells: [
+      'Locate Sample Data in Sample Files',
+      'Validate the sample files contain all of the data in the Sample Data Grid.  Useful to ensure all of the necessary Sample Files have been obtained prior to performing attribute testing and validate all of the sample data information.',
+      'Adds notes to the "Located in sample files" column and the red \u00d7.  These notes can be cleared by selecting the Clear Located marks button.',
+      'If the system identifies any potential new sample data, the user is presented with the option to add the new row(s).'] },
+    { key: 'extract', cells: [
+      'Extract New Sample Data from Sample Files',
+      'User can extract new information from the Sample Files which may be helpful and add to the Sample Data Grid.',
+      'Provides the user with a view of any new information identified from the Sample Files for the user to review.  User has an opportunity to review the data and an election to add the data to the Sample Data Grid (Add Extracted Results).\n\nAny new fields added to the Sample Data Grid are marked as "Extracted" in the column header.',
+      'The user must describe new information (new fields) for the system to search the Sample Files.  An agent inspects each sample file looking for this information.'] }
   ]
 };
 var SD_HELP_FULL = {
@@ -46654,34 +46611,46 @@ var SD_HELP_FULL = {
     ['', 'Attached files are readable in this session', '✓', '✓'],
     ['', 'File is supported and not empty, corrupt, password-protected or too large (PDF 32 MB)', '✓', '✓'],
     ['', 'Blocks a second run while one is in progress', '✓', '✓'],
-    ['', 'Grid has at least one populated value', '✓ (stops the run)', 'Only with the add-to-grid box checked (otherwise it runs independently)'],
+    ['', 'Grid has at least one populated value', '✓ (stops the run)', 'No (with an empty grid it runs, but results cannot be added to the grid)'],
     ['', 'Extract fields are defined (the field explanation)', 'n/a', '✓'],
     ['Preparing each file', 'PDF: sent as is. Image: sent as is, or redrawn and shrunk if over the size limits.', '✓', '✓'],
     ['', 'Word or Excel that was not converted to PDF on attach: read as extracted text (tables as tab-separated rows, one CSV section per sheet). Text files read as text.', '✓', '✓'],
-    ['', 'One unreadable file does not stop the run; it is listed in the alert with the reason', '✓', '✓'],
+    ['', 'One unreadable file does not stop the run; it is listed with the reason (Locate: in the alert; Extract: in the note at the top of the Extraction Results window)', '✓', '✓'],
     ['Reading each file', 'Finds every distinct sample record (bundles are split; cover letters are skipped)', '✓', '✓'],
     ['', 'Reads the grid\u2019s columns from each record', '✓', 'n/a'],
     ['', 'Locates each extract field in each record', 'n/a', '✓'],
     ['', 'Removes exact duplicate records within one file', '✓', '✓'],
-    ['Matching to the grid', 'Compares each record to each grid row, tolerating formatting and judging by value, not label', '✓', '✓ (add-to-grid box only)'],
-    ['', 'Ignores blank grid cells when matching', '✓', '✓ (add-to-grid box only)'],
+    ['Matching to the grid', 'Compares each record to each grid row, tolerating formatting and judging by value, not label', '✓', '✓ (when the grid has data)'],
+    ['', 'Ignores blank grid cells when matching (Extract compares only the cells you entered, not Extracted or Located columns)', '✓', '✓ (when the grid has data)'],
     ['', 'Flags a row as complete only if one record agrees on every populated value', '✓', 'n/a'],
     ['', 'Identifies the best partial match (matching, differing and not-found values)', '✓', 'n/a'],
     ['Writing to the grid', '✓ in the "Located in sample files" column, with the name of each file where the row was found (click to open)', '✓', 'n/a'],
-    ['', 'Red × on each value not located', '✓', 'n/a'],
-    ['', 'Fills the new extracted columns ("Not Found" if blank)', 'n/a', '✓'],
-    ['', 'Adds or reuses the orange "Extracted" columns', 'n/a', '✓'],
-    ['', 'Saves the result with the grid', '✓', '✓'],
+    ['', 'Red \u00d7 on each value not located', '✓', 'n/a'],
+    ['', 'Previews the Extracted columns in the Extraction Results window: new values green, values that conflict with the grid orange, identical values unshaded', 'n/a', '✓'],
+    ['', 'Writes nothing to the grid until you click Add Extracted Results (Cancel discards the preview)', 'n/a', '✓'],
+    ['', 'On Add Extracted Results: fills the Extracted columns ("Not Found" if blank) and replaces earlier extracted values that differ', 'n/a', '✓'],
+    ['', 'Adds or reuses the orange "Extracted" columns', 'n/a', '✓ (on Add Extracted Results)'],
+    ['', 'Saves the result with the grid', '✓', '✓ (on Add Extracted Results)'],
     ['Records offered for adding', 'Partial-match records', '✓', 'n/a'],
-    ['', 'Records matching no grid row', '✓', 'n/a (counted in the alert only)'],
-    ['', 'Records that may split an existing row', 'n/a', '✓'],
+    ['', 'Records matching no grid row', '✓', 'n/a (counted in the Extraction Results note only)'],
+    ['', 'Additional records for an existing sample row (for example an original contract and a later amendment)', 'n/a', '✓ (asked after Add Extracted Results)'],
     ['', 'First 20 shown, select all, download all as Excel', '✓', '✓'],
-    ['After', 'Alert reports which files were read as converted text and which images were shrunk', '✓', '✓'],
+    ['', 'If the grid has Extracted columns, asks whether to extract their data for the rows just added', '✓', 'n/a'],
+    ['After', 'Reports which files were read as converted text and which images were shrunk (Locate: in the alert; Extract: in the Extraction Results note)', '✓', '✓'],
     ['', 'Editing a cell removes its × (or the row\u2019s ✓ and file names)', '✓', 'n/a'],
-    ['', '"Clear location marks" button', '✓', 'n/a']
+    ['', '"Clear Located marks" button', '✓', 'n/a']
   ]
 };
-var _sdHelp = { pinned: false, view: 'summary', key: null, anchor: null, hideTimer: null };
+// Layer 1 (shown on hover / click of the "?"): a short explanation of the one button.
+// Layer 2 ("Expanded Explanation"): the "What each button does" table.
+// Layer 3 ("Full explanation" inside layer 2): the check-by-check table.
+var SD_HELP_SHORT = {
+  validate: { title: 'Locate Sample Data in Sample Files',
+    text: 'The Locate Sample Data in Sample Files button searches the attached Sample Files for each row of data in the Sample Data Grid. A new column \u201cLocated\u201d is added at the end of the grid, and the system adds a checkmark and the name of the file(s) where the sample data was located; values not found get a red x in the appropriate cell(s). If the system identifies any potential new sample data, the user is presented with the option to add the new row(s).' },
+  extract: { title: 'Extract New Sample Data from Sample Files',
+    text: 'The Extract New Sample Data from Sample Files button reads the attached Sample Files for the fields defined in Extracted Data and matches each record found to a row of the Sample Data Grid. The Extraction Results window previews the Extracted columns: new values are shaded green and values that conflict with what the grid already holds are shaded orange. Nothing is added to the grid until you click Add Extracted Results; additional records for an existing row (for example an original contract and a later amendment) can then be added as new rows.' }
+};
+var _sdHelp = { pinned: false, view: 'short', key: null, anchor: null, hideTimer: null };
 
 function _sdHelpEl() {
   var el = document.getElementById('sd-help-pop');
@@ -46697,7 +46666,7 @@ function _sdHelpEl() {
 }
 
 function _sdHelpTable(spec, highlightKey) {
-  var th = 'white-space:normal;padding:6px 8px;text-align:left;background:var(--bg-secondary,#f3f5f8);border-bottom:0.5px solid var(--border-light,#d9dee5);font-weight:700;vertical-align:bottom';
+  var th = 'white-space:normal;padding:6px 8px;text-align:left;background:var(--bg-secondary,#f3f5f8);border-bottom:0.5px solid var(--border-light,#d9dee5);font-weight:' + (spec.plainHead ? '400' : '700') + ';vertical-align:bottom';
   var html = '<table style="width:100%;min-width:0;table-layout:auto;border-collapse:collapse;line-height:1.45;white-space:normal"><thead><tr>' +
     spec.head.map(function(h){ return '<th style="' + th + '">' + escHtml(h) + '</th>'; }).join('') + '</tr></thead><tbody>';
   spec.rows.forEach(function(r){
@@ -46707,7 +46676,7 @@ function _sdHelpTable(spec, highlightKey) {
       cells.map(function(c, i){
         var bold = (r.cells && i === 0) || (!r.cells && i === 0);
         var center = (!r.cells && (i === 2 || i === 3)) || (r.cells && i === 0);
-        return '<td style="white-space:normal;word-break:normal;overflow-wrap:anywhere;padding:6px 8px;vertical-align:top;' + (bold ? 'font-weight:700;' : '') + (center ? 'min-width:150px;' : '') + '">' + escHtml(c) + '</td>';
+        return '<td style="white-space:normal;word-break:normal;overflow-wrap:anywhere;padding:6px 8px;vertical-align:top;' + (bold ? 'font-weight:700;' : '') + (center ? 'min-width:150px;' : '') + '">' + escHtml(c).replace(/\n/g, '<br>') + '</td>';
       }).join('') + '</tr>';
   });
   return html + '</tbody></table>';
@@ -46715,20 +46684,34 @@ function _sdHelpTable(spec, highlightKey) {
 
 function _sdHelpRender() {
   var el = _sdHelpEl();
-  var full = _sdHelp.view === 'full';
-  var title = full ? 'What each button checks (full explanation)' : 'What each button does';
-  var btn = full
-    ? '<button type="button" id="sd-help-toggle" class="btn-s" style="font-size:11px;padding:3px 10px">Back to summary</button>'
-    : '<button type="button" id="sd-help-toggle" class="btn-s" style="font-size:11px;padding:3px 10px;background:#ea580c;color:#fff;border-color:#ea580c">Full explanation</button>';
+  var view = _sdHelp.view;
+  var bs = 'font-size:11px;padding:3px 10px;white-space:nowrap';
+  var hot = bs + ';background:#ea580c;color:#fff;border-color:#ea580c';
+  var sh = SD_HELP_SHORT[_sdHelp.key] || { title: 'What this button does', text: '' };
+  var title, btns, body;
+  if (view === 'short') {
+    title = sh.title;
+    btns = '<button type="button" data-help-go="summary" class="btn-s" style="' + hot + '">Expanded Explanation</button>';
+    body = '<div style="font-size:12px;line-height:1.55">' + escHtml(sh.text) + '</div>' +
+           '<div style="margin-top:8px;font-size:11px;color:var(--text-tertiary,#6b7280)">Click the ? to keep this box open; click outside it to close it.</div>';
+  } else if (view === 'summary') {
+    title = 'What each button does';
+    btns = '<button type="button" data-help-go="short" class="btn-s" style="' + bs + '">Back</button> ' +
+           '<button type="button" data-help-go="full" class="btn-s" style="' + hot + '">Full explanation</button>';
+    body = _sdHelpTable(SD_HELP_SUMMARY, _sdHelp.key) +
+           '<div style="margin-top:8px;font-size:11px;color:var(--text-tertiary,#6b7280)">The row for this button is shaded. Click outside this box to close it.</div>';
+  } else {
+    title = 'What each button checks (full explanation)';
+    btns = '<button type="button" data-help-go="summary" class="btn-s" style="' + bs + '">Back to summary</button>';
+    body = _sdHelpTable(SD_HELP_FULL, null) +
+           '<div style="margin-top:8px;font-size:11px;color:var(--text-tertiary,#6b7280)">\u2713 = the button does this. n/a = not part of that button. Click anywhere outside this box to close it.</div>';
+  }
+  el.style.width = (view === 'short') ? 'min(520px,94vw)' : 'min(980px,94vw)';
   el.innerHTML = '<div style="display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:10px">' +
-      '<div style="font-size:13px;font-weight:700">' + title + '</div>' + btn + '</div>' +
-    (full ? _sdHelpTable(SD_HELP_FULL, null) +
-            '<div style="margin-top:8px;font-size:11px;color:var(--text-tertiary,#6b7280)">✓ = the button does this. n/a = not part of that button. Click anywhere outside this box to close it.</div>'
-          : _sdHelpTable(SD_HELP_SUMMARY, _sdHelp.key) +
-            '<div style="margin-top:8px;font-size:11px;color:var(--text-tertiary,#6b7280)">The row for this button is shaded. Click the ? to keep this box open; click outside it to close it.</div>');
-  document.getElementById('sd-help-toggle').onclick = function(e){
-    e.stopPropagation(); _sdHelp.view = full ? 'summary' : 'full'; _sdHelp.pinned = true; _sdHelpRender(); _sdHelpPosition();
-  };
+      '<div style="font-size:13px;font-weight:700">' + escHtml(title) + '</div><div style="display:flex;gap:6px;flex-shrink:0">' + btns + '</div></div>' + body;
+  Array.prototype.forEach.call(el.querySelectorAll('[data-help-go]'), function(b){
+    b.onclick = function(e){ e.stopPropagation(); _sdHelp.view = b.getAttribute('data-help-go'); _sdHelp.pinned = true; _sdHelpRender(); _sdHelpPosition(); };
+  });
 }
 
 function _sdHelpPosition() {
@@ -46750,14 +46733,14 @@ function _sdHelpPosition() {
 
 function _sdHelpOpen(anchor, key, pin) {
   clearTimeout(_sdHelp.hideTimer);
-  if (_sdHelp.anchor !== anchor || _sdHelpEl().style.display === 'none') _sdHelp.view = 'summary';
+  if (_sdHelp.anchor !== anchor || _sdHelpEl().style.display === 'none') _sdHelp.view = 'short';
   _sdHelp.anchor = anchor; _sdHelp.key = key; if (pin) _sdHelp.pinned = true;
   _sdHelpRender(); _sdHelpPosition();
 }
 function _sdHelpClose() {
   clearTimeout(_sdHelp.hideTimer);
   var el = document.getElementById('sd-help-pop'); if (el) el.style.display = 'none';
-  _sdHelp.pinned = false; _sdHelp.view = 'summary';
+  _sdHelp.pinned = false; _sdHelp.view = 'short';
 }
 function _sdHelpHover(anchor, key) { if (!_sdHelp.pinned) _sdHelpOpen(anchor, key, false); }
 function _sdHelpLeave() { if (!_sdHelp.pinned) { clearTimeout(_sdHelp.hideTimer); _sdHelp.hideTimer = setTimeout(_sdHelpClose, 250); } }
@@ -46776,7 +46759,7 @@ window.addEventListener('resize', function(){ var el = document.getElementById('
 
 // ── Shared add-records modal ─────────────────────────────────────────────────
 // Used by Locate Sample Data (partial and no-match records) and by Extract New (records
-// that may split an existing sample row). At most 20 entries are listed with
+// that belong to an existing sample row and can be added as a new row). At most 20 entries are listed with
 // checkboxes; every entry can be downloaded as an Excel file in the grid's
 // column order, to review and paste into the grid.
 var _sdPendingAddRecords = null;
@@ -46889,7 +46872,7 @@ function _sdDownloadPendingAddRecords() {
   XLSX.writeFile(wb, (p.ref || 'SampleData') + '_AdditionalSampleRecords_' + ts + '_' + hhmm + '.xlsx');
 }
 
-// Extract New's entry into the shared modal: only records that may split an
+// Extract New's entry into the shared modal: only additional records for an
 // existing sample row (several records, or one record, matching a row that is
 // already filled). Records matching no row are not offered here — Locate
 // Sample Data in Sample Files reviews those.
@@ -46912,11 +46895,11 @@ function _sdShowAddRecordsPrompt(ref, multiMatches, unmatchedRecords, fields, gr
   var n = entries.length;
   _sdShowAddRecordsModal({
     ref: ref, mode: 'extract', gridData: gridData, fields: fields,
-    title: 'Existing samples that may split into more than one record',
+    title: 'Additional records for existing samples',
     msg: 'Based on the newly extracted fields, ' + n + ' sample record' + (n!==1?'s':'') + ' in the attached files ' + (n!==1?'are':'is') +
          ' separate from, but belong to, a sample row already in the grid (for example an original contract and a later amendment). Select which to add as new rows — each copies that row\'s data with its own extracted values.',
     sections: [
-      { title: 'Possible Splits of Existing Samples', desc: 'The first record found for each row has already been filled in above.', colLabel: 'Splits sample row', entries: entries }
+      { title: 'Additional Records for Existing Samples', desc: 'The first record found for each row has already been filled in above.', colLabel: 'Belongs to sample row', entries: entries }
     ]
   });
 }
@@ -47440,25 +47423,124 @@ async function saveExtractedDataRecordsToDB(ref) {
 // Renders the extraction-results preview table below the button. Shown for
 // BOTH modes (it's the same underlying store either way) — one column per
 // field title, one row per found record, plus which file it came from.
+var _sdPendingExtract = {}; // ref -> pending (unapplied) extraction preview; see readSampleFilesIntoGrid
+
 function renderExtractedDataResults(ref) {
   const records = wpExtractedDataRecords[ref] || [];
   const modalHdr  = document.getElementById('extract-modal-results-hdr');
   const modalBody = document.getElementById('extract-modal-results-body');
+  const legend = document.getElementById('extract-modal-legend');
+  const noteEl = document.getElementById('extract-modal-note');
+  const addBtn = document.getElementById('extract-modal-add-btn');
   if (!modalHdr || !modalBody) return;
-  // Results live only in the Extraction Results window (opened by Extract Sample Data when a run finishes, or by Mock Extraction
-  // Results afterwards). Always clear it first so no stale rows can be left behind.
+  // Always clear first so no stale rows can be left behind.
   modalHdr.innerHTML = '';
   modalBody.innerHTML = '';
+  if (legend) legend.style.display = 'none';
+  if (noteEl) { noteEl.style.display = 'none'; noteEl.textContent = ''; }
+  const pend = _sdPendingExtract[ref];
+  const canAdd = !!(pend && !pend.independent && pend.singleMatches && pend.singleMatches.length);
+  if (addBtn) { addBtn.disabled = !canAdd; addBtn.style.opacity = canAdd ? '' : '0.45'; addBtn.style.cursor = canAdd ? '' : 'not-allowed'; }
   if (!records.length) { _closeExtractResultsModal(); return; }
+  if (noteEl && pend && pend.note) { noteEl.textContent = pend.note; noteEl.style.display = 'block'; }
 
   const fields = wpExtractedData[ref] || [];
   const titles = fields.map(f => f.title).filter(Boolean);
+
+  if (pend && !pend.independent) {
+    // Preview in the Sample Data grid's own layout: "#", the first column the user entered, then the Extracted columns.
+    const gridData = _daSampleDataFor(ref);
+    const userCol = (gridData.columns || []).find(c => !c.systemAdded && !_sdIsValCol(c));
+    const rowMatch = {};
+    pend.singleMatches.forEach(m => { rowMatch[m.rowIndex] = m.record; });
+    const extCol = t => (gridData.columns || []).find(c => _sdIsExtractedCol(c) && c.title === t);
+    const norm = v => (v === undefined || v === null) ? '' : String(v).trim();
+    const cell = 'padding:6px 8px;border-right:0.5px solid var(--border-light);border-bottom:0.5px solid var(--border-light);vertical-align:top;white-space:normal;overflow-wrap:anywhere;';
+    const hdrCell = 'font-size:10px;font-weight:600;padding:5px 8px;text-align:center;border-right:0.5px solid var(--border-light);border-bottom:0.5px solid var(--border-light);vertical-align:top;';
+    let h = `<th style="${hdrCell}width:34px;min-width:34px">#</th>`;
+    if (userCol) h += `<th style="${hdrCell}min-width:140px">${escHtml(userCol.title || '(untitled column)')}</th>`;
+    h += titles.map(t => `<th style="${hdrCell}min-width:150px;background:#fff7ed" title="Extracted column">${escHtml(t)}</th>`).join('');
+    modalHdr.innerHTML = h;
+    let nNew = 0, nConf = 0, nSame = 0;
+    modalBody.innerHTML = (gridData.rows || []).map((row, i) => {
+      const rec = rowMatch[i];
+      let tds = `<td style="${cell}text-align:center;color:var(--text-tertiary);background:var(--bg-secondary)">${i + 1}</td>`;
+      if (userCol) tds += `<td style="${cell}">${escHtml(norm(row.cells && row.cells[userCol.id]))}</td>`;
+      tds += titles.map(t => {
+        if (!rec || !rec.values || rec.values[t] === undefined) return `<td style="${cell}"></td>`;
+        const nv = String(_sdValueOrNotFound(rec.values[t]));
+        const ec = extCol(t);
+        const ov = ec ? norm(row.cells && row.cells[ec.id]) : '';
+        let bg = '';
+        if (ov === '') { bg = 'background:#dcfce7;color:#000;'; nNew++; }
+        else if (ov === nv.trim()) { nSame++; }
+        else { bg = 'background:#fed7aa;color:#000;'; nConf++; }
+        return `<td style="${cell}${bg}"${bg && ov !== '' ? ' title="Currently in the grid: ' + escAttr(ov) + '"' : ''}>${escHtml(nv)}</td>`;
+      }).join('');
+      return `<tr>${tds}</tr>`;
+    }).join('');
+    if (legend) legend.style.display = 'flex';
+    if (noteEl) {
+      noteEl.textContent = (pend.note ? pend.note + ' ' : '') + 'Values: ' + nNew + ' new, ' + nConf + ' in conflict, ' + nSame + ' unchanged.';
+      noteEl.style.display = 'block';
+    }
+    return;
+  }
+
+  // No grid data to match against: just list the records found.
   const th = t => `<th style="padding:6px 12px;text-align:left;font-size:10px;font-weight:600;color:var(--text-tertiary);border-bottom:0.5px solid var(--border-light)">${t}</th>`;
   modalHdr.innerHTML = th('Source file') + titles.map(t => th(escAttr(t))).join('');
   modalBody.innerHTML = records.map(r => {
     const cells = titles.map(t => `<td style="padding:6px 12px;border-bottom:0.5px solid var(--border-light);color:var(--text-secondary)">${escAttr(r.cells && r.cells[t] !== undefined ? r.cells[t] : '')}</td>`).join('');
     return `<tr><td style="padding:6px 12px;border-bottom:0.5px solid var(--border-light);color:var(--text-tertiary);font-style:italic">${escAttr(r.sourceFile||'')}</td>${cells}</tr>`;
   }).join('');
+}
+
+// Cancel / X on the Extraction Results window: discards the preview. The grid is untouched.
+function _cancelExtractResults() {
+  const ref = getWPRef ? getWPRef() : null;
+  if (ref) delete _sdPendingExtract[ref];
+  _closeExtractResultsModal();
+}
+
+// "Add Extracted Results": writes the previewed values into the Extracted columns of the Sample Data grid
+// (creating the columns if needed). Values that conflict with what the grid already holds are replaced.
+function _sdApplyPendingExtract() {
+  const ref = getWPRef ? getWPRef() : null;
+  const p = ref && _sdPendingExtract[ref];
+  if (!p || p.independent || !p.singleMatches || !p.singleMatches.length) return;
+  const gridData = _daSampleDataFor(ref);
+  if (gridData.rows.length !== p.rowCount) {
+    alert('The Sample Data grid has changed since this extraction ran, so the preview no longer lines up with its rows. Run Extract New Sample Data from Sample Files again.');
+    return;
+  }
+  const fields = p.fields;
+  pushUndo(ref);
+  const fieldColIds = {};
+  fields.forEach(function(f){
+    const existing = gridData.columns.find(function(c){ return _sdIsExtractedCol(c) && c.title === f.title; });
+    if (existing) { fieldColIds[f.title] = existing.id; return; }
+    const newCol = { id: 'ext_' + Date.now() + '_' + Math.floor(Math.random()*10000), title: f.title, width: SD_DEFAULT_COL_WIDTH, systemAdded: true };
+    gridData.columns.push(newCol);
+    fieldColIds[f.title] = newCol.id;
+    gridData.rows.forEach(function(row){ if (!row.cells) row.cells = {}; if (row.cells[newCol.id] === undefined) row.cells[newCol.id] = ''; });
+  });
+  p.singleMatches.forEach(function(m){
+    const row = gridData.rows[m.rowIndex];
+    if (!row) return;
+    if (!row.cells) row.cells = {};
+    fields.forEach(function(f){
+      if (m.record.values && m.record.values[f.title] !== undefined) row.cells[fieldColIds[f.title]] = _sdValueOrNotFound(m.record.values[f.title]);
+    });
+  });
+  renderSampleDataGrid(ref);
+  saveSampleDataGrid(ref);
+  const multi = p.multiMatches || [];
+  const unmatched = p.unmatchedRecords || [];
+  delete _sdPendingExtract[ref];
+  _closeExtractResultsModal();
+  const extraRowCount = multi.reduce(function(sum, m){ return sum + (m.rowIndexes.length - 1); }, 0);
+  if (extraRowCount > 0) _sdShowAddRecordsPrompt(ref, multi, unmatched, fields, gridData);
 }
 
 // Removes all extraction RESULTS (the records shown in the table below the
@@ -47684,36 +47766,6 @@ async function clearTestworkGrid(ref, skipConfirm) {
 
   renderAnalysisResultsGrid(ref);
   logEvent(ref, 'Testwork Grid cleared by user');
-}
-
-// Guards the "add to grid above" checkbox: only allowed when the User
-// Provided Sample Data grid already has at least one row of real (non-blank)
-// data. Reverts the checkbox and shows a temporary inline error otherwise —
-// the box is never actually left checked in that state.
-function toggleExtDataAppendMode(checkbox) {
-  if (!checkbox.checked) {
-    document.getElementById('extdata-append-error').style.display = 'none';
-    return;
-  }
-  const ref = getWPRef?.();
-  const data = ref ? _daSampleDataFor(ref) : { rows: [] };
-  const hasRealData = (data.rows || []).some(row =>
-    row.cells && Object.keys(row.cells).some(colId => {
-      const v = row.cells[colId];
-      return v !== undefined && v !== null && String(v).trim() !== '';
-    })
-  );
-  const errEl = document.getElementById('extdata-append-error');
-  if (!hasRealData) {
-    checkbox.checked = false;
-    if (errEl) {
-      errEl.style.display = 'block';
-      clearTimeout(window._extdataErrTimeout);
-      window._extdataErrTimeout = setTimeout(() => { errEl.style.display = 'none'; }, 4000);
-    }
-    return;
-  }
-  if (errEl) errEl.style.display = 'none';
 }
 
 // Downloads whatever's currently in wpExtractedDataRecords as an Excel file
