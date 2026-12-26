@@ -60,6 +60,7 @@
     '.pbc-tabs{display:flex;gap:2px;border-bottom:1px solid var(--border-light,#e1e5ec);margin-bottom:10px}.pbc-tab{padding:6px 12px;border:none;background:none;cursor:pointer;color:var(--text-tertiary,#5f6b7a);border-bottom:2px solid transparent}.pbc-tab.on{color:inherit;font-weight:600;border-bottom-color:var(--wf-navy,#38628C)}' +
     '.pbc-box{border:1px solid var(--border-light,#d9dee7);border-radius:6px;padding:8px 10px;margin:6px 0}.pbc-mono{font-family:ui-monospace,Menlo,Consolas,monospace;background:var(--bg-secondary,#f1f3f7);padding:3px 6px;border-radius:4px;word-break:break-all;user-select:all}' +
     '.pbc-toast{position:fixed;bottom:20px;right:20px;background:#1f7a4d;color:#fff;padding:10px 16px;border-radius:6px;z-index:9500;max-width:480px}.pbc-toast.bad{background:#b83232}.pbc-warn{background:#fff8e6;border:1px solid #f1d98c;border-radius:6px;padding:8px 12px;margin-bottom:10px}';
+  css += '.pbc-pg{font-size:13px;display:flex;flex-direction:column;gap:12px;min-height:0}.pbc-pg button,.pbc-pg input,.pbc-pg select,.pbc-pg textarea{font:inherit}';
   var st = document.createElement('style'); st.textContent = css; document.head.appendChild(st);
 
   // ── modal plumbing ──
@@ -87,7 +88,7 @@
     var get = async function (u) { try { var r = await fetch(u, { credentials: 'same-origin' }); return r.ok ? await r.json() : []; } catch (e) { return []; } };
     var res = await Promise.all([get('/api/audits'), get('/api/controls'), get('/api/workpapers'), get('/api/risks'), get('/api/control-objectives'), get('/api/entities'), get('/api/fs-accounts')]);
     var arr = function (x) { return Array.isArray(x) ? x : (x && (x.rows || x.items)) || []; };
-    REF.audits = arr(res[0]).map(function (a) { return a.name; }).filter(Boolean);
+    REF.auditRows = arr(res[0]); REF.audits = REF.auditRows.map(function (a) { return a.name; }).filter(Boolean);
     REF.controls = arr(res[1]).map(function (c) { return c.id + (c.name ? ' — ' + c.name : ''); });
     REF.workpapers = arr(res[2]).map(function (w) { return (w.ref || w.id) + (w.name ? ' — ' + w.name : ''); });
     REF.risks = arr(res[3]).map(function (r) { return r.id + (r.name ? ' — ' + r.name : ''); });
@@ -97,34 +98,138 @@
     return REF;
   }
   var dlId = 0;
-  // Chip editor: returns {el, get()}
-  function chipEditor(initial, options) {
-    var vals = (initial || []).slice(), id = 'pbcdl' + (++dlId);
-    var wrap = h('div'), chips = h('div'), inp = h('input', { class: 'pbc-in', list: id, placeholder: 'Type or pick, press Enter', style: 'width:100%' }), dl = h('datalist', { id: id });
-    (options || []).slice(0, 2000).forEach(function (o) { dl.appendChild(h('option', { value: o })); });
-    function draw() { clear(chips); vals.forEach(function (v, i) { chips.appendChild(h('span', { class: 'pbc-chip' }, v, h('i', { text: '×', onclick: function () { vals.splice(i, 1); draw(); } }))); }); }
-    function add() { var v = inp.value.trim(); if (v && vals.indexOf(v) < 0) vals.push(v); inp.value = ''; draw(); }
-    inp.addEventListener('keydown', function (e) { if (e.key === 'Enter') { e.preventDefault(); add(); } });
-    inp.addEventListener('change', function () { if ((options || []).indexOf(inp.value) >= 0) add(); });
-    inp.addEventListener('blur', add);
-    wrap.appendChild(chips); wrap.appendChild(inp); wrap.appendChild(dl); draw();
-    return { el: wrap, get: function () { add(); return vals.slice(); } };
+  // ── Audit picker: one or more audits, or "No audit". Same filters as the Audits page (type, status, show archived, internal control). ──
+  var ctxAudit = ''; // audit the user came from (header button on an audit); pre-selects, can be changed
+  function auditRows(R) {
+    var src = [];
+    try { if (typeof AUDITS !== 'undefined' && AUDITS && AUDITS.length) src = AUDITS; } catch (e) {}
+    if (!src.length) src = R.auditRows || [];
+    return src.map(function (a) { return { name: a.name, type: a.type || '', status: String(a.status || '').toLowerCase(), period: a.period || '' }; }).filter(function (x) { return x.name; });
+  }
+  function auditsWithControl(id) {
+    var out = {}; try { (typeof WORKPAPERS !== 'undefined' ? WORKPAPERS : []).forEach(function (w) { var ids = [].concat.apply([], (w.risks || []).map(function (r) { return r.controls || []; })); if (ids.indexOf(id) >= 0) out[w.auditName] = true; }); } catch (e) {}
+    return out;
+  }
+  function auditPicker(R, initial) {
+    var sel = {}; (initial || []).forEach(function (a) { sel[a] = true; });
+    var rows = auditRows(R); (initial || []).forEach(function (a) { if (!rows.some(function (r) { return r.name === a; })) rows.push({ name: a, type: '', status: '', period: '' }); });
+    var F = { q: '', type: '', status: '', archived: false, control: '' };
+    var hasCtl = false; try { hasCtl = typeof WORKPAPERS !== 'undefined' && WORKPAPERS.length > 0; } catch (e) {}
+    var types = ['SOX', 'Operations', 'IT / Systems', 'Financial', 'Compliance', 'Vendor']; rows.forEach(function (r) { if (r.type && types.indexOf(r.type) < 0) types.push(r.type); });
+    var stats = ['planned', 'active', 'closed', 'locked', 'archive']; rows.forEach(function (r) { if (r.status && stats.indexOf(r.status) < 0) stats.push(r.status); });
+    var cap = function (t) { return t.charAt(0).toUpperCase() + t.slice(1); };
+    var none = h('input', { type: 'checkbox' }), chips = h('div'), list = h('div', { style: 'max-height:190px;overflow:auto;border:1px solid var(--border-light,#d9dee7);border-radius:6px;padding:4px 6px' }), clr = h('button', { class: 'pbc-b l', style: 'display:none', text: 'Clear filters' });
+    var iQ = h('input', { class: 'pbc-in', placeholder: 'Search audits', style: 'width:150px', oninput: function () { F.q = iQ.value.toLowerCase(); draw(); } });
+    var sType = h('select', { class: 'pbc-in', onchange: function () { F.type = sType.value; draw(); } }, h('option', { value: '', text: 'All types' }), types.map(function (t) { return h('option', { value: t, text: t }); }));
+    var sStat = h('select', { class: 'pbc-in', onchange: function () { F.status = sStat.value; draw(); } }, h('option', { value: '', text: 'All statuses' }), stats.map(function (t) { return h('option', { value: t, text: cap(t) }); }));
+    var cArch = h('input', { type: 'checkbox', onchange: function () { F.archived = cArch.checked; draw(); } });
+    var dlc = 'pbcdl-ctl' + (++dlId), dl = h('datalist', { id: dlc }); (R.controls || []).slice(0, 2000).forEach(function (o) { dl.appendChild(h('option', { value: o })); });
+    var iCtl = h('input', { class: 'pbc-in', list: dlc, placeholder: 'Internal control', style: 'width:170px' + (hasCtl ? '' : ';display:none'), oninput: function () { F.control = (iCtl.value.split(' — ')[0] || '').trim(); draw(); } });
+    clr.onclick = function () { F = { q: '', type: '', status: '', archived: false, control: '' }; iQ.value = ''; sType.value = ''; sStat.value = ''; cArch.checked = false; iCtl.value = ''; draw(); };
+    none.addEventListener('change', function () { sel = {}; draw(); });
+    var started = false, lastSig = '', out = { el: null, focus: function () { iQ.focus(); }, get: function () { return Object.keys(sel); }, onChange: null };
+    function draw() {
+      none.checked = !Object.keys(sel).length;
+      clear(chips); Object.keys(sel).forEach(function (a) { chips.appendChild(h('span', { class: 'pbc-chip' }, a, h('i', { text: '×', onclick: function () { delete sel[a]; draw(); } }))); });
+      var withCtl = F.control ? auditsWithControl(F.control) : null, shown = 0; clear(list);
+      rows.forEach(function (r) {
+        if (F.q && r.name.toLowerCase().indexOf(F.q) < 0) return; if (F.type && r.type !== F.type) return; if (F.status && r.status !== F.status) return;
+        if (!F.archived && r.status === 'archive' && !sel[r.name]) return; if (withCtl && !withCtl[r.name]) return;
+        shown++; var c = h('input', { type: 'checkbox', checked: !!sel[r.name], onchange: function () { if (c.checked) sel[r.name] = true; else delete sel[r.name]; draw(); } });
+        list.appendChild(h('label', { style: 'display:flex;gap:6px;align-items:baseline;padding:2px 0' }, c, h('span', { text: r.name }), h('span', { class: 'pbc-mut pbc-sm', text: [r.type, cap(r.status), r.period].filter(Boolean).join(' · ') })));
+      });
+      if (!rows.length) list.appendChild(h('div', { class: 'pbc-mut', text: 'No audits exist yet. Choose No audit, or create an audit first.' })); else if (!shown) list.appendChild(h('div', { class: 'pbc-mut', text: 'No audits match these filters.' }));
+      clr.style.display = (F.q || F.type || F.status || F.archived || F.control) ? '' : 'none';
+      var sig = Object.keys(sel).sort().join('|'); if (started && sig !== lastSig) { lastSig = sig; if (out.onChange) out.onChange(); }
+    }
+    var el = h('div', null,
+      h('label', { style: 'display:flex;gap:6px;align-items:center;margin-bottom:6px' }, none, h('b', { text: 'No audit' }), h('span', { class: 'pbc-mut', text: '(not linked to any audit)' })),
+      h('div', { class: 'pbc-row', style: 'margin-bottom:6px' }, iQ, sType, sStat, h('label', { class: 'pbc-row', style: 'gap:4px' }, cArch, 'Show archived'), iCtl, clr, dl),
+      chips, list);
+    out.el = el; draw(); started = true; lastSig = Object.keys(sel).sort().join('|');
+    return out;
+  }
+
+  // Dropdown multi-select (search, checkboxes, select all, add a typed value): returns {el, get(), set(vals), setDisabled(b)}
+  function chipEditor(initial, options, label) {
+    var vals = (initial || []).slice(), opts = (options || []).slice(0, 5000), disabled = false, panel = null;
+    var wrap = h('div'), chips = h('div', { style: 'margin-top:4px' }), txt = h('span'), btn = h('button', { class: 'pbc-b', type: 'button', style: 'width:100%;display:flex;justify-content:space-between;align-items:center;gap:8px;text-align:left' }, txt, h('span', { class: 'pbc-mut', text: '▾' }));
+    var noun = String(label || 'items').toLowerCase();
+    function summary() { txt.textContent = vals.length ? vals.length + ' selected' : 'Select ' + noun + '…'; btn.disabled = disabled; btn.style.opacity = disabled ? '.7' : ''; }
+    function drawChips() { clear(chips); vals.forEach(function (v) { chips.appendChild(h('span', { class: 'pbc-chip' }, v, disabled ? null : h('i', { text: '×', onclick: function () { vals.splice(vals.indexOf(v), 1); drawChips(); if (panel) panel.redraw(); } }))); }); summary(); }
+    function closePanel() { if (!panel) return; panel.el.remove(); document.removeEventListener('mousedown', outside, true); document.removeEventListener('keydown', esc, true); window.removeEventListener('resize', closePanel); document.removeEventListener('scroll', onScroll, true); panel = null; }
+    function outside(e) { if (panel && !panel.el.contains(e.target) && !btn.contains(e.target)) closePanel(); }
+    function esc(e) { if (e.key === 'Escape') { e.stopPropagation(); closePanel(); } }
+    function onScroll(e) { if (panel && !panel.el.contains(e.target)) closePanel(); }
+    function openPanel() {
+      if (disabled || panel) return;
+      var q = h('input', { class: 'pbc-in', placeholder: 'Search ' + noun, style: 'width:100%' }), list = h('div', { style: 'max-height:230px;overflow:auto;margin:6px 0' }), foot = h('div', { class: 'pbc-row pbc-sp' });
+      var el = h('div', { class: 'pbc-dd', style: 'position:fixed;z-index:9600;background:var(--bg-primary,#fff);color:var(--text-primary,#1a2433);border:1px solid var(--border-medium,#b9c1ce);border-radius:8px;box-shadow:0 8px 24px rgba(0,0,0,.25);padding:8px;font-size:13px' }, q, list, foot);
+      var shown = [];
+      function redraw() {
+        var ql = q.value.trim().toLowerCase(); clear(list); clear(foot);
+        var pool = vals.filter(function (v) { return opts.indexOf(v) < 0; }).concat(opts); shown = [];
+        pool.forEach(function (o) { if (ql && o.toLowerCase().indexOf(ql) < 0) return; if (shown.length >= 300) return; shown.push(o); });
+        shown.forEach(function (o) { var c = h('input', { type: 'checkbox', checked: vals.indexOf(o) >= 0, onchange: function () { var k = vals.indexOf(o); if (c.checked && k < 0) vals.push(o); else if (!c.checked && k >= 0) vals.splice(k, 1); drawChips(); updFoot(); } }); list.appendChild(h('label', { style: 'display:flex;gap:6px;align-items:baseline;padding:3px 2px;cursor:pointer' }, c, h('span', { text: o }))); });
+        if (!shown.length) list.appendChild(h('div', { class: 'pbc-mut', style: 'padding:4px 2px', text: opts.length ? 'No match.' : 'Nothing to pick from yet.' }));
+        var raw = q.value.trim(); if (raw && !pool.some(function (o) { return o.toLowerCase() === raw.toLowerCase(); })) list.appendChild(h('div', { style: 'padding:4px 2px' }, h('button', { class: 'pbc-b l', type: 'button', text: 'Add “' + raw + '”', onclick: function () { vals.push(raw); q.value = ''; drawChips(); redraw(); } })));
+        if (pool.length > shown.length && shown.length >= 300) list.appendChild(h('div', { class: 'pbc-mut pbc-sm', style: 'padding:4px 2px', text: 'Showing the first 300. Type to narrow the list.' }));
+        updFoot();
+      }
+      function updFoot() { clear(foot); foot.appendChild(h('div', { class: 'pbc-row' }, h('button', { class: 'pbc-b l', type: 'button', text: 'Select all shown', onclick: function () { shown.forEach(function (o) { if (vals.indexOf(o) < 0) vals.push(o); }); drawChips(); redraw(); } }), h('button', { class: 'pbc-b l', type: 'button', text: 'Clear all', onclick: function () { vals.length = 0; drawChips(); redraw(); } }))); foot.appendChild(h('div', { class: 'pbc-row' }, h('span', { class: 'pbc-mut pbc-sm', text: vals.length + ' selected' }), h('button', { class: 'pbc-b p', type: 'button', text: 'Done', onclick: closePanel }))); }
+      q.addEventListener('input', redraw);
+      document.body.appendChild(el); panel = { el: el, redraw: redraw }; redraw();
+      var r = btn.getBoundingClientRect(), w = Math.max(r.width, 320); el.style.width = w + 'px'; el.style.left = Math.max(8, Math.min(r.left, window.innerWidth - w - 8)) + 'px';
+      var ph = el.offsetHeight; el.style.top = (r.bottom + 4 + ph > window.innerHeight && r.top - 4 - ph > 0 ? r.top - 4 - ph : r.bottom + 4) + 'px';
+      document.addEventListener('mousedown', outside, true); document.addEventListener('keydown', esc, true); window.addEventListener('resize', closePanel); document.addEventListener('scroll', onScroll, true);
+      q.focus();
+    }
+    btn.addEventListener('click', function (e) { e.preventDefault(); if (panel) closePanel(); else openPanel(); });
+    wrap.appendChild(btn); wrap.appendChild(chips); drawChips();
+    return { el: wrap, get: function () { return vals.slice(); }, set: function (v) { vals = (v || []).slice(); drawChips(); if (panel) panel.redraw(); }, setDisabled: function (b) { disabled = !!b; if (disabled) closePanel(); drawChips(); } };
+  }
+
+  // Tag fields shared by New list and Edit list. Internal controls can follow the controls linked to the chosen audits.
+  function listTagFields(R, tags, picker, syncInit, isEdit) {
+    var eds = {}, wrap = h('div'), sync = h('input', { type: 'checkbox' }), note = h('div', { class: 'pbc-mut pbc-sm', style: 'margin:0 0 6px' }), seq = 0;
+    sync.checked = !!syncInit;
+    var syncRow = h('label', { style: 'display:flex;gap:6px;align-items:center;margin:2px 0 2px' }, sync, 'Keep in sync with the internal controls linked to the selected audits');
+    LKINDS.forEach(function (k) {
+      if (k[0] === 'round' && !isEdit) return;
+      var opts = { workpaper: R.workpapers, control: R.controls, entity: R.entities, fs_account: R.fs_accounts, round: ['Prelim', 'Rollforward', 'Final'] }[k[0]];
+      eds[k[0]] = chipEditor((tags || {})[k[0]] || [], opts, k[1]);
+      wrap.appendChild(h('div', { class: 'pbc-sec', text: k[1] + (isEdit ? '' : ' (optional)') }));
+      if (k[0] === 'control') { wrap.appendChild(syncRow); wrap.appendChild(note); }
+      wrap.appendChild(eds[k[0]].el);
+    });
+    function on() { return sync.checked && picker.get().length > 0; }
+    async function refresh() {
+      var has = picker.get().length > 0; sync.disabled = !has; eds.control.setDisabled(on());
+      if (!has) { note.textContent = 'Choose at least one audit to follow its linked controls. Controls selected below stay as they are.'; return; }
+      if (!sync.checked) { note.textContent = 'Controls selected below stay as they are. Later changes to the controls linked to these audits are not reflected.'; return; }
+      note.textContent = 'Shows the internal controls linked to the selected audits and updates automatically when they change.';
+      var my = ++seq; try { var d = await api('POST', '/audit-controls', { audits: picker.get() }); if (my === seq && on()) eds.control.set(d.controls); } catch (e) { fail(e); }
+    }
+    sync.addEventListener('change', refresh); picker.onChange = refresh; refresh();
+    return { el: wrap, eds: eds, syncOn: on, tags: function () { var t = {}; Object.keys(eds).forEach(function (k) { t[k] = eds[k].get(); }); return t; } };
   }
 
   // ══════════════ Manager ══════════════
   var mgr = null;
-  async function openManager() {
-    if (mgr && document.body.contains(mgr.ov)) return;
-    var F = { status: 'open', q: '', audit: '', workpaper: '', entity: '', fs_account: '', needs: false };
-    var body = h('div'), tableWrap = h('div');
-    mgr = modal('Audit Requests', '', body, null, function () { mgr = null; });
+  async function openManager(opts) {
+    ctxAudit = (opts && opts.audit) || '';
+    var sec = document.getElementById('aud-section-pbc'); if (!sec) return;
+    var F = { status: 'open', q: '', audit: ctxAudit, workpaper: '', entity: '', fs_account: '', needs: false };
+    var body = h('div', { class: 'pbc-pg' }), tableWrap = h('div');
+    clear(sec); sec.appendChild(body);
+    mgr = { ov: body };
+    body.appendChild(h('div', null, h('div', { class: 'pt', text: 'Audit Requests' }), h('div', { class: 'ps', text: 'Request lists, recipients and uploaded documents for your audits.' })));
     var sStatus = h('select', { class: 'pbc-in', onchange: function () { F.status = sStatus.value; load(); } }, h('option', { value: 'open', text: 'Open lists' }), h('option', { value: 'closed', text: 'Closed lists' }), h('option', { value: 'all', text: 'All lists' }));
     var sAudit = h('select', { class: 'pbc-in', onchange: function () { F.audit = sAudit.value; load(); } }, h('option', { value: '', text: 'All audits' }));
     var iQ = h('input', { class: 'pbc-in', placeholder: 'Search list name or request text (PBC, document request)', style: 'min-width:280px', oninput: debounce(function () { F.q = iQ.value; load(); }, 300) });
     var iWp = h('input', { class: 'pbc-in', placeholder: 'Workpaper', style: 'width:130px', list: 'pbc-dl-wp', oninput: debounce(function () { F.workpaper = iWp.value; load(); }, 400) });
     var iEn = h('input', { class: 'pbc-in', placeholder: 'Assessment entity', style: 'width:150px', list: 'pbc-dl-en', oninput: debounce(function () { F.entity = iEn.value; load(); }, 400) });
     var iFs = h('input', { class: 'pbc-in', placeholder: 'FS account', style: 'width:140px', list: 'pbc-dl-fs', oninput: debounce(function () { F.fs_account = iFs.value; load(); }, 400) });
-    var needsChip = h('button', { class: 'pbc-b', style: 'display:none', onclick: function () { F.needs = !F.needs; load(); } });
     var newMenu = h('div', { style: 'position:relative' });
     var newBtn = h('button', { class: 'pbc-b p', text: 'New request list ▾', onclick: function (e) { e.stopPropagation(); menu.style.display = menu.style.display === 'none' ? 'block' : 'none'; } });
     var menu = h('div', { style: 'display:none;position:absolute;top:100%;left:0;background:var(--bg-primary,#fff);border:1px solid var(--border-medium,#b9c1ce);border-radius:6px;z-index:5;min-width:240px;box-shadow:0 4px 14px rgba(0,0,0,.2)' },
@@ -132,23 +237,22 @@
     mgr.ov.addEventListener('click', function () { menu.style.display = 'none'; });
     newMenu.appendChild(newBtn); newMenu.appendChild(menu);
     body.appendChild(h('div', { class: 'pbc-row pbc-sp', style: 'margin-bottom:10px' },
-      h('div', { class: 'pbc-row' }, sStatus, sAudit, iQ, iWp, iEn, iFs, needsChip),
+      h('div', { class: 'pbc-row' }, sStatus, sAudit, iQ, iWp, iEn, iFs),
       h('div', { class: 'pbc-row' }, newMenu, h('button', { class: 'pbc-b', text: 'Roll forward', onclick: function () { rollforwardDialog(null, function (id) { load(); openWorkspace(id); }); } }), h('button', { class: 'pbc-b', text: 'Contributors', onclick: contributorsManager }), h('button', { class: 'pbc-b', text: 'Reminders', onclick: openReminders }))));
     body.appendChild(tableWrap);
     refData().then(function (R) {
-      R.audits.forEach(function (a) { sAudit.appendChild(h('option', { value: a, text: a })); });
+      R.audits.forEach(function (a) { sAudit.appendChild(h('option', { value: a, text: a })); }); if (ctxAudit && R.audits.indexOf(ctxAudit) < 0) sAudit.appendChild(h('option', { value: ctxAudit, text: ctxAudit })); sAudit.value = F.audit;
       [['pbc-dl-wp', R.workpapers], ['pbc-dl-en', R.entities], ['pbc-dl-fs', R.fs_accounts]].forEach(function (p) { if (!document.getElementById(p[0])) { var dl = h('datalist', { id: p[0] }); p[1].slice(0, 2000).forEach(function (o) { dl.appendChild(h('option', { value: o })); }); body.appendChild(dl); } });
     });
     async function load() {
-      var qs = new URLSearchParams({ status: F.status, q: F.q, audit: F.audit, workpaper: F.workpaper, entity: F.entity, fs_account: F.fs_account, needs_audit: F.needs ? '1' : '' });
+      var qs = new URLSearchParams({ status: F.status, q: F.q, audit: F.audit, workpaper: F.workpaper, entity: F.entity, fs_account: F.fs_account });
       try {
         var d = await api('GET', '/lists?' + qs.toString()); clear(tableWrap);
-        needsChip.style.display = d.needsAuditCount ? '' : 'none'; needsChip.textContent = 'Needs audit link (' + d.needsAuditCount + ')' + (F.needs ? ' ✓' : '');
         var tb = h('tbody');
         if (!d.lists.length) tb.appendChild(h('tr', null, h('td', { colspan: '6', class: 'pbc-mut', text: 'No request lists match. Use New request list to create one.' })));
         d.lists.forEach(function (l) {
           tb.appendChild(h('tr', { class: 'c', onclick: function () { openWorkspace(l.id); } },
-            h('td', { text: l.listNo }), h('td', null, h('div', { text: l.name }), l.needsAudit ? h('span', { class: 'pbc-pill', style: 'background:#fdf1d9', text: 'Needs audit link' }) : null, l.status === 'draft' ? h('span', { class: 'pbc-pill', text: 'Draft' }) : null, l.toReview ? h('span', { class: 'pbc-pill', style: 'background:#dbe9fb', text: l.toReview + ' to review' }) : null),
+            h('td', { text: l.listNo }), h('td', null, h('div', { text: l.name }), l.audits && l.audits.length ? h('div', { class: 'pbc-mut pbc-sm', text: l.audits.join(', ') }) : null, l.status === 'draft' ? h('span', { class: 'pbc-pill', text: 'Draft' }) : null, l.toReview ? h('span', { class: 'pbc-pill', style: 'background:#dbe9fb', text: l.toReview + ' to review' }) : null),
             h('td', { text: fmtD(l.createdAt) }), h('td', { text: l.requests }), h('td', { text: l.open }),
             h('td', { onclick: function (e) { e.stopPropagation(); } }, h('button', { class: 'pbc-b l', text: 'Roll forward', onclick: function () { rollforwardDialog(l, function (id) { load(); openWorkspace(id); }); } }),
               h('button', { class: 'pbc-b l', text: 'Archive', onclick: async function () { if (await confirmBox('Archive request list', 'Archive ' + l.listNo + ' ' + l.name + '? Its recipient links stop working. Files and history are kept.', 'Archive', true)) { try { await api('POST', '/lists/' + l.id + '/archive'); load(); } catch (e) { fail(e); } } } }))));
@@ -164,17 +268,14 @@
   async function newListDialog(done, importMode) {
     var R = await refData();
     var name = h('input', { class: 'pbc-in', style: 'width:100%', placeholder: 'e.g. FY26 Preliminary PBC' }), round = h('select', { class: 'pbc-in' }, ['', 'Prelim', 'Rollforward', 'Final'].map(function (r) { return h('option', { value: r, text: r || '(none)' }); }));
-    var auditsBox = h('div', { style: 'max-height:130px;overflow:auto;border:1px solid var(--border-light,#d9dee7);border-radius:6px;padding:6px' });
-    var checks = R.audits.map(function (a) { var c = h('input', { type: 'checkbox' }); auditsBox.appendChild(h('label', { style: 'display:block' }, c, ' ' + a)); return { a: a, c: c }; });
-    if (!R.audits.length) auditsBox.appendChild(h('div', { class: 'pbc-mut', text: 'No audits found. A list needs at least one audit before it can be issued.' }));
-    var tagEds = {}; var tagWrap = h('div');
-    LKINDS.filter(function (k) { return k[0] !== 'round'; }).forEach(function (k) { var opts = { workpaper: R.workpapers, control: R.controls, entity: R.entities, fs_account: R.fs_accounts }[k[0]]; tagEds[k[0]] = chipEditor([], opts); tagWrap.appendChild(h('div', { class: 'pbc-sec', text: k[1] + ' (optional)' })); tagWrap.appendChild(tagEds[k[0]].el); });
-    var m = modal('New request list', 'md', [h('label', { text: 'Name' }), name, h('div', { class: 'pbc-sec', text: 'Testing round' }), round, h('div', { class: 'pbc-sec', text: 'Audits (at least one is required to issue)' }), auditsBox, tagWrap],
+    var picker = auditPicker(R, ctxAudit ? [ctxAudit] : []);
+    var tf = listTagFields(R, {}, picker, true, false), tagWrap = tf.el;
+    var m = modal('New request list', 'md', [h('div', { class: 'pbc-sec', style: 'margin-top:0', text: 'Audits' }), h('p', { class: 'pbc-mut pbc-sm', style: 'margin:0 0 6px', text: 'Link this list to one or more audits, or choose No audit. You can change this later.' }), picker.el, h('div', { class: 'pbc-sec', text: 'Name' }), name, h('div', { class: 'pbc-sec', text: 'Testing round' }), round, tagWrap],
       [h('button', { class: 'pbc-b', text: 'Cancel', onclick: function () { m.close(); } }), h('button', { class: 'pbc-b p', text: 'Create', onclick: async function () {
-        try { var tags = {}; Object.keys(tagEds).forEach(function (k) { tags[k] = tagEds[k].get(); }); if (round.value) tags.round = [round.value];
-          var d = await api('POST', '/lists', { name: name.value, round: round.value, audits: checks.filter(function (x) { return x.c.checked; }).map(function (x) { return x.a; }), tags: tags, source: importMode ? 'import' : 'manual' });
+        try { var tags = tf.tags(); if (round.value) tags.round = [round.value];
+          var d = await api('POST', '/lists', { name: name.value, round: round.value, audits: picker.get(), syncControls: tf.syncOn(), tags: tags, source: importMode ? 'import' : 'manual' });
           m.close(); done(d.id); } catch (e) { fail(e); } } })]);
-    name.focus();
+    picker.focus();
   }
 
   // ── Roll forward dialog ──
@@ -183,18 +284,17 @@
     var pick = h('select', { class: 'pbc-in', style: 'width:100%' }, lists.slice().sort(function (a, b) { return (a.status === 'closed' ? 0 : 1) - (b.status === 'closed' ? 0 : 1); }).map(function (l) { return h('option', { value: l.id, text: l.listNo + ' — ' + l.name + (l.status === 'closed' ? ' (closed)' : '') }); }));
     if (src) pick.value = src.id;
     var name = h('input', { class: 'pbc-in', style: 'width:100%' }), round = h('select', { class: 'pbc-in' }, ['', 'Prelim', 'Rollforward', 'Final'].map(function (r) { return h('option', { value: r, text: r || '(none)' }); }));
-    var auditsBox = h('div', { style: 'max-height:110px;overflow:auto;border:1px solid var(--border-light,#d9dee7);border-radius:6px;padding:6px' });
-    var checks = R.audits.map(function (a) { var c = h('input', { type: 'checkbox' }); auditsBox.appendChild(h('label', { style: 'display:block' }, c, ' ' + a)); return { a: a, c: c }; });
+    var picker = auditPicker(R, ctxAudit ? [ctxAudit] : []);
     var shift = h('input', { class: 'pbc-in', type: 'number', value: '365', style: 'width:90px' }), setDate = h('input', { class: 'pbc-in', type: 'date' }), keep = h('input', { type: 'checkbox', checked: true });
     var itemsBox = h('div', { style: 'max-height:170px;overflow:auto;border:1px solid var(--border-light,#d9dee7);border-radius:6px;padding:6px' }), itemChecks = [];
     async function loadItems() { clear(itemsBox); itemChecks = []; try { var d = await api('GET', '/lists/' + pick.value); if (!name.value) name.value = d.list.name.replace(/\b(19|20)\d\d\b/, function (y) { return String(+y + 1); }) + (/\b(19|20)\d\d\b/.test(d.list.name) ? '' : ' (rolled forward)'); d.items.filter(function (i) { return !i.withdrawn; }).forEach(function (i) { var c = h('input', { type: 'checkbox', checked: true }); itemChecks.push({ id: i.id, c: c }); itemsBox.appendChild(h('label', { style: 'display:block' }, c, ' ' + i.requestId + ' ' + i.short)); }); } catch (e) { fail(e); } }
     pick.addEventListener('change', function () { name.value = ''; loadItems(); }); loadItems();
-    var m = modal('Roll forward a request list', 'md', [h('label', { text: 'Roll forward from' }), pick, h('div', { class: 'pbc-sec', text: 'New list name' }), name, h('div', { class: 'pbc-sec', text: 'Target audits' }), auditsBox, h('div', { class: 'pbc-sec', text: 'Testing round' }), round,
+    var m = modal('Roll forward a request list', 'md', [h('label', { text: 'Roll forward from' }), pick, h('div', { class: 'pbc-sec', text: 'New list name' }), name, h('div', { class: 'pbc-sec', text: 'Target audits (or No audit)' }), picker.el, h('div', { class: 'pbc-sec', text: 'Testing round' }), round,
       h('div', { class: 'pbc-sec', text: 'Due dates' }), h('div', { class: 'pbc-row' }, 'Shift every due date by', shift, 'days, or set one date for all:', setDate),
       h('div', { class: 'pbc-sec', text: 'Recipients' }), h('label', null, keep, ' Keep last year’s recipients (you can change them per request)'), h('div', { class: 'pbc-sec', text: 'Requests to carry over (uncheck to retire)' }), itemsBox,
       h('p', { class: 'pbc-mut pbc-sm', text: 'Status, files, responses and comments reset. Last year’s files remain linked, so recipients who uploaded them can see and reuse them.' })],
       [h('button', { class: 'pbc-b', text: 'Cancel', onclick: function () { m.close(); } }), h('button', { class: 'pbc-b p', text: 'Create rolled-forward list', onclick: async function () {
-        try { var d = await api('POST', '/lists/' + pick.value + '/rollforward', { name: name.value, round: round.value, audits: checks.filter(function (x) { return x.c.checked; }).map(function (x) { return x.a; }), shiftDays: +shift.value || 0, setDate: setDate.value || null, keepRecipients: keep.checked, skipItemIds: itemChecks.filter(function (x) { return !x.c.checked; }).map(function (x) { return x.id; }) });
+        try { var d = await api('POST', '/lists/' + pick.value + '/rollforward', { name: name.value, round: round.value, audits: picker.get(), shiftDays: +shift.value || 0, setDate: setDate.value || null, keepRecipients: keep.checked, skipItemIds: itemChecks.filter(function (x) { return !x.c.checked; }).map(function (x) { return x.id; }) });
           m.close(); toast(d.items + ' requests rolled forward into ' + d.listNo); done(d.id); } catch (e) { fail(e); } } })]);
   }
 
@@ -210,14 +310,12 @@
 
     function draw() {
       clear(content); var L = D.list; ws.setTitle(L.listNo + ' — ' + L.name);
-      var needAudit = !L.audits.length;
       content.appendChild(h('div', { class: 'pbc-row pbc-sp' },
         h('div', null, h('div', { class: 'pbc-mut', text: 'Created ' + fmtDT(L.createdAt) + ' by ' + L.createdBy + ' · ' + L.status + (L.round ? ' · ' + L.round : '') }),
-          h('div', null, L.audits.map(function (a) { return h('span', { class: 'pbc-chip', title: 'Audit' }, 'Audit: ' + a); }), tagChips(L.tags, LKINDS.filter(function (k) { return k[0] !== 'round'; })), (L.tags.round || []).map(function (r) { return h('span', { class: 'pbc-chip' }, 'Round: ' + r); }), h('button', { class: 'pbc-b l', text: 'Edit name and tags', onclick: editHeader }))),
+          h('div', null, L.audits.length ? L.audits.map(function (a) { return h('span', { class: 'pbc-chip', title: 'Audit' }, 'Audit: ' + a); }) : h('span', { class: 'pbc-chip', title: 'Audit' }, 'No audit'), tagChips(L.tags, LKINDS.filter(function (k) { return k[0] !== 'round'; })), (L.tags.round || []).map(function (r) { return h('span', { class: 'pbc-chip' }, 'Round: ' + r); }), h('button', { class: 'pbc-b l', text: 'Edit name and tags', onclick: editHeader }))),
         h('div', { class: 'pbc-row' },
           h('div', { class: 'pbc-row', style: 'border:1px solid var(--border-medium,#b9c1ce);border-radius:6px;overflow:hidden' }, [['requests', 'Requests'], ['documents', 'Uploaded documents']].map(function (v) { return h('button', { class: 'pbc-b', style: 'border:none;border-radius:0;' + (view === v[0] ? 'background:var(--wf-navy,#38628C);color:#fff' : ''), text: v[1], onclick: function () { view = v[0]; reload(true); } }); })),
           L.status === 'draft' ? h('button', { class: 'pbc-b p', text: 'Issue', onclick: issue }) : h('button', { class: 'pbc-b p', text: 'Links', onclick: function () { tab = 'links'; view = 'requests'; draw(); } }))));
-      if (needAudit) content.appendChild(h('div', { class: 'pbc-warn', style: 'margin-top:8px', text: 'This list has no audit tagged. Tag at least one audit (Edit name and tags) before it can be issued.' }));
       content.appendChild(h('div', { class: 'pbc-tabs', style: 'margin-top:10px' }, [['items', 'Items'], ['links', 'Recipients and links'], ['activity', 'Activity'], ['settings', 'Settings']].map(function (t) { return h('button', { class: 'pbc-tab' + (tab === t[0] ? ' on' : ''), text: t[1], onclick: function () { tab = t[0]; reload(true); } }); })));
       if (tab === 'items') (view === 'requests' ? drawItems : drawDocs)();
       else if (tab === 'links') drawLinks(); else if (tab === 'activity') drawActivity(); else drawSettings();
@@ -255,7 +353,7 @@
       d.appendChild(h('div', { class: 'pbc-sec', text: 'Short description' })); d.appendChild(short);
       d.appendChild(h('div', { class: 'pbc-sec', text: 'Long description' })); d.appendChild(long);
       d.appendChild(h('div', { class: 'pbc-row', style: 'margin-top:6px' }, type, due, h('label', null, req, ' files required')));
-      var eds = {}; KINDS.forEach(function (k) { eds[k[0]] = chipEditor((it.tags || {})[k[0]] || [], REFS[k[0]]); d.appendChild(h('div', { class: 'pbc-sec', text: k[1] })); d.appendChild(eds[k[0]].el); });
+      var eds = {}; KINDS.forEach(function (k) { eds[k[0]] = chipEditor((it.tags || {})[k[0]] || [], REFS[k[0]], k[1]); d.appendChild(h('div', { class: 'pbc-sec', text: k[1] })); d.appendChild(eds[k[0]].el); });
       d.appendChild(h('div', { class: 'pbc-row', style: 'margin-top:8px' }, h('button', { class: 'pbc-b p', text: 'Save request', onclick: async function () { try { var tags = {}; Object.keys(eds).forEach(function (k) { tags[k] = eds[k].get(); }); await api('PUT', '/items/' + it.id, { short: short.value, long: long.value, type: type.value, due: due.value || null, filesRequired: req.checked, tags: tags }); toast('Saved'); await reload(true); } catch (e) { fail(e); } } })));
       // recipients
       d.appendChild(h('div', { class: 'pbc-sec', text: 'Recipients' }));
@@ -386,11 +484,10 @@
       try { await api('POST', '/lists/' + listId + '/issue'); tab = 'links'; await reload(); tab = 'links'; draw(); } catch (e) { fail(e); }
     }
     async function editHeader() {
-      var name = h('input', { class: 'pbc-in', style: 'width:100%', value: D.list.name }), auditsBox = h('div', { style: 'max-height:120px;overflow:auto;border:1px solid var(--border-light,#d9dee7);border-radius:6px;padding:6px' });
-      var checks = REFS.audits.map(function (a) { var c = h('input', { type: 'checkbox', checked: D.list.audits.indexOf(a) >= 0 }); auditsBox.appendChild(h('label', { style: 'display:block' }, c, ' ' + a)); return { a: a, c: c }; });
-      var eds = {}, wrap = h('div'); LKINDS.forEach(function (k) { var opts = { workpaper: REFS.workpapers, control: REFS.controls, entity: REFS.entities, fs_account: REFS.fs_accounts, round: ['Prelim', 'Rollforward', 'Final'] }[k[0]]; eds[k[0]] = chipEditor(D.list.tags[k[0]] || [], opts); wrap.appendChild(h('div', { class: 'pbc-sec', text: k[1] })); wrap.appendChild(eds[k[0]].el); });
-      var m = modal('Edit name and tags', 'md', [h('label', { text: 'Name' }), name, h('div', { class: 'pbc-sec', text: 'Audits' }), auditsBox, wrap], [h('button', { class: 'pbc-b', text: 'Cancel', onclick: function () { m.close(); } }), h('button', { class: 'pbc-b p', text: 'Save', onclick: async function () {
-        try { var tags = {}; Object.keys(eds).forEach(function (k) { tags[k] = eds[k].get(); }); await api('PUT', '/lists/' + listId, { name: name.value, audits: checks.filter(function (x) { return x.c.checked; }).map(function (x) { return x.a; }).concat(D.list.audits.filter(function (a) { return REFS.audits.indexOf(a) < 0; })), tags: tags, round: (tags.round || [])[0] || '' }); m.close(); await reload(true); } catch (e) { fail(e); } } })]);
+      var name = h('input', { class: 'pbc-in', style: 'width:100%', value: D.list.name }), picker = auditPicker(REFS, D.list.audits);
+      var tf = listTagFields(REFS, D.list.tags, picker, D.list.syncControls, true), wrap = tf.el;
+      var m = modal('Edit name and tags', 'md', [h('label', { text: 'Name' }), name, h('div', { class: 'pbc-sec', text: 'Audits' }), picker.el, wrap], [h('button', { class: 'pbc-b', text: 'Cancel', onclick: function () { m.close(); } }), h('button', { class: 'pbc-b p', text: 'Save', onclick: async function () {
+        try { var tags = tf.tags(); await api('PUT', '/lists/' + listId, { name: name.value, audits: picker.get(), syncControls: tf.syncOn(), tags: tags, round: (tags.round || [])[0] || '' }); m.close(); await reload(true); } catch (e) { fail(e); } } })]);
     }
     function addRequest() {
       var short = h('input', { class: 'pbc-in', style: 'width:100%' }), long = h('textarea', { class: 'pbc-in' }), type = h('select', { class: 'pbc-in' }, [['document', 'Document'], ['inquiry', 'Inquiry'], ['report', 'Report'], ['meeting', 'Meeting']].map(function (t) { return h('option', { value: t[0], text: t[1] }); })), due = h('input', { class: 'pbc-in', type: 'date' });
@@ -497,13 +594,33 @@
   }
 
   // ── Left menu hook ──
+  function goPage(opts) {
+    if (!document.getElementById('aud-section-pbc')) return;
+    if (typeof showAuditsSection === 'function') showAuditsSection('pbc');
+    openManager(opts);
+  }
+  // Header button on an audit's own page: opens Audit Requests with that audit pre-selected (changeable).
+  function insertHeaderButton() {
+    if (document.getElementById('wp-pbc-btn')) return true;
+    var host = document.querySelector('#page-workpapers .row-actions > div'); if (!host) return false;
+    var b = h('button', { class: 'btn-s', id: 'wp-pbc-btn', title: 'Request lists for this audit', onclick: function () {
+      var nm = ((document.getElementById('sel-audit') || {}).value || (document.getElementById('bc-audit-name') || {}).textContent || '').trim();
+      if (typeof showPage === 'function') showPage('audits'); goPage({ audit: nm }); } }, h('i', { class: 'ti ti-file-upload' }), 'Audit Requests');
+    host.insertBefore(b, host.firstChild); return true;
+  }
   function insertMenu() {
     if (document.getElementById('aud-btn-pbc')) return true;
     var anchor = document.getElementById('aud-btn-results'); if (!anchor) return false;
+    if (!document.getElementById('aud-section-pbc')) {
+      var secEl = document.createElement('div'); secEl.id = 'aud-section-pbc'; secEl.className = 'aud-section';
+      secEl.style.cssText = 'display:none;flex:1;min-width:0;padding:22px 26px;flex-direction:column;gap:14px;overflow-y:auto';
+      var res = document.getElementById('aud-section-results');
+      if (res && res.parentNode) res.parentNode.insertBefore(secEl, res.nextSibling); else return false;
+    }
     var btn = anchor.cloneNode(true); btn.id = 'aud-btn-pbc'; btn.removeAttribute('onclick');
     btn.style.background = 'transparent'; btn.style.color = 'var(--text-secondary)'; btn.style.fontWeight = '500';
     var icon = btn.querySelector('i'); if (icon) icon.className = 'ti ti-file-upload'; var span = btn.querySelector('span'); if (span) span.textContent = 'Audit Requests';
-    btn.addEventListener('click', function () { openManager(); });
+    btn.addEventListener('click', function () { goPage(); });
     anchor.parentNode.insertBefore(btn, anchor); return true;
   }
   async function init() {
@@ -518,10 +635,10 @@
         // Contributor accounts see nothing but their requests: send them straight to the contributor page.
         if (s.contributor) { if (location.pathname !== '/pbc-contributor') location.replace('/pbc-contributor'); return; }
         if (!s.enabled) return;
-        var n = 0; (function t() { if (insertMenu() || ++n > 120) return; setTimeout(t, 1000); })();
+        var n = 0; (function t() { var a = insertMenu(), b = insertHeaderButton(); if ((a && b) || ++n > 120) return; setTimeout(t, 1000); })();
       } catch (e) { if (tries < 400) setTimeout(probe, 8000); }
     })();
   }
-  window.pbcOpenAuditRequests = openManager; // handy for console testing
+  window.pbcOpenAuditRequests = function (audit) { if (typeof showPage === 'function') showPage('audits'); goPage({ audit: audit || '' }); }; // handy for console testing
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', init); else init();
 })();

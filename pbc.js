@@ -104,6 +104,7 @@ module.exports = function mountPbc(ctx) {
          created_by TEXT DEFAULT '', created_by_id TEXT DEFAULT '', archived BOOLEAN NOT NULL DEFAULT false,
          created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(), updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(), UNIQUE (tenant_id, list_no))`,
       `CREATE INDEX IF NOT EXISTS pbc_lists_tenant_idx ON pbc_lists (tenant_id, archived, status)`,
+      `ALTER TABLE pbc_lists ADD COLUMN IF NOT EXISTS sync_controls BOOLEAN NOT NULL DEFAULT false`,
       `CREATE TABLE IF NOT EXISTS pbc_list_audits (
          list_id UUID NOT NULL, tenant_id TEXT NOT NULL, audit_name TEXT NOT NULL, confirmed_by TEXT DEFAULT '', PRIMARY KEY (list_id, audit_name))`,
       // One generic tag table in place of the plan's separate per-kind tables (control, workpaper, round, FS item, entity, person).
@@ -199,7 +200,26 @@ module.exports = function mountPbc(ctx) {
   async function listTags(tenant, listIds) {
     if (!listIds.length) return {};
     const { rows } = await pool.query(`SELECT list_id, kind, value FROM pbc_list_tags WHERE tenant_id=$1 AND list_id = ANY($2::uuid[])`, [tenant, listIds]);
-    const m = {}; rows.forEach(r => { const o = (m[r.list_id] = m[r.list_id] || {}); (o[r.kind] = o[r.kind] || []).push(r.value); }); return m;
+    const m = {}; rows.forEach(r => { const o = (m[r.list_id] = m[r.list_id] || {}); (o[r.kind] = o[r.kind] || []).push(r.value); });
+    // Lists that keep their internal controls in sync show the controls linked to their audits right now, not a stored copy.
+    const sy = await pool.query(`SELECT id FROM pbc_lists WHERE tenant_id=$1 AND sync_controls AND id = ANY($2::uuid[])`, [tenant, listIds]);
+    if (sy.rows.length) {
+      const ids = sy.rows.map(r => r.id), au = await listAudits(tenant, ids);
+      for (const id of ids) { const o = (m[id] = m[id] || {}); const c = await auditControlLabels(tenant, au[id] || []); if (c.length) o.control = c; else delete o.control; }
+    }
+    return m;
+  }
+  // Internal controls linked to the given audits (any workpaper in the audit), as the same "ID — name" labels the pickers use.
+  async function auditControlLabels(tenant, audits) {
+    const names = [...new Set((audits || []).map(x => s(x, 300)).filter(Boolean))]; if (!names.length) return [];
+    try {
+      const r = await pool.query(
+        `SELECT DISTINCT c AS cid FROM workpapers w, jsonb_array_elements_text(CASE WHEN jsonb_typeof(w.linked_controls)='array' THEN w.linked_controls ELSE '[]'::jsonb END) AS c
+         WHERE w.tenant_id=$1 AND w.audit_name = ANY($2::text[])`, [tenant, names]);
+      const ids = r.rows.map(x => s(x.cid, 200)).filter(Boolean); if (!ids.length) return [];
+      const nm = {}; (await pool.query(`SELECT id, name FROM controls WHERE tenant_id=$1 AND id = ANY($2::text[])`, [tenant, ids])).rows.forEach(c => { nm[c.id] = c.name; });
+      return ids.sort().map(id => id + (nm[id] ? ' — ' + nm[id] : ''));
+    } catch (e) { console.error('[PBC] audit controls lookup failed:', e.message); return []; }
   }
   async function setListAudits(tenant, listId, audits, who) {
     await pool.query(`DELETE FROM pbc_list_audits WHERE tenant_id=$1 AND list_id=$2`, [tenant, listId]);
@@ -207,9 +227,10 @@ module.exports = function mountPbc(ctx) {
       await pool.query(`INSERT INTO pbc_list_audits (list_id, tenant_id, audit_name, confirmed_by) VALUES ($1,$2,$3,$4) ON CONFLICT DO NOTHING`, [listId, tenant, a, who]);
     }
   }
-  async function setListTags(tenant, listId, tags) {
-    await pool.query(`DELETE FROM pbc_list_tags WHERE tenant_id=$1 AND list_id=$2`, [tenant, listId]);
+  async function setListTags(tenant, listId, tags, skipControl) {
+    await pool.query(`DELETE FROM pbc_list_tags WHERE tenant_id=$1 AND list_id=$2 AND ($3::boolean = false OR kind <> 'control')`, [tenant, listId, !!skipControl]);
     for (const [kind, vals] of Object.entries(tags || {})) {
+      if (skipControl && kind === 'control') continue;
       if (!['control', 'workpaper', 'round', 'fs_account', 'entity', 'person'].includes(kind)) continue;
       for (const v of [...new Set((vals || []).map(x => s(x, 300)).filter(Boolean))]) {
         await pool.query(`INSERT INTO pbc_list_tags (list_id, tenant_id, kind, value) VALUES ($1,$2,$3,$4) ON CONFLICT DO NOTHING`, [listId, tenant, kind, v]);
@@ -277,7 +298,7 @@ module.exports = function mountPbc(ctx) {
   A.get('/lists', async (req, res) => {
     try {
       const t = req.currentTenantId;
-      const { status = 'open', q = '', audit = '', workpaper = '', entity = '', fs_account = '', control = '', needs_audit = '' } = req.query;
+      const { status = 'open', q = '', audit = '', workpaper = '', entity = '', fs_account = '', control = '' } = req.query;
       const { rows } = await pool.query(`SELECT * FROM pbc_lists WHERE tenant_id=$1 AND archived=false ORDER BY created_at DESC LIMIT 1000`, [t]);
       const ids = rows.map(r => r.id);
       const [au, tg] = [await listAudits(t, ids), await listTags(t, ids)];
@@ -297,8 +318,7 @@ module.exports = function mountPbc(ctx) {
       const ql = String(q).toLowerCase().replace(/^(pbc|document request)\b/, '').trim();
       let out = rows.map(r => ({
         id: r.id, listNo: r.list_no, name: r.name, createdAt: r.created_at, createdBy: r.created_by, status: r.status, round: r.round, listDate: dstr(r.list_date),
-        audits: au[r.id] || [], tags: tg[r.id] || {}, requests: (cnt[r.id] || {}).total || 0, open: (cnt[r.id] || {}).open || 0, toReview: (cnt[r.id] || {}).toReview || 0,
-        needsAudit: !(au[r.id] || []).length,
+        audits: au[r.id] || [], syncControls: !!r.sync_controls, tags: tg[r.id] || {}, requests: (cnt[r.id] || {}).total || 0, open: (cnt[r.id] || {}).open || 0, toReview: (cnt[r.id] || {}).toReview || 0,
       }));
       if (status === 'open') out = out.filter(l => l.status !== 'closed');
       else if (status === 'closed') out = out.filter(l => l.status === 'closed');
@@ -307,9 +327,8 @@ module.exports = function mountPbc(ctx) {
       if (entity) out = out.filter(l => (l.tags.entity || []).includes(entity));
       if (fs_account) out = out.filter(l => (l.tags.fs_account || []).includes(fs_account));
       if (control) out = out.filter(l => (l.tags.control || []).includes(control));
-      if (needs_audit === '1') out = out.filter(l => l.needsAudit);
       if (q) out = out.filter(l => itemHit[l.id] || l.name.toLowerCase().includes(ql) || l.listNo.toLowerCase().includes(ql) || l.audits.some(a => a.toLowerCase().includes(ql)));
-      res.json({ lists: out, needsAuditCount: rows.filter(r => !(au[r.id] || []).length).length });
+      res.json({ lists: out });
     } catch (e) { return fail(res, e, 'pbc'); }
   });
 
@@ -324,10 +343,17 @@ module.exports = function mountPbc(ctx) {
         [t, listNo, name, s(b.round, 40), ['manual', 'import', 'rollforward'].includes(b.source) ? b.source : 'manual', null, isDate(b.listDate) ? b.listDate : null, s(b.notes, 4000), who, String(req.currentUser.user_id)]);
       const list = rows[0];
       await setListAudits(t, list.id, b.audits, who);
-      await setListTags(t, list.id, b.tags);
+      const syncNew = b.syncControls === true && (await listAudits(t, [list.id]))[list.id];
+      if (syncNew) await pool.query(`UPDATE pbc_lists SET sync_controls=true WHERE tenant_id=$1 AND id=$2`, [t, list.id]);
+      await setListTags(t, list.id, b.tags, !!syncNew);
       await logEvent(t, list.id, null, 'auditor', who, 'list_created', { listNo, name }, req);
       res.json({ id: list.id, listNo });
     } catch (e) { return fail(res, e, 'pbc'); }
+  });
+
+  A.post('/audit-controls', async (req, res) => {
+    try { const b = req.body || {}; res.json({ controls: await auditControlLabels(req.currentTenantId, Array.isArray(b.audits) ? b.audits.slice(0, 200) : []) }); }
+    catch (e) { return fail(res, e, 'pbc'); }
   });
 
   A.get('/lists/:id', async (req, res) => {
@@ -366,7 +392,7 @@ module.exports = function mountPbc(ctx) {
          FROM pbc_links l JOIN pbc_recipients r ON r.id=l.recipient_id WHERE l.tenant_id=$1 AND l.list_id=$2 ORDER BY l.created_at DESC`, [t, list.id])).rows;
       res.json({
         list: { id: list.id, listNo: list.list_no, name: list.name, createdAt: list.created_at, createdBy: list.created_by, status: list.status, round: list.round, listDate: dstr(list.list_date), notes: list.notes, issuedAt: list.issued_at, allowDelegation: list.allow_delegation, source: list.source, priorListId: list.prior_list_id,
-          audits: au[list.id] || [], tags: tg[list.id] || {} },
+          audits: au[list.id] || [], syncControls: !!list.sync_controls, tags: tg[list.id] || {} },
         items: outItems,
         links: links.map(l => ({ id: l.id, recipientId: l.recipient_id, recipient: l.recipient_name, email: l.email, expiresAt: l.expires_at, revokedAt: l.revoked_at, firstUsedAt: l.first_used_at, lastUsedAt: l.last_used_at, boundName: l.bound_name, failedAttempts: l.failed_attempts, lockedUntil: l.locked_until, createdAt: l.created_at, via: l.created_via })),
       });
@@ -385,8 +411,19 @@ module.exports = function mountPbc(ctx) {
       if (b.allowDelegation !== undefined) add('allow_delegation', !!b.allowDelegation);
       if (b.status !== undefined) { if (!['draft', 'issued', 'closed'].includes(b.status)) return res.status(400).json({ error: 'Invalid status.' }); if (b.status === 'issued') return res.status(400).json({ error: 'Use the Issue action to issue a list.' }); add('status', b.status); }
       if (sets.length) await pool.query(`UPDATE pbc_lists SET ${sets.join(',')}, updated_at=NOW() WHERE tenant_id=$1 AND id=$2`, vals);
+      const wasSync = !!list.sync_controls; let sync = wasSync; if (b.syncControls !== undefined) sync = !!b.syncControls;
+      const prevAudits = (await listAudits(t, [list.id]))[list.id] || [];
       if (Array.isArray(b.audits)) await setListAudits(t, list.id, b.audits, who);
-      if (b.tags && typeof b.tags === 'object') await setListTags(t, list.id, b.tags);
+      if (sync && !((await listAudits(t, [list.id]))[list.id] || []).length) sync = false; // nothing to keep in sync with
+      const sentControls = b.tags && typeof b.tags === 'object' && Array.isArray(b.tags.control);
+      if (wasSync && !sync && !sentControls) {
+        // Turned off: the controls shown until now stay as they are.
+        const frozen = await auditControlLabels(t, prevAudits);
+        await pool.query(`DELETE FROM pbc_list_tags WHERE tenant_id=$1 AND list_id=$2 AND kind='control'`, [t, list.id]);
+        for (const v of frozen) await pool.query(`INSERT INTO pbc_list_tags (list_id, tenant_id, kind, value) VALUES ($1,$2,'control',$3) ON CONFLICT DO NOTHING`, [list.id, t, v]);
+      }
+      if (b.tags && typeof b.tags === 'object') await setListTags(t, list.id, b.tags, sync);
+      if (sync !== wasSync) await pool.query(`UPDATE pbc_lists SET sync_controls=$3 WHERE tenant_id=$1 AND id=$2`, [t, list.id, sync]);
       await logEvent(t, list.id, null, 'auditor', who, 'list_updated', { fields: Object.keys(b) }, req);
       res.json({ ok: true });
     } catch (e) { return fail(res, e, 'pbc'); }
@@ -559,8 +596,6 @@ module.exports = function mountPbc(ctx) {
     try {
       const t = req.currentTenantId, who = userName(req.currentUser);
       const list = await getList(t, req.params.id); if (!list) return res.status(404).json({ error: 'Request list not found.' });
-      const au = await listAudits(t, [list.id]);
-      if (!(au[list.id] || []).length) return res.status(409).json({ error: 'Tag the list to at least one audit before issuing it.' });
       const n = await pool.query(`SELECT COUNT(*)::int AS c, COUNT(*) FILTER (WHERE NOT EXISTS (SELECT 1 FROM pbc_assignments a WHERE a.item_id=pbc_items.id))::int AS unassigned FROM pbc_items WHERE tenant_id=$1 AND list_id=$2 AND NOT withdrawn`, [t, list.id]);
       if (!n.rows[0].c) return res.status(409).json({ error: 'Add at least one request before issuing.' });
       await pool.query(`UPDATE pbc_items SET issued=true, updated_at=NOW() WHERE tenant_id=$1 AND list_id=$2 AND NOT withdrawn`, [t, list.id]);
@@ -777,7 +812,9 @@ module.exports = function mountPbc(ctx) {
         [t, listNo, name, s(b.round, 40), src.id, who, String(req.currentUser.user_id)])).rows[0];
       await setListAudits(t, nl.id, Array.isArray(b.audits) ? b.audits : [], who);
       const srcTags = await listTags(t, [src.id]); const keep = Object.assign({}, srcTags[src.id] || {}); delete keep.round;
-      await setListTags(t, nl.id, keep);
+      const syncRf = !!src.sync_controls && (Array.isArray(b.audits) ? b.audits : []).length > 0;
+      if (syncRf) await pool.query(`UPDATE pbc_lists SET sync_controls=true WHERE tenant_id=$1 AND id=$2`, [t, nl.id]);
+      await setListTags(t, nl.id, keep, syncRf);
       const first = await reserveRequestNos(t, items.length);
       let n = 0;
       for (let i = 0; i < items.length; i++) {

@@ -64,3 +64,15 @@ Note: the rest of the app has no per-route role checks, so this guard is what ke
 **Not built:** admin approval of contributor accounts (you said "nothing yet"; natural place is a `pending` state set in `POST /contributors`), per-audit scoping for non-contributor staff, MFA enforcement for contributors (uses whatever the main login does). A contributor can still "share/hand off" a request to another person by email (creates a link recipient) when the list allows delegation; turn delegation off per list in Settings if you do not want that.
 
 **New/changed files:** `pbc.js`, `public/pbc-contributor.html` (new), `public/pbc-portal.js`, `public/pbc-auditor.js`, `server.js` (guard line, 5 extra ctx params, two super-admin checks), `public/index.html` (role option + role badge only).
+
+
+## Audit Requests page, optional audits, synced controls (added 2026-12-25)
+
+- **Full page:** Audit Requests is now a page in the Audits area (left menu, between Audits and Audit Findings), not a pop-up. The request-list workspace and the small dialogs are still pop-ups.
+- **Audit is optional:** a request list no longer needs an audit to be issued. It can be linked to any number of audits, or to none ("No audit"). The "Needs audit link" pill, filter and warning are gone.
+- **Audit picker (first field of New / Roll forward / Edit):** "No audit" checkbox plus the audits with the same filters as the Audits page (type, status, show archived, internal control) and a name search. Selections persist while filtering.
+- **Header button:** on an audit's own page, **Audit Requests** opens the page filtered to that audit and pre-selects it in New list / Roll forward (changeable, including to No audit). Opening from the left menu pre-selects nothing.
+- **Dropdowns:** workpapers, internal controls, entities and financial statement accounts use a searchable multi-select dropdown (select all shown, clear, add a typed value).
+- **Internal controls sync:** new column `pbc_lists.sync_controls` (additive migration). When on, the list's internal controls are calculated live from the controls linked to the workpapers of its audits (`workpapers.linked_controls`), so they follow later changes. Turning it off keeps the controls as they were at that moment and stops further updates. Sync needs at least one audit. Roll forward keeps sync on if the source list had it and audits are chosen.
+- **Server:** `POST /api/pbc/audit-controls` (preview), `syncControls` on create/update, `listTags()` overrides control tags for synced lists.
+- **Limit:** the control calculation uses controls linked directly to workpapers (the same data the audit page aggregates, minus the demo-only static risk links). Test on a production copy before pushing.
