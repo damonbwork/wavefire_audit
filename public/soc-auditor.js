@@ -45,7 +45,7 @@
   // ───────────── styles ─────────────
   var css = '.soc-ov{position:fixed;inset:0;background:rgba(15,30,55,.5);z-index:9000;display:flex;align-items:center;justify-content:center;padding:2vh 2vw}' +
     '.soc-win{background:var(--bg-primary,#fff);color:var(--text-primary,#1a2433);border-radius:10px;width:min(1500px,97vw);max-height:96vh;display:flex;flex-direction:column;box-shadow:0 12px 40px rgba(0,0,0,.35);font-size:13px}' +
-    '.soc-win.sm{width:min(560px,96vw)}.soc-win.md{width:min(860px,96vw)}' +
+    '.soc-win.full{width:100%;height:100%;max-height:100%}.soc-win.sm{width:min(560px,96vw)}.soc-win.md{width:min(860px,96vw)}' +
     '.soc-hd{padding:12px 18px;border-bottom:1px solid var(--border-light,#e1e5ec);display:flex;gap:12px;align-items:center;justify-content:space-between}.soc-hd h2{margin:0;font-size:16px}' +
     '.soc-bd{padding:12px 18px;overflow:auto;flex:1;min-height:0}.soc-ft{padding:10px 18px;border-top:1px solid var(--border-light,#e1e5ec);display:flex;gap:8px;justify-content:flex-end;align-items:center}' +
     '.soc-win button,.soc-win input,.soc-win select,.soc-win textarea{font:inherit}.soc-b{padding:6px 12px;border:1px solid var(--border-medium,#b9c1ce);border-radius:6px;background:var(--bg-primary,#fff);color:inherit;cursor:pointer}' +
@@ -63,9 +63,17 @@
     '.soc-grid2{display:grid;grid-template-columns:150px 1fr;gap:6px 10px;align-items:center}.soc-hl{position:absolute;background:rgba(255,214,0,.45);border-radius:2px;pointer-events:none}';
   document.head.appendChild(h('style', { text: css }));
 
+  // Height of the app's top menu bar, so windows open below it and the WaveFire menus stay visible.
+  function topOffset() {
+    try {
+      var el = document.querySelector('.wf-nav-item'), vw = window.innerWidth;
+      while (el && el !== document.body) { var r = el.getBoundingClientRect(); if (r.top < 4 && r.height >= 24 && r.height < 140 && r.width > vw * 0.6) return Math.ceil(r.bottom); el = el.parentElement; }
+    } catch (e) {}
+    return 0;
+  }
   function modal(opts) {
     opts = opts || {};
-    var ov = h('div', { class: 'soc-ov' }), win = h('div', { class: 'soc-win ' + (opts.size || '') });
+    var ov = h('div', { class: 'soc-ov', style: 'top:' + topOffset() + 'px' }), win = h('div', { class: 'soc-win ' + (opts.size || '') });
     var hd = h('div', { class: 'soc-hd' }, h('h2', { text: opts.title || '' }));
     var bd = h('div', { class: 'soc-bd' }), ft = h('div', { class: 'soc-ft' });
     function close() { ov.remove(); if (opts.onclose) opts.onclose(); }
@@ -103,9 +111,27 @@
 
   // ═════════════════════════ START SCREEN ═════════════════════════
   var startM = null;
+  // The start screen is a full page in the Audits area (like Audit Findings), not a pop-up.
+  function ensureSection() {
+    var sec = document.getElementById('aud-section-soc');
+    if (sec) return sec;
+    var res = document.getElementById('aud-section-results');
+    sec = document.createElement('div'); sec.id = 'aud-section-soc'; sec.className = 'aud-section';
+    if (res && res.parentNode) { sec.style.cssText = 'display:none;flex:1;min-width:0;padding:22px 26px;flex-direction:column;gap:12px;overflow:hidden'; res.parentNode.insertBefore(sec, res.nextSibling); }
+    else { sec.style.cssText = 'display:none;position:fixed;left:0;right:0;bottom:0;top:' + topOffset() + 'px;z-index:8000;background:var(--bg-primary,#fff);padding:22px 26px;flex-direction:column;gap:12px'; document.body.appendChild(sec); }
+    return sec;
+  }
   async function openStart() {
-    if (startM && document.body.contains(startM.ov)) return;
-    startM = modal({ title: 'SOC Reports', size: '', dismiss: false });
+    var sec = ensureSection();
+    if (typeof showAuditsSection === 'function' && sec.className.indexOf('aud-section') >= 0 && sec.style.position !== 'fixed') showAuditsSection('soc'); else sec.style.display = 'flex';
+    if (!startM || startM.ov !== sec) {
+      clear(sec);
+      var body = h('div', { class: 'soc-bd', style: 'padding:0;flex:1;min-height:0;overflow:auto' }), foot = h('div', { class: 'soc-ft', style: 'padding:10px 0 0;flex-wrap:wrap' });
+      var head = h('div', { class: 'soc-row soc-sp' }, h('div', null, h('div', { class: 'pt', style: 'font-size:20px;font-weight:600', text: 'SOC Reports' }), h('div', { class: 'ps soc-mut', text: 'Service organization reports: search, review, request, roll forward and export.' })),
+        sec.style.position === 'fixed' ? h('button', { class: 'soc-b', text: 'Close', onclick: function () { sec.style.display = 'none'; } }) : null);
+      sec.appendChild(head); sec.appendChild(body); sec.appendChild(foot);
+      startM = { ov: sec, body: body, foot: foot };
+    }
     await loadAudits(); await renderStart();
   }
   function countCell(c) {
@@ -127,6 +153,7 @@
       }),
       h('label', { class: 'soc-sm' }, h('input', { type: 'checkbox', checked: f.group, onchange: function (e) { f.group = e.target.checked; renderStart(); } }), ' Group subservice reports under parent'));
     m.body.appendChild(bar);
+    m.body.appendChild(h('div', { class: 'soc-mut soc-sm', style: 'margin-bottom:6px', text: ST.reports.length + ' report' + (ST.reports.length === 1 ? '' : 's') + (f.year || f.purpose || f.q || f.chip ? ' match the filters' : '') }));
     var rows = ST.reports.slice();
     if (f.group) { // children directly under the report that requires them
       var byId = {}; rows.forEach(function (r) { byId[r.id] = r; });
@@ -227,7 +254,7 @@
   // ═════════════════════════ REVIEW ═════════════════════════
   var RV = null; // current review state
   async function openReview(id, opts) {
-    var m = modal({ title: 'SOC report', dismiss: false, onclose: function () { RV = null; if (startM && document.body.contains(startM.ov)) renderStart(); } });
+    var m = modal({ title: 'SOC report', size: 'full', dismiss: false, onclose: function () { RV = null; if (startM && document.body.contains(startM.ov)) renderStart(); } });
     RV = { m: m, id: id, d: null, tab: 'key', linkId: null };
     await rvReload();
     if (opts && opts.extract) startExtraction();
@@ -818,7 +845,6 @@
       btn = res.cloneNode(true); btn.id = 'aud-btn-soc'; btn.removeAttribute('onclick');
       btn.style.background = 'transparent'; btn.style.color = 'var(--text-secondary)'; btn.style.fontWeight = '500';
       var icon = btn.querySelector('i'); if (icon) icon.className = 'ti ti-shield-check'; var span = btn.querySelector('span'); if (span) span.textContent = 'SOC Reports';
-      btn.classList.remove('aud-nav-btn'); // opens a window; it is not one of the section buttons
       btn.addEventListener('click', openStart);
     }
     if (btn.nextSibling !== res) res.parentNode.insertBefore(btn, res); // immediately above Audit Findings
