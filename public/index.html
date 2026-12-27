@@ -46589,18 +46589,18 @@ async function validateSampleDataAgainstFiles(ref) {
 // explanation" inside it swaps that for the check-by-check table. A click
 // outside closes it; a click on the ? again unpins it.
 var SD_HELP_SUMMARY = {
-  plainHead: true,
+  flat: true, // plain look: bold headings, no shading, no cell borders
   head: ['Button', 'Purpose', 'Modifies the Sample Data Grid?', 'Other'],
   rows: [
     { key: 'validate', cells: [
       'Locate Sample Data in Sample Files',
-      'Validate the sample files contain all of the data in the Sample Data Grid.  Useful to ensure all of the necessary Sample Files have been obtained prior to performing attribute testing and validate all of the sample data information.',
+      'Validate the sample files contain all the data in the Sample Data Grid.  Useful to ensure all the necessary Sample Files have been obtained prior to performing attribute testing and validate all of the sample data information.',
       'Adds notes to the "Located in sample files" column and the red \u00d7.  These notes can be cleared by selecting the Clear Located marks button.',
       'If the system identifies any potential new sample data, the user is presented with the option to add the new row(s).'] },
     { key: 'extract', cells: [
       'Extract New Sample Data from Sample Files',
       'User can extract new information from the Sample Files which may be helpful and add to the Sample Data Grid.',
-      'Provides the user with a view of any new information identified from the Sample Files for the user to review.  User has an opportunity to review the data and an election to add the data to the Sample Data Grid (Add Extracted Results).\n\nAny new fields added to the Sample Data Grid are marked as "Extracted" in the column header.',
+      'Provides the user with a view of any new information identified from the Sample Files for the user to review.  User has an opportunity to review the data and an election to add the data to the Sample Data Grid.\n\nAny new fields added to the Sample Data Grid are marked as "Extracted" in the column header.',
       'The user must describe new information (new fields) for the system to search the Sample Files.  An agent inspects each sample file looking for this information.'] }
   ]
 };
@@ -46666,17 +46666,19 @@ function _sdHelpEl() {
 }
 
 function _sdHelpTable(spec, highlightKey) {
-  var th = 'white-space:normal;padding:6px 8px;text-align:left;background:var(--bg-secondary,#f3f5f8);border-bottom:0.5px solid var(--border-light,#d9dee5);font-weight:' + (spec.plainHead ? '400' : '700') + ';vertical-align:bottom';
+  var th = spec.flat
+    ? 'white-space:normal;padding:6px 12px 6px 0;text-align:left;font-weight:700;vertical-align:bottom'
+    : 'white-space:normal;padding:6px 8px;text-align:left;background:var(--bg-secondary,#f3f5f8);border-bottom:0.5px solid var(--border-light,#d9dee5);font-weight:700;vertical-align:bottom';
   var html = '<table style="width:100%;min-width:0;table-layout:auto;border-collapse:collapse;line-height:1.45;white-space:normal"><thead><tr>' +
     spec.head.map(function(h){ return '<th style="' + th + '">' + escHtml(h) + '</th>'; }).join('') + '</tr></thead><tbody>';
   spec.rows.forEach(function(r){
     var cells = r.cells || r, hl = r.key && r.key === highlightKey;
     var isStage = !r.cells && cells[0];
-    html += '<tr style="border-bottom:0.5px solid var(--border-light,#e5e7eb);' + (hl ? 'background:#fff7ed;' : '') + (isStage ? 'border-top:1px solid #cbd5e1;' : '') + '">' +
+    html += '<tr style="' + (spec.flat ? '' : 'border-bottom:0.5px solid var(--border-light,#e5e7eb);' + (hl ? 'background:#fff7ed;' : '') + (isStage ? 'border-top:1px solid #cbd5e1;' : '')) + '">' +
       cells.map(function(c, i){
         var bold = (r.cells && i === 0) || (!r.cells && i === 0);
         var center = (!r.cells && (i === 2 || i === 3)) || (r.cells && i === 0);
-        return '<td style="white-space:normal;word-break:normal;overflow-wrap:anywhere;padding:6px 8px;vertical-align:top;' + (bold ? 'font-weight:700;' : '') + (center ? 'min-width:150px;' : '') + '">' + escHtml(c).replace(/\n/g, '<br>') + '</td>';
+        return '<td style="white-space:normal;word-break:normal;overflow-wrap:anywhere;padding:' + (spec.flat ? '6px 12px 14px 0' : '6px 8px') + ';vertical-align:top;' + (bold ? 'font-weight:700;' : '') + (center ? 'min-width:150px;' : '') + '">' + escHtml(c).replace(/\n/g, '<br>') + '</td>';
       }).join('') + '</tr>';
   });
   return html + '</tbody></table>';
@@ -46699,7 +46701,7 @@ function _sdHelpRender() {
     btns = '<button type="button" data-help-go="short" class="btn-s" style="' + bs + '">Back</button> ' +
            '<button type="button" data-help-go="full" class="btn-s" style="' + hot + '">Full explanation</button>';
     body = _sdHelpTable(SD_HELP_SUMMARY, _sdHelp.key) +
-           '<div style="margin-top:8px;font-size:11px;color:var(--text-tertiary,#6b7280)">The row for this button is shaded. Click outside this box to close it.</div>';
+           '<div style="margin-top:8px;font-size:11px;color:var(--text-tertiary,#6b7280)">Click outside this box to close it.</div>';
   } else {
     title = 'What each button checks (full explanation)';
     btns = '<button type="button" data-help-go="summary" class="btn-s" style="' + bs + '">Back to summary</button>';
