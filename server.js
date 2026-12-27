@@ -10218,6 +10218,12 @@ require('./pbc')({
   generateSecureToken, hashSetupToken: hashToken, sendPasswordSetupEmail, SMTP_CONFIGURED, APP_BASE_URL,
 });
 
+// ── SOC report review — off unless SOC_ENABLED=true. See soc.js and design-documents/soc-build-notes.md.
+require('./soc')({
+  app, pool, express, multer, crypto, path, fail, DEFAULT_TENANT_ID, STORAGE_CONFIGURED,
+  uploadFileToStorage, verifyFileInStorage, getFileFromStorage, deleteFileFromStorage,
+});
+
 // ── Serve the frontend HTML (after all /api routes) ──────────────────────────
 app.use(express.static(path.join(__dirname, 'public')));
 
