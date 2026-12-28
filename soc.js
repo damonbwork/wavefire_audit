@@ -647,7 +647,8 @@ module.exports = function mountSoc(ctx) {
   }));
   S.post('/reports', wrap(async (req, res) => {
     const t = T(req), b = req.body || {};
-    const org = await ensureOrg(t, b.orgName, b.orgId);
+    // An imported report may start without a name: the service organization is then read from the report itself.
+    const org = (!s(b.orgName).trim() && !b.orgId && b.identifyFromReport === true) ? { id: null, name: '' } : await ensureOrg(t, b.orgName, b.orgId);
     const ref = await nextRef(t);
     const { rows } = await pool.query(`INSERT INTO soc_reports (tenant_id, ref_no, org_id, org_name, label, soc_standard, report_type, created_by) VALUES ($1,$2,$3,$4,$5,$6,$7,$8) RETURNING *`,
       [t, ref, org.id, org.name, s(b.label, 200), oneOf(b.socStandard, STANDARDS, ''), oneOf(b.reportType, TYPES, ''), A(req)]);
@@ -729,6 +730,8 @@ module.exports = function mountSoc(ctx) {
     const fill = (col, cur, v) => { if (v && !cur) { vals.push(v); set.push(col + '=$' + vals.length); } };
     fill('soc_standard', r.soc_standard, oneOf(m.socStandard, STANDARDS, '')); fill('report_type', r.report_type, oneOf(m.reportType, TYPES, ''));
     fill('from_date', dstr(r.from_date), dOrNull(m.fromDate)); fill('through_date', dstr(r.through_date), dOrNull(m.throughDate)); fill('as_of_date', dstr(r.as_of_date), dOrNull(m.asOfDate)); fill('letter_date', dstr(r.letter_date), dOrNull(m.letterDate));
+    fill('label', r.label, s(m.systemName, 200));
+    if (!r.org_name && s(m.serviceOrganization).trim()) { const org = await ensureOrg(t, m.serviceOrganization, null); vals.push(org.id); set.push('org_id=$' + vals.length); vals.push(org.name); set.push('org_name=$' + vals.length); }
     fill('service_auditor', r.service_auditor, s(m.serviceAuditor, 300)); fill('signing_city', r.signing_city, s(m.signingCity, 200));
     if (set.length) await pool.query(`UPDATE soc_reports SET ${set.join(', ')}, updated_at=NOW() WHERE tenant_id=$1 AND id=$2`, vals);
     let pos = b.items.length;
