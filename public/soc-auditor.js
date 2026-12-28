@@ -250,8 +250,22 @@
 
   // ═════════════════════════ REVIEW ═════════════════════════
   var RV = null; // current review state
+  // A report opens as a full page inside the same Audits section as the start screen, so the WaveFire menus stay visible. It is not a pop-up.
+  function pageView(opts) {
+    var sec = startM.ov, hidden = [];
+    Array.prototype.forEach.call(sec.children, function (c) { hidden.push([c, c.style.display]); c.style.display = 'none'; });
+    var win = h('div', { class: 'soc-win full', style: 'flex:1 1 auto;min-height:0;width:100%;height:auto;max-height:none;box-shadow:none;border-radius:0;background:transparent' });
+    var title = h('h2', { text: opts.title || '' }), hd = h('div', { class: 'soc-hd', style: 'padding-left:0;padding-right:0' }, title);
+    var bd = h('div', { class: 'soc-bd', style: 'padding-left:0;padding-right:0' }), ft = h('div', { class: 'soc-ft', style: 'padding-left:0;padding-right:0' });
+    var closed = false;
+    function close() { if (closed) return; closed = true; win.remove(); hidden.forEach(function (x) { x[0].style.display = x[1]; }); if (opts.onclose) opts.onclose(); }
+    hd.appendChild(h('button', { class: 'soc-b', text: '\u2039 Back to SOC Reports', onclick: close }));
+    win.appendChild(hd); win.appendChild(bd); win.appendChild(ft); sec.appendChild(win);
+    return { ov: win, win: win, body: bd, foot: ft, close: close, setTitle: function (t) { title.textContent = t; } };
+  }
   async function openReview(id, opts) {
-    var m = modal({ title: 'SOC report', size: 'full', dismiss: false, onclose: function () { RV = null; if (startM && document.body.contains(startM.ov)) renderStart(); } });
+    if (!startM || !document.body.contains(startM.ov)) await openStart();
+    var m = pageView({ title: 'SOC report', onclose: function () { RV = null; if (startM && document.body.contains(startM.ov)) renderStart(); } });
     RV = { m: m, id: id, d: null, tab: 'key', linkId: null };
     await rvReload();
     if (opts && opts.extract) startExtraction();
