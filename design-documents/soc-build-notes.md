@@ -30,3 +30,10 @@ OCR for scanned PDFs (flagged instead); automated lookups against CPAverify/AICP
 
 ## Known limits
 JSZip is loaded from cdnjs for XLSX; if blocked, the export falls back to CSV files. The PDF summary uses the browser print dialog. Large reports (hundreds of pages) take several minutes to read because of the AI rate limit.
+
+## Update: extraction coverage, system numbers, year end and bridge letter
+- Items keep the report's own numbering (`ref`) and also get a system number (OBJ-/CTL-/CUEC-n, `data.sysNo`). Exceptions and test results link back to their control (nested under the control or in a top-level `tests` array by `controlRef`; a placeholder control is created if the reference is missing).
+- CUEC mapping works with no audit link (`soc_mappings.report_id`, `link_id` now nullable). Proposals run when the report is read and are copied into each audit link when one is made.
+- `soc_reports.year_end`, `bridge_needed`, `bridge_needed_manual`: bridge letter needed when period-through + 3 calendar months is before the company year end. The checkbox is calculated; a manual setting overrides and can be reset. The facts bridge rule now uses calendar months.
+- Client reading: 6-page / 24k-char chunks; truncated or unparseable answers are split and re-read; partial JSON is repaired; the finish screen shows counts and warns when no controls/objectives were found or pages were skipped.
+- Migration: ALTER on soc_reports and soc_mappings (incl. DROP NOT NULL on link_id). Test on a production copy first.

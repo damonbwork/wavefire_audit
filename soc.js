@@ -117,6 +117,13 @@ module.exports = function mountSoc(ctx) {
          from_date DATE, through_date DATE, as_of_date DATE, letter_date DATE, service_auditor TEXT DEFAULT '', signing_city TEXT DEFAULT '', firm_id UUID,
          prior_report_id UUID, superseded_by UUID, next_ss_no INTEGER NOT NULL DEFAULT 1, page_count INTEGER, archived BOOLEAN NOT NULL DEFAULT false,
          created_by TEXT DEFAULT '', created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(), updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(), UNIQUE (tenant_id, ref_no))`,
+      `ALTER TABLE soc_reports ADD COLUMN IF NOT EXISTS opinion TEXT DEFAULT ''`,
+      `ALTER TABLE soc_reports ADD COLUMN IF NOT EXISTS service_description TEXT DEFAULT ''`,
+      `ALTER TABLE soc_reports ADD COLUMN IF NOT EXISTS service_description_page INTEGER`,
+      `ALTER TABLE soc_reports ADD COLUMN IF NOT EXISTS service_description_quote TEXT DEFAULT ''`,
+      `ALTER TABLE soc_reports ADD COLUMN IF NOT EXISTS year_end DATE`,
+      `ALTER TABLE soc_reports ADD COLUMN IF NOT EXISTS bridge_needed BOOLEAN`,
+      `ALTER TABLE soc_reports ADD COLUMN IF NOT EXISTS bridge_needed_manual BOOLEAN NOT NULL DEFAULT false`,
       `CREATE INDEX IF NOT EXISTS soc_reports_tenant_idx ON soc_reports (tenant_id, archived)`,
       `CREATE TABLE IF NOT EXISTS soc_documents (
          id UUID PRIMARY KEY DEFAULT gen_random_uuid(), tenant_id TEXT NOT NULL, report_id UUID, kind TEXT NOT NULL DEFAULT 'evidence', storage_key TEXT NOT NULL,
@@ -143,6 +150,10 @@ module.exports = function mountSoc(ctx) {
          id UUID PRIMARY KEY DEFAULT gen_random_uuid(), tenant_id TEXT NOT NULL, link_id UUID NOT NULL, item_id UUID NOT NULL, target_type TEXT NOT NULL, target_id TEXT NOT NULL DEFAULT '',
          entity_ids JSONB NOT NULL DEFAULT '[]', coverage TEXT DEFAULT 'full', note TEXT DEFAULT '', state TEXT NOT NULL DEFAULT 'proposed', score NUMERIC, added_to_rcm BOOLEAN NOT NULL DEFAULT false,
          decided_by TEXT DEFAULT '', decided_at TIMESTAMPTZ, created_at TIMESTAMPTZ NOT NULL DEFAULT NOW())`,
+      `ALTER TABLE soc_mappings ALTER COLUMN link_id DROP NOT NULL`,
+      `ALTER TABLE soc_mappings ADD COLUMN IF NOT EXISTS report_id UUID`,
+      `UPDATE soc_mappings m SET report_id = l.report_id FROM soc_links l WHERE m.link_id = l.id AND m.report_id IS NULL`,
+      `CREATE INDEX IF NOT EXISTS soc_mappings_report_idx ON soc_mappings (tenant_id, report_id)`,
       `CREATE INDEX IF NOT EXISTS soc_mappings_idx ON soc_mappings (tenant_id, link_id)`,
       `CREATE TABLE IF NOT EXISTS soc_carry (
          id UUID PRIMARY KEY DEFAULT gen_random_uuid(), tenant_id TEXT NOT NULL, report_id UUID NOT NULL, purpose TEXT NOT NULL, kind TEXT NOT NULL, ref TEXT DEFAULT '', text TEXT DEFAULT '',
@@ -210,6 +221,7 @@ module.exports = function mountSoc(ctx) {
     const linkIds = links.map(l => l.id);
     const orgIds = Array.from(new Set(reports.map(r => r.org_id).filter(Boolean)));
     const firmIds = Array.from(new Set(reports.map(r => r.firm_id).filter(Boolean)));
+    const rmaps = await by(`SELECT * FROM soc_mappings WHERE tenant_id=$1 AND link_id IS NULL AND report_id = ANY($2::uuid[]) ORDER BY created_at`, [t, ids]);
     const [decs, maps, dets, concl, exdocs, signoffs, soItems, orgs, firms] = await Promise.all([
       linkIds.length ? by(`SELECT * FROM soc_decisions WHERE tenant_id=$1 AND link_id = ANY($2::uuid[])`, [t, linkIds]) : [],
       linkIds.length ? by(`SELECT * FROM soc_mappings WHERE tenant_id=$1 AND link_id = ANY($2::uuid[]) ORDER BY created_at`, [t, linkIds]) : [],
@@ -225,7 +237,7 @@ module.exports = function mountSoc(ctx) {
     const firmMap = {}; firms.forEach(f => { firmMap[f.id] = f; });
     reports.forEach(r => {
       out[r.id] = { r, org: r.org_id ? orgMap[r.org_id] || null : null, firm: r.firm_id ? firmMap[r.firm_id] || null : null,
-        items: items.filter(i => i.report_id === r.id), tests: tests.filter(x => x.report_id === r.id), links: links.filter(l => l.report_id === r.id),
+        rmaps: rmaps.filter(m => m.report_id === r.id), items: items.filter(i => i.report_id === r.id), tests: tests.filter(x => x.report_id === r.id), links: links.filter(l => l.report_id === r.id),
         bridges: bridges.filter(x => x.report_id === r.id), docs: docs.filter(x => x.report_id === r.id),
         requests: reqs.filter(x => x.report_id === r.id || (r.org_id && x.org_id === r.org_id)), byLink: {} };
       out[r.id].links.forEach(l => {
@@ -244,15 +256,21 @@ module.exports = function mountSoc(ctx) {
   }
 
   // ───────────────────────── Facts: everything computed from stored data ─────────────────────────
-  const effectiveDate = r => (r.report_type === 'Type 1' ? (dstr(r.as_of_date) || dstr(r.through_date)) : (dstr(r.through_date) || dstr(r.as_of_date)));
+  function addMonths(d, n) { // 'YYYY-MM-DD' + n calendar months, clamped to the month end
+    const [y, m, dd] = String(d).slice(0, 10).split('-').map(Number); const t = new Date(Date.UTC(y, m - 1 + n, 1)); const last = new Date(Date.UTC(t.getUTCFullYear(), t.getUTCMonth() + 1, 0)).getUTCDate();
+    return t.getUTCFullYear() + '-' + String(t.getUTCMonth() + 1).padStart(2, '0') + '-' + String(Math.min(dd, last)).padStart(2, '0');
+  }
+  const bridgeNeededCalc = r => (dstr(r.through_date) && dstr(r.year_end)) ? addMonths(dstr(r.through_date), 3) < dstr(r.year_end) : null;
+  const effectiveDate = r => dstr(r.through_date); // Type 1: the single report date is held as the through date
   const subMethod = it => (it.data && (it.data.methodConfirmed || it.data.methodProposed)) || '';
+  const normOp = v => { const x = String(v || '').trim().toLowerCase(); return x === 'unqualified' ? 'unmodified' : (OPINIONS.includes(x) ? x : ''); };
   const worstOpinion = ops => { const rank = { unmodified: 0, qualified: 1, disclaimer: 2, adverse: 3 }; let w = null; ops.forEach(o => { const v = (o.data || {}).opinion; if (v in rank && (w === null || rank[v] > rank[w])) w = v; }); return w; };
 
   function facts(b, link, allBundles) {
     const r = b.r, L = link ? b.byLink[link.id] : null;
     const byKind = k => b.items.filter(i => i.kind === k);
     const scopeOf = it => (L && L.dec[it.id] ? L.dec[it.id].status : 'undecided');
-    const confirmed = new Set(L ? L.maps.filter(m => m.state === 'confirmed').map(m => m.item_id) : []);
+    const confirmed = new Set((L ? L.maps : (b.rmaps || [])).filter(m => m.state === 'confirmed').map(m => m.item_id)); // unlinked: report-level mappings
     const objectives = byKind('objective'), controls = byKind('control'), cuecs = byKind('cuec');
     const mappedItem = it => confirmed.has(it.id); // only CUECs are mapped to the RCM
     const count = (list, mapping) => {
@@ -264,16 +282,16 @@ module.exports = function mountSoc(ctx) {
     const f = { controls: count(controls, false), cuecs: count(cuecs, true), objectives: count(objectives, false) };
     // opinion
     const ops = byKind('opinion');
-    f.opinion = worstOpinion(ops);
+    f.opinion = normOp(b.r.opinion) || worstOpinion(ops); // the report's own overall opinion field wins; otherwise the worst of the three
     f.opinions = ops.map(o => ({ kind: o.ref, opinion: (o.data || {}).opinion || '' }));
     // coverage and bridge
     const eff = effectiveDate(r);
     f.effectiveDate = eff;
-    const ref = link ? dstr(link.reference_date) : null;
+    const ref = (link && dstr(link.reference_date)) || dstr(r.year_end) || null; // the audit's reference date, else the company's year end
     f.referenceDate = ref;
     f.gapDays = eff && ref ? days(eff, ref) : null;
-    const thr = link ? link.bridge_days : 90;
-    f.bridgeRequired = f.gapDays !== null && f.gapDays > thr;
+    const thr = link ? link.bridge_days : 90, lim = Math.max(1, Math.round(thr / 30)); // limit in calendar months (default 3)
+    f.bridgeRequired = !!(eff && ref && addMonths(eff, lim) < ref);
     let bridge = 'not_required', bridgeBest = null;
     if (f.gapDays === null) bridge = 'unknown';
     else if (f.bridgeRequired) {
@@ -281,7 +299,7 @@ module.exports = function mountSoc(ctx) {
       bridgeBest = mine.reduce((best, x) => { const d = dstr(x.covers_through) || dstr(x.letter_date); return !best || (d && d > best.d) ? { d, x } : best; }, null);
       if (!bridgeBest || !bridgeBest.d) bridge = 'required_not_received';
       else if (!bridgeBest.x.no_changes || !bridgeBest.x.no_exceptions) bridge = 'received_review';
-      else if (days(bridgeBest.d, ref) > thr) bridge = 'received_gap';
+      else if (addMonths(bridgeBest.d, lim) < ref) bridge = 'received_gap';
       else bridge = 'received';
     }
     f.bridge = bridge;
@@ -336,7 +354,7 @@ module.exports = function mountSoc(ctx) {
     // B1
     const firm = b.firm;
     const firmValid = firm && firm.conclusion && (!firm.valid_until || dstr(firm.valid_until) >= today());
-    add('B1', ['Service auditor: ' + fmt(r.service_auditor) + (r.signing_city ? ', ' + r.signing_city : ''), firm ? 'Register: ' + firm.legal_name + (firm.conclusion ? ' · conclusion ' + firm.conclusion.replace('_', ' ') + (firm.valid_until ? ' valid until ' + dstr(firm.valid_until) : '') : ' · no conclusion yet') : 'Not linked to the service audit firm register'],
+    add('B1', ['Service auditor: ' + fmt(r.service_auditor), firm ? 'Register: ' + firm.legal_name + (firm.conclusion ? ' · conclusion ' + firm.conclusion.replace('_', ' ') + (firm.valid_until ? ' valid until ' + dstr(firm.valid_until) : '') : ' · no conclusion yet') : 'Not linked to the service audit firm register'],
       firmValid ? firm.conclusion : '', firmValid ? 'From the register conclusion.' : 'The auditor attests to competence and objectivity.');
     // B2
     const stdOk = link.purpose === 'SOX' ? r.soc_standard === 'SOC 1' : true;
@@ -412,7 +430,7 @@ module.exports = function mountSoc(ctx) {
   }
 
   // ───────────────────────── Serializers ─────────────────────────
-  const OP_RANK = { unmodified: 'Unmodified', qualified: 'Qualified', adverse: 'Adverse', disclaimer: 'Disclaimer' };
+  const OP_RANK = { unmodified: 'Unqualified', qualified: 'Qualified', adverse: 'Adverse', disclaimer: 'Disclaimer' };
   function requestState(b) {
     const rs = b.requests.filter(x => x.report_id === b.r.id || (!x.report_id && b.r.org_id && x.org_id === b.r.org_id));
     const open = rs.find(x => ['sent', 'acknowledged'].includes(x.status)) || rs.find(x => x.status === 'draft');
@@ -435,8 +453,8 @@ module.exports = function mountSoc(ctx) {
       id: r.id, refNo: r.ref_no, label: r.label, orgId: r.org_id, orgName: r.org_name, socStandard: r.soc_standard, reportType: r.report_type,
       report: r.file_doc_id ? { state: 'uploaded', uploadedAt: r.uploaded_at } : (r.processing_state === 'processing' ? { state: 'processing' } : { state: 'missing', request: requestState(b) }),
       processingState: r.processing_state,
-      fromDate: dstr(r.from_date), throughDate: dstr(r.through_date), asOfDate: dstr(r.as_of_date), letterDate: dstr(r.letter_date),
-      opinion: f.opinion ? OP_RANK[f.opinion] : '', links: b.links.map(linkOut), contextLink: link ? linkOut(link) : null,
+      fromDate: dstr(r.from_date), throughDate: dstr(r.through_date), letterDate: dstr(r.letter_date),
+      yearEnd: dstr(r.year_end), bridgeNeeded: r.bridge_needed, opinion: f.opinion ? OP_RANK[f.opinion] : '', links: b.links.map(linkOut), contextLink: link ? linkOut(link) : null,
       controls: f.controls.total ? { inScope: f.controls.inScope, outOfScope: f.controls.outOfScope, undecided: f.controls.undecided } : null,
       cuecs: f.cuecs.total ? { mapped: f.cuecs.mapped, inScope: f.cuecs.inScope, outOfScope: f.cuecs.outOfScope, undecided: f.cuecs.undecided } : null,
       subservice: f.subCounts, bridge: f.bridge, gapDays: f.gapDays, issueCount: f.issueCount, issues: f.issues, signoff: f.signoff,
@@ -466,9 +484,11 @@ module.exports = function mountSoc(ctx) {
     });
     return {
       report: { id: r.id, refNo: r.ref_no, label: r.label, orgId: r.org_id, orgName: r.org_name, socStandard: r.soc_standard, reportType: r.report_type, fileDocId: r.file_doc_id, uploadedAt: r.uploaded_at,
-        processingState: r.processing_state, processingNote: r.processing_note, fromDate: dstr(r.from_date), throughDate: dstr(r.through_date), asOfDate: dstr(r.as_of_date), letterDate: dstr(r.letter_date),
-        serviceAuditor: r.service_auditor, signingCity: r.signing_city, firmId: r.firm_id, priorReportId: r.prior_report_id, supersededBy: r.superseded_by, pageCount: r.page_count, createdAt: r.created_at, createdBy: r.created_by },
-      org: b.org ? orgOut(b.org) : null, firm: b.firm ? firmOut(b.firm) : null,
+        processingState: r.processing_state, processingNote: r.processing_note, fromDate: dstr(r.from_date), throughDate: dstr(r.through_date), letterDate: dstr(r.letter_date),
+        yearEnd: dstr(r.year_end), bridgeNeeded: r.bridge_needed, bridgeNeededManual: r.bridge_needed_manual, bridgeNeededCalc: bridgeNeededCalc(r),
+        opinion: normOp(r.opinion), serviceDescription: { text: r.service_description || '', page: r.service_description_page, quote: r.service_description_quote || '' },
+        serviceAuditor: r.service_auditor, firmId: r.firm_id, priorReportId: r.prior_report_id, supersededBy: r.superseded_by, pageCount: r.page_count, createdAt: r.created_at, createdBy: r.created_by },
+      rmappings: (b.rmaps || []).map(mapOut), org: b.org ? orgOut(b.org) : null, firm: b.firm ? firmOut(b.firm) : null,
       items: b.items.map(itemOut), tests: b.tests.map(testOut), links, bridges: b.bridges.map(bridgeOut), docs: b.docs.map(docOut), requests: b.requests.map(reqOut),
     };
   }
@@ -494,6 +514,13 @@ module.exports = function mountSoc(ctx) {
     const year = new Date().getUTCFullYear();
     const { rows } = await pool.query(`INSERT INTO soc_counters (tenant_id, year, next_no) VALUES ($1,$2,2) ON CONFLICT (tenant_id, year) DO UPDATE SET next_no = soc_counters.next_no + 1 RETURNING next_no`, [t, year]);
     return 'SOC-' + year + '-' + String(rows[0].next_no - 1).padStart(3, '0');
+  }
+  // "Bridge letter needed": the report's through date is more than 3 months before the company's year end. Recalculated whenever either
+  // date changes, unless the user has set the box by hand.
+  async function recalcBridge(t, reportId) {
+    const { rows } = await pool.query(`SELECT * FROM soc_reports WHERE tenant_id=$1 AND id=$2`, [t, reportId]); const r = rows[0]; if (!r || r.bridge_needed_manual) return;
+    const v = bridgeNeededCalc(r); if (v === null) return;
+    if (r.bridge_needed !== v) await pool.query(`UPDATE soc_reports SET bridge_needed=$3 WHERE tenant_id=$1 AND id=$2`, [t, reportId, v]);
   }
   async function ensureOrg(t, name, id) {
     if (id) { const { rows } = await pool.query(`SELECT * FROM soc_orgs WHERE tenant_id=$1 AND id=$2`, [t, id]); if (rows[0]) return rows[0]; }
@@ -544,8 +571,8 @@ module.exports = function mountSoc(ctx) {
   async function proposeMappings(t, link, actor) {
     const { rows: items } = await pool.query(`SELECT * FROM soc_items WHERE tenant_id=$1 AND report_id=$2 AND kind='cuec'`, [t, link.report_id]);
     const { rows: apps } = await pool.query(`SELECT * FROM soc_items WHERE tenant_id=$1 AND report_id=$2 AND kind='app'`, [t, link.report_id]);
-    const { rows: decs } = await pool.query(`SELECT * FROM soc_decisions WHERE link_id=$1`, [link.id]);
-    const { rows: maps } = await pool.query(`SELECT item_id FROM soc_mappings WHERE link_id=$1`, [link.id]);
+    const { rows: decs } = link.id ? await pool.query(`SELECT * FROM soc_decisions WHERE link_id=$1`, [link.id]) : { rows: [] };
+    const { rows: maps } = link.id ? await pool.query(`SELECT item_id FROM soc_mappings WHERE link_id=$1`, [link.id]) : await pool.query(`SELECT item_id FROM soc_mappings WHERE tenant_id=$1 AND report_id=$2 AND link_id IS NULL`, [t, link.report_id]);
     const skip = new Set(decs.filter(d => d.status === 'not_applicable').map(d => d.item_id)); maps.forEach(m => skip.add(m.item_id));
     const R = await rcm(t);
     const cands = { control: R.controls.map(c => ({ id: c.id, tk: tokens(c.name + ' ' + c.description) })), objective: R.objectives.map(o => ({ id: o.id, tk: tokens(o.title + ' ' + o.description) })) };
@@ -562,12 +589,23 @@ module.exports = function mountSoc(ctx) {
       const tk = tokens((it.title || '') + ' ' + (it.body || ''));
       const scored = pool_.map(c => ({ id: c.id, sc: similarity(tk, c.tk) })).filter(x => x.sc >= 0.18).sort((a, b) => b.sc - a.sc).slice(0, 2);
       for (const m of scored) {
-        await pool.query(`INSERT INTO soc_mappings (tenant_id, link_id, item_id, target_type, target_id, entity_ids, coverage, state, score) VALUES ($1,$2,$3,$4,$5,$6::jsonb,'full','proposed',$7)`,
-          [t, link.id, it.id, 'control', m.id, JSON.stringify(appFor(it)), Math.round(m.sc * 100) / 100]);
+        await pool.query(`INSERT INTO soc_mappings (tenant_id, link_id, report_id, item_id, target_type, target_id, entity_ids, coverage, state, score) VALUES ($1,$2,$3,$4,$5,$6,$7::jsonb,'full','proposed',$8)`,
+          [t, link.id || null, link.report_id, it.id, 'control', m.id, JSON.stringify(appFor(it)), Math.round(m.sc * 100) / 100]);
         created++;
       }
     }
     return created;
+  }
+  // When a report is linked to an audit, the CUEC mappings already made at report level are copied into the link, keeping their state.
+  async function copyReportMappings(t, link) {
+    const { rows } = await pool.query(`SELECT * FROM soc_mappings WHERE tenant_id=$1 AND report_id=$2 AND link_id IS NULL`, [t, link.report_id]);
+    let n = 0;
+    for (const m of rows) {
+      const ex = await pool.query(`SELECT 1 FROM soc_mappings WHERE link_id=$1 AND item_id=$2 AND target_type=$3 AND target_id=$4`, [link.id, m.item_id, m.target_type, m.target_id]); if (ex.rows.length) continue;
+      await pool.query(`INSERT INTO soc_mappings (tenant_id, link_id, report_id, item_id, target_type, target_id, entity_ids, coverage, note, state, score, decided_by, decided_at) VALUES ($1,$2,$3,$4,$5,$6,$7::jsonb,$8,$9,$10,$11,$12,$13)`,
+        [t, link.id, link.report_id, m.item_id, m.target_type, m.target_id, JSON.stringify(m.entity_ids || []), m.coverage, m.note, m.state, m.score, m.decided_by, m.decided_at]); n++;
+    }
+    return n;
   }
   async function applyCarry(t, reportId) {
     const { rows: carry } = await pool.query(`SELECT * FROM soc_carry WHERE tenant_id=$1 AND report_id=$2 AND applied=false`, [t, reportId]);
@@ -588,8 +626,8 @@ module.exports = function mountSoc(ctx) {
       if (!best) continue;
       const exists = await pool.query(`SELECT 1 FROM soc_mappings WHERE link_id=$1 AND item_id=$2 LIMIT 1`, [link.id, best.it.id]);
       if (!exists.rows.length) for (const tg of (c.targets || [])) {
-        await pool.query(`INSERT INTO soc_mappings (tenant_id, link_id, item_id, target_type, target_id, entity_ids, coverage, note, state, score) VALUES ($1,$2,$3,$4,$5,$6::jsonb,$7,$8,'carried_forward',$9)`,
-          [t, link.id, best.it.id, s(tg.targetType, 20), s(tg.targetId, 100), JSON.stringify(Array.isArray(tg.entityIds) ? tg.entityIds : []), s(tg.coverage, 20) || 'full', s(tg.note, 1000), Math.round(best.sc * 100) / 100]);
+        await pool.query(`INSERT INTO soc_mappings (tenant_id, link_id, report_id, item_id, target_type, target_id, entity_ids, coverage, note, state, score) VALUES ($1,$2,$10,$3,$4,$5,$6::jsonb,$7,$8,'carried_forward',$9)`,
+          [t, link.id, best.it.id, s(tg.targetType, 20), s(tg.targetId, 100), JSON.stringify(Array.isArray(tg.entityIds) ? tg.entityIds : []), s(tg.coverage, 20) || 'full', s(tg.note, 1000), Math.round(best.sc * 100) / 100, reportId]);
       }
       await pool.query(`UPDATE soc_carry SET applied=true WHERE id=$1`, [c.id]); n++;
     }
@@ -631,7 +669,7 @@ module.exports = function mountSoc(ctx) {
     const q = req.query || {};
     const yr = int(q.audit_year, 0, 1990, 2100);
     let out = Object.values(bundles).map(b => reportRow(b, all, { purpose: q.purpose, audit_year: yr || '' }));
-    if (yr) out = out.filter(r => { const d = r.reportType === 'Type 1' ? (r.asOfDate || r.throughDate) : (r.throughDate || r.asOfDate); return d && d.slice(0, 4) === String(yr); });
+    if (yr) out = out.filter(r => { const d = r.throughDate; return d && d.slice(0, 4) === String(yr); });
     if (q.purpose === 'Not linked') out = out.filter(r => !r.links.length);
     else if (q.purpose && PURPOSES.includes(q.purpose)) out = out.filter(r => r.links.some(l => l.purpose === q.purpose));
     if (q.q) { const n = norm(q.q); out = out.filter(r => norm(r.orgName + ' ' + r.refNo + ' ' + r.label).includes(n)); }
@@ -664,11 +702,16 @@ module.exports = function mountSoc(ctx) {
     if ('reportType' in x) add('report_type', oneOf(x.reportType, TYPES, ''));
     if ('label' in x) add('label', s(x.label, 200));
     if ('serviceAuditor' in x) add('service_auditor', s(x.serviceAuditor, 300));
-    if ('signingCity' in x) add('signing_city', s(x.signingCity, 200));
-    for (const [k, col] of [['fromDate', 'from_date'], ['throughDate', 'through_date'], ['asOfDate', 'as_of_date'], ['letterDate', 'letter_date']]) if (k in x) { if (x[k] && !isDate(x[k])) throw httpErr(400, k + ' must be a date (YYYY-MM-DD).'); add(col, x[k] || null); }
+    if ('yearEnd' in x) { if (x.yearEnd && !isDate(x.yearEnd)) throw httpErr(400, 'yearEnd must be a date (YYYY-MM-DD).'); add('year_end', x.yearEnd || null); }
+    if ('bridgeNeeded' in x) { if (x.bridgeNeeded === null) { add('bridge_needed_manual', false); } else { add('bridge_needed', !!x.bridgeNeeded); add('bridge_needed_manual', true); } }
+    if ('opinion' in x) { const o = normOp(x.opinion); if (x.opinion && !o) throw httpErr(400, 'Opinion must be unqualified, qualified, adverse or disclaimer.'); add('opinion', o); }
+    if ('serviceDescription' in x) add('service_description', s(x.serviceDescription, 8000));
+    if ('serviceDescriptionPage' in x) { const n = parseInt(x.serviceDescriptionPage, 10); add('service_description_page', Number.isFinite(n) && n > 0 && n < 5000 ? n : null); }
+    for (const [k, col] of [['fromDate', 'from_date'], ['throughDate', 'through_date'], ['letterDate', 'letter_date']]) if (k in x) { if (x[k] && !isDate(x[k])) throw httpErr(400, k + ' must be a date (YYYY-MM-DD).'); add(col, x[k] || null); }
     if ('orgName' in x || 'orgId' in x) { const org = await ensureOrg(t, x.orgName, x.orgId); add('org_id', org.id); add('org_name', org.name); }
     if (!set.length) return res.json({ ok: true });
     await pool.query(`UPDATE soc_reports SET ${set.join(', ')}, updated_at=NOW() WHERE tenant_id=$1 AND id=$2`, vals);
+    await recalcBridge(t, b.r.id);
     await logEvent(t, b.r.id, null, A(req), 'report.update', Object.keys(x), req);
     res.json({ ok: true });
   }));
@@ -729,15 +772,17 @@ module.exports = function mountSoc(ctx) {
     const m = x.meta || {}; const set = []; const vals = [t, r.id];
     const fill = (col, cur, v) => { if (v && !cur) { vals.push(v); set.push(col + '=$' + vals.length); } };
     fill('soc_standard', r.soc_standard, oneOf(m.socStandard, STANDARDS, '')); fill('report_type', r.report_type, oneOf(m.reportType, TYPES, ''));
-    fill('from_date', dstr(r.from_date), dOrNull(m.fromDate)); fill('through_date', dstr(r.through_date), dOrNull(m.throughDate)); fill('as_of_date', dstr(r.as_of_date), dOrNull(m.asOfDate)); fill('letter_date', dstr(r.letter_date), dOrNull(m.letterDate));
-    fill('label', r.label, s(m.systemName, 200));
+    fill('from_date', dstr(r.from_date), dOrNull(m.fromDate)); fill('through_date', dstr(r.through_date), dOrNull(m.throughDate) || dOrNull(m.asOfDate)); fill('letter_date', dstr(r.letter_date), dOrNull(m.letterDate));
+    fill('label', r.label, s(m.systemName, 200)); fill('opinion', normOp(r.opinion), normOp(m.opinion));
+    { const sd = m.serviceDescription || {}, txt = s(sd.text, 8000).trim(); if (!r.service_description && txt.length >= 40) { vals.push(txt); set.push('service_description=$' + vals.length); const pn = parseInt(sd.page, 10); vals.push(Number.isFinite(pn) && pn > 0 && pn < 5000 ? pn : null); set.push('service_description_page=$' + vals.length); vals.push(s(sd.quote, 400)); set.push('service_description_quote=$' + vals.length); } }
     if (!r.org_name && s(m.serviceOrganization).trim()) { const org = await ensureOrg(t, m.serviceOrganization, null); vals.push(org.id); set.push('org_id=$' + vals.length); vals.push(org.name); set.push('org_name=$' + vals.length); }
-    fill('service_auditor', r.service_auditor, s(m.serviceAuditor, 300)); fill('signing_city', r.signing_city, s(m.signingCity, 200));
+    fill('service_auditor', r.service_auditor, s(m.serviceAuditor, 300));
     if (set.length) await pool.query(`UPDATE soc_reports SET ${set.join(', ')}, updated_at=NOW() WHERE tenant_id=$1 AND id=$2`, vals);
     let pos = b.items.length;
     const ins = async (kind, f) => {
+      const data = { ...(f.data || {}) }; if (SYS_PREFIX[kind]) data.sysNo = nextSysNo(b.items, kind);
       const { rows } = await pool.query(`INSERT INTO soc_items (tenant_id, report_id, kind, ref, parent_id, title, body, page, quote, position, data, source) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11::jsonb,'ai') RETURNING *`,
-        [t, r.id, kind, s(f.ref, 100), f.parentId || null, s(f.title, 500), s(f.body, 6000), pg(f.page), s(f.quote, 1500), pos++, JSON.stringify(f.data || {})]);
+        [t, r.id, kind, s(f.ref, 100), f.parentId || null, s(f.title, 500), s(f.body, 6000), pg(f.page), s(f.quote, 1500), pos++, JSON.stringify(data)]);
       b.items.push(rows[0]); return rows[0];
     };
     for (const o of clampList(x.opinions, 10)) {
@@ -767,6 +812,14 @@ module.exports = function mountSoc(ctx) {
       const text = s(o.text || o.title, 3000).trim(); if (!text || exists('objective', o.ref, text)) continue;
       const it = await ins('objective', { ref: o.ref, title: s(o.title || text, 300).slice(0, 300), body: text, page: o.page, quote: o.quote }); objByRef[norm(o.ref)] = it; created.objectives++;
     }
+    const addTest = async (ctl, tt) => {
+      const res = oneOf(tt.result, RESULTS, 'other'), perf = s(tt.testPerformed, 3000);
+      const dup = b.tests.some(y => y.control_id === ctl.id && ((norm(perf) && norm(y.test_performed) === norm(perf)) || (!norm(perf) && norm(y.exception_detail || y.report_wording) === norm(tt.exceptionDetail || tt.wording))));
+      if (dup || (!norm(perf) && !norm(tt.wording) && !norm(tt.exceptionDetail) && res === 'other')) return;
+      const { rows } = await pool.query(`INSERT INTO soc_tests (tenant_id, report_id, control_id, test_performed, sample, result, report_wording, exception_detail, mgmt_response, summary, page, quote, source) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,'ai') RETURNING *`,
+        [t, r.id, ctl.id, perf, s(tt.sample, 500), res, s(tt.wording, 3000), s(tt.exceptionDetail, 3000), s(tt.mgmtResponse, 3000), s(tt.summary, 500), pg(tt.page), s(tt.quote, 1500)]);
+      b.tests.push(rows[0]); created.tests++;
+    };
     for (const c of clampList(x.controls, 800)) {
       const text = s(c.text, 4000).trim(); if (!text) continue;
       let ctl = b.items.find(i => i.kind === 'control' && ((c.ref && norm(i.ref) === norm(c.ref)) || (!c.ref && norm(i.title) === norm(text.slice(0, 200)))));
@@ -774,13 +827,14 @@ module.exports = function mountSoc(ctx) {
         const parent = c.objectiveRef ? objByRef[norm(c.objectiveRef)] : null;
         ctl = await ins('control', { ref: c.ref, parentId: parent ? parent.id : null, title: text.slice(0, 200), body: text, page: c.page, quote: c.quote, data: { application: s(c.application, 300) } }); created.controls++;
       }
-      for (const tt of clampList(c.tests, 10)) {
-        const dup = b.tests.some(y => y.control_id === ctl.id && norm(y.test_performed) === norm(tt.testPerformed));
-        if (dup) continue;
-        const { rows } = await pool.query(`INSERT INTO soc_tests (tenant_id, report_id, control_id, test_performed, sample, result, report_wording, exception_detail, mgmt_response, summary, page, quote, source) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,'ai') RETURNING *`,
-          [t, r.id, ctl.id, s(tt.testPerformed, 3000), s(tt.sample, 500), oneOf(tt.result, RESULTS, 'other'), s(tt.wording, 3000), s(tt.exceptionDetail, 3000), s(tt.mgmtResponse, 3000), s(tt.summary, 500), pg(tt.page), s(tt.quote, 1500)]);
-        b.tests.push(rows[0]); created.tests++;
-      }
+      for (const tt of clampList(c.tests, 10)) await addTest(ctl, tt);
+    }
+    // tests (and exceptions) reported apart from the control description: linked back to their control by reference
+    for (const tt of clampList(x.tests, 600)) {
+      const ref = s(tt.controlRef, 100).trim(); if (!ref) continue;
+      let ctl = b.items.find(i => i.kind === 'control' && norm(i.ref) === norm(ref));
+      if (!ctl) { const txt = s(tt.controlText, 4000).trim() || ('Control ' + ref); ctl = await ins('control', { ref, title: txt.slice(0, 200), body: txt, page: tt.page, quote: '', data: { application: '', fromTest: true } }); created.controls++; }
+      await addTest(ctl, tt);
     }
     // firm register link, application matching, carried-forward mappings
     if (!r.firm_id && (s(m.serviceAuditor) || r.service_auditor)) {
@@ -789,12 +843,18 @@ module.exports = function mountSoc(ctx) {
       if (f.rows[0]) await pool.query(`UPDATE soc_reports SET firm_id=$3 WHERE tenant_id=$1 AND id=$2`, [t, r.id, f.rows[0].id]);
     }
     await matchApps(t, r.id);
+    await recalcBridge(t, r.id);
+    // the system maps CUECs at report level even when there is no linked audit yet; links pick the mappings up when they are made
+    let proposed = 0; try { proposed = await proposeMappings(t, { id: null, report_id: r.id }, A(req)); } catch (e) { console.error('[SOC] propose failed:', e.message); }
     const carried = await applyCarry(t, r.id);
-    await logEvent(t, r.id, null, A(req), 'report.extraction', { created, carried }, req);
+    await logEvent(t, r.id, null, A(req), 'report.extraction', { created, carried, proposed }, req);
     res.json({ created, carried });
   }));
 
   // ── Items and tests ──
+  // System-assigned running number per kind within a report (the report's own numbering is kept in `ref`).
+  const SYS_PREFIX = { objective: 'OBJ', control: 'CTL', cuec: 'CUEC' };
+  const nextSysNo = (items, kind) => items.filter(i => i.kind === kind).reduce((m, i) => Math.max(m, parseInt((i.data || {}).sysNo, 10) || 0), 0) + 1;
   function cleanData(kind, d) {
     d = d && typeof d === 'object' ? d : {};
     if (kind === 'opinion') return { opinion: oneOf(d.opinion, OPINIONS, 'unmodified') };
@@ -809,7 +869,7 @@ module.exports = function mountSoc(ctx) {
     const kind = oneOf(x.kind, KINDS, null); if (!kind) throw httpErr(400, 'Bad kind');
     if (!s(x.title).trim() && !s(x.body).trim() && kind !== 'opinion') throw httpErr(400, 'Enter some text.');
     let parent = null; if (x.parentId) { const p = await getItem(t, x.parentId); if (p.report_id !== b.r.id) throw httpErr(400, 'Bad parent'); parent = p.id; }
-    const data = cleanData(kind, x.data);
+    const data = cleanData(kind, x.data); if (SYS_PREFIX[kind]) data.sysNo = nextSysNo(b.items, kind);
     if (kind === 'subservice') { const no = (await pool.query(`UPDATE soc_reports SET next_ss_no = next_ss_no + 1 WHERE tenant_id=$1 AND id=$2 RETURNING next_ss_no - 1 AS n`, [t, b.r.id])).rows[0].n; data.no = 'SS-' + no; if (data.methodProposed && !data.methodConfirmed) data.methodConfirmed = data.methodProposed; }
     if (kind === 'app') data.matchState = 'none';
     const { rows } = await pool.query(`INSERT INTO soc_items (tenant_id, report_id, kind, ref, parent_id, title, body, page, quote, position, data, source, edited) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11::jsonb,'manual',true) RETURNING *`,
@@ -883,13 +943,13 @@ module.exports = function mountSoc(ctx) {
     const au = await pool.query(`SELECT name, year FROM audits WHERE tenant_id=$1 AND name=$2`, [t, audit]); if (!au.rows[0]) throw httpErr(400, 'That audit does not exist.');
     const purpose = oneOf(x.purpose, PURPOSES, null); if (!purpose) throw httpErr(400, 'Choose the audit purpose.');
     const yr = au.rows[0].year;
-    const ref = x.referenceDate ? (isDate(x.referenceDate) ? x.referenceDate : null) : (yr ? yr + '-12-31' : null);
+    const ref = x.referenceDate ? (isDate(x.referenceDate) ? x.referenceDate : null) : (dstr(b.r.year_end) || (yr ? yr + '-12-31' : null));
     const ps = x.periodStart ? (isDate(x.periodStart) ? x.periodStart : null) : (yr ? yr + '-01-01' : null);
     const dup = await pool.query(`SELECT 1 FROM soc_links WHERE report_id=$1 AND audit_name=$2 AND purpose=$3`, [b.r.id, audit, purpose]);
     if (dup.rows.length) throw httpErr(409, 'This report is already linked to that audit for that purpose.');
     const { rows } = await pool.query(`INSERT INTO soc_links (tenant_id, report_id, audit_name, purpose, period_start, reference_date, bridge_days, created_by) VALUES ($1,$2,$3,$4,$5,$6,$7,$8) RETURNING *`,
       [t, b.r.id, audit, purpose, ps, ref, int(x.bridgeDays, 90, 1, 730), A(req)]);
-    const carried = await applyCarry(t, b.r.id);
+    const carried = await applyCarry(t, b.r.id); await copyReportMappings(t, rows[0]);
     await logEvent(t, b.r.id, rows[0].id, A(req), 'link.create', { audit, purpose, carried }, req);
     res.json({ link: linkOut(rows[0]), carried });
   }));
@@ -912,6 +972,7 @@ module.exports = function mountSoc(ctx) {
 
   // ── Applicability, mappings, determinations, conclusions ──
   async function reopenIfSigned(t, link, actor, why) {
+    if (!link || !link.id) return;
     const { rows } = await pool.query(`SELECT * FROM soc_signoffs WHERE tenant_id=$1 AND link_id=$2`, [t, link.id]);
     if (!rows[0] || !rows[0].prepared_at) return;
     const hist = (rows[0].history || []).concat([{ at: new Date().toISOString(), by: actor, action: 'out_of_date', why }]);
@@ -955,10 +1016,11 @@ module.exports = function mountSoc(ctx) {
     if (eids.length) { const ex = await pool.query(`SELECT id FROM assessment_entities WHERE tenant_id=$1 AND id = ANY($2::text[])`, [t, eids]); if (ex.rows.length !== new Set(eids).size) throw httpErr(400, 'An assessment entity does not exist.'); }
     return { it, tt, tid, eids };
   }
-  S.post('/links/:id/mappings', wrap(async (req, res) => {
-    const t = T(req), l = await getLink(t, req.params.id), x = req.body || {};
+  // Creates or confirms a mapping for a link, or at report level (l.id null) when the report is not linked to an audit yet.
+  async function saveMapping(t, l, x, req, res) {
     const v = await validateMapping(t, l, x);
-    const dup = await pool.query(`SELECT id FROM soc_mappings WHERE link_id=$1 AND item_id=$2 AND target_type=$3 AND target_id=$4`, [l.id, v.it.id, v.tt, v.tid]);
+    const scope = l.id ? 'link_id=$1' : 'link_id IS NULL AND report_id=$1', sid = l.id || l.report_id;
+    const dup = await pool.query(`SELECT id FROM soc_mappings WHERE ${scope} AND item_id=$2 AND target_type=$3 AND target_id=$4`, [sid, v.it.id, v.tt, v.tid]);
     if (dup.rows.length) {
       const cur = (await pool.query(`SELECT * FROM soc_mappings WHERE id=$1`, [dup.rows[0].id])).rows[0];
       if (cur.state === 'confirmed') throw httpErr(409, 'That mapping already exists.');
@@ -967,15 +1029,27 @@ module.exports = function mountSoc(ctx) {
       await reopenIfSigned(t, l, A(req), 'mapping confirmed');
       return res.json({ mapping: mapOut((await pool.query(`SELECT * FROM soc_mappings WHERE id=$1`, [cur.id])).rows[0]) });
     }
-    const { rows } = await pool.query(`INSERT INTO soc_mappings (tenant_id, link_id, item_id, target_type, target_id, entity_ids, coverage, note, state, decided_by, decided_at) VALUES ($1,$2,$3,$4,$5,$6::jsonb,$7,$8,'confirmed',$9,NOW()) RETURNING *`,
-      [t, l.id, v.it.id, v.tt, v.tid, JSON.stringify(v.eids), oneOf(x.coverage, COVERAGE, 'full'), s(x.note, 1000), A(req)]);
-    await reopenIfSigned(t, l, A(req), 'mapping added'); await logEvent(t, l.report_id, l.id, A(req), 'mapping.create', { item: v.it.id, target: v.tid || v.tt }, req);
+    const { rows } = await pool.query(`INSERT INTO soc_mappings (tenant_id, link_id, report_id, item_id, target_type, target_id, entity_ids, coverage, note, state, decided_by, decided_at) VALUES ($1,$2,$3,$4,$5,$6,$7::jsonb,$8,$9,'confirmed',$10,NOW()) RETURNING *`,
+      [t, l.id || null, l.report_id, v.it.id, v.tt, v.tid, JSON.stringify(v.eids), oneOf(x.coverage, COVERAGE, 'full'), s(x.note, 1000), A(req)]);
+    await reopenIfSigned(t, l, A(req), 'mapping added'); await logEvent(t, l.report_id, l.id || null, A(req), 'mapping.create', { item: v.it.id, target: v.tid || v.tt }, req);
     res.json({ mapping: mapOut(rows[0]) });
+  }
+  S.post('/links/:id/mappings', wrap(async (req, res) => { const t = T(req), l = await getLink(t, req.params.id); await saveMapping(t, l, req.body || {}, req, res); }));
+  S.post('/reports/:id/mappings', wrap(async (req, res) => { const t = T(req), { b } = await getBundle(t, req.params.id); await saveMapping(t, { id: null, report_id: b.r.id }, req.body || {}, req, res); }));
+  S.post('/reports/:id/propose', wrap(async (req, res) => {
+    const t = T(req), { b } = await getBundle(t, req.params.id); await matchApps(t, b.r.id);
+    const n = await proposeMappings(t, { id: null, report_id: b.r.id }, A(req)); await logEvent(t, b.r.id, null, A(req), 'mapping.propose', { created: n, level: 'report' }, req); res.json({ created: n });
+  }));
+  S.post('/reports/:id/mappings/confirm', wrap(async (req, res) => {
+    const t = T(req), { b } = await getBundle(t, req.params.id);
+    const ids = (Array.isArray((req.body || {}).ids) ? req.body.ids : []).filter(isUuid).slice(0, 1000);
+    const { rowCount } = await pool.query(`UPDATE soc_mappings SET state='confirmed', decided_by=$3, decided_at=NOW() WHERE tenant_id=$1 AND report_id=$2 AND link_id IS NULL AND state IN ('proposed','carried_forward') AND id = ANY($4::uuid[]) AND item_id IN (SELECT id FROM soc_items WHERE report_id=$2 AND kind='cuec')`, [t, b.r.id, A(req), ids]);
+    res.json({ confirmed: rowCount });
   }));
   S.put('/mappings/:id', wrap(async (req, res) => {
     const t = T(req); if (!isUuid(req.params.id)) throw httpErr(400, 'Bad id');
     const { rows } = await pool.query(`SELECT * FROM soc_mappings WHERE tenant_id=$1 AND id=$2`, [t, req.params.id]); const m = rows[0]; if (!m) throw httpErr(404, 'Not found');
-    const l = await getLink(t, m.link_id), x = req.body || {};
+    const l = m.link_id ? await getLink(t, m.link_id) : { id: null, report_id: m.report_id }, x = req.body || {};
     let eids = m.entity_ids || [];
     if ('entityIds' in x) { const v = await validateMapping(t, l, { itemId: m.item_id, targetType: m.target_type, targetId: m.target_id, entityIds: x.entityIds }); eids = v.eids; }
     const state = 'state' in x ? oneOf(x.state, ['proposed', 'confirmed'], m.state) : m.state;
@@ -986,7 +1060,7 @@ module.exports = function mountSoc(ctx) {
   S.delete('/mappings/:id', wrap(async (req, res) => {
     const t = T(req); if (!isUuid(req.params.id)) throw httpErr(400, 'Bad id');
     const { rows } = await pool.query(`DELETE FROM soc_mappings WHERE tenant_id=$1 AND id=$2 RETURNING link_id`, [t, req.params.id]);
-    if (rows[0]) { const l = await getLink(t, rows[0].link_id); await reopenIfSigned(t, l, A(req), 'mapping removed'); } res.json({ ok: true });
+    if (rows[0] && rows[0].link_id) { const l = await getLink(t, rows[0].link_id); await reopenIfSigned(t, l, A(req), 'mapping removed'); } res.json({ ok: true });
   }));
   S.post('/links/:id/mappings/confirm', wrap(async (req, res) => {
     const t = T(req), l = await getLink(t, req.params.id);
@@ -1283,8 +1357,8 @@ module.exports = function mountSoc(ctx) {
     const ref = r.ref_no;
     const hdr = (arr) => arr;
     const sheets = [];
-    sheets.push({ name: 'Summary', rows: [['Report', ref], ['Service organization', r.org_name], ['SOC standard', r.soc_standard], ['Type', r.report_type], ['Period from', dstr(r.from_date) || ''], ['Period through', dstr(r.through_date) || ''], ['As-of date', dstr(r.as_of_date) || ''], ['Opinion letter date', dstr(r.letter_date) || ''],
-      ['Service auditor', r.service_auditor], ['Opinion', f.opinion || ''], ['Audit', link ? link.audit_name : ''], ['Purpose', link ? link.purpose : ''], ['Audit period', link ? (dstr(link.period_start) || '') + ' to ' + (dstr(link.reference_date) || '') : ''],
+    sheets.push({ name: 'Summary', rows: [['Report', ref], ['Service organization', r.org_name], ['SOC standard', r.soc_standard], ['Type', r.report_type], ['Period from', dstr(r.from_date) || ''], ['Period through (Type 1: report date)', dstr(r.through_date) || ''], ['Opinion letter date', dstr(r.letter_date) || ''],
+      ['Service auditor', r.service_auditor], ['Opinion', f.opinion ? OP_RANK[f.opinion] : ''], ['Description of services', r.service_description || ''], ['Audit', link ? link.audit_name : ''], ['Purpose', link ? link.purpose : ''], ['Audit period', link ? (dstr(link.period_start) || '') + ' to ' + (dstr(link.reference_date) || '') : ''],
       ['Gap to reference date (days)', f.gapDays === null ? '' : f.gapDays], ['Bridge letter', f.bridge.replace(/_/g, ' ')],
       ['Internal controls in scope', f.controls.inScope + ' of ' + f.controls.total + ' (' + f.controls.outOfScope + ' out of scope, ' + f.controls.undecided + ' undecided)'],
       ['CUECs mapped', f.cuecs.mapped + ' of ' + f.cuecs.inScope + ' in scope (' + f.cuecs.outOfScope + ' out of scope, ' + f.cuecs.undecided + ' undecided)'],
