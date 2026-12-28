@@ -43,3 +43,30 @@ JSZip is loaded from cdnjs for XLSX; if blocked, the export falls back to CSV fi
 - Contacts (per service organization): first name, last name, company, department, email, secondary email, phone.
 - `soc_reports.received_how` (note) and documents of kind `receipt` record how a report was obtained (forwarded email, screenshot, portal download).
 - Import new report sits directly under the page header, above the filters.
+
+## Update: header year end, risks, numbering
+- Company year end and the Bridge letter needed checkbox live in the review header (saved on change); removed from Key elements.
+- New item kind `risk` (extraction `risks[]`, optional `objectiveRef`; Risks tab; export sheet). Objectives, risks, controls and CUECs each get a system number starting at 1 (`data.sysNo`), shown as "No. n" under the report's own reference.
+
+## Update: dedicated CUEC reading
+- After the general pass, the client finds the pages with the CUEC heading (skipping the table of contents) and the pages that follow while they still look like a list or table, then reads them with a CUEC-only prompt. Table columns are kept apart (" | "). Reads follow a list that continues past the pages given.
+- The earlier AI-read CUECs are cleared first (`POST /reports/:id/items/clear-ai`; edited and hand-added items stay).
+- Checks: warns when the report's stated count is higher than what was read or printed CUEC numbers have gaps.
+- CUECs tab: "Read CUECs from pages…" (page range such as 29-31, or blank to find by heading).
+
+## Update: reading hints and feedback
+- `soc-hints.md` (repo root, next to soc.js) holds curated hints by section (`## cuec` and so on); a bullet starting with `[Oracle]` applies only to service organizations whose name contains it. Hints saved from the app live in `soc_hints` (database) so they survive deploys; "Reading hints > Download hints as .md" merges both into a file to commit.
+- Hints for the matching section and organization are appended to the AI instructions on every read (`GET /api/soc/hints`).
+- Feedback: `soc_feedback` stores thumbs up/down with pages and counts. The finish screen of an import asks "Did it pick up the right material?"; thumbs down takes the section and a note, saves it as a hint, and offers a CUEC re-read. The CUEC dialog (Read CUECs from the report) takes a starting page, a range, or blank, plus guidance for this read; thumbs up can remember the pages and guidance for the organization.
+
+## Update: bridge letters simplified
+- The system decides whether a bridge letter is needed: period through + the gap limit < company year end. The gap limit is set in the report header next to the checkbox (number plus months or days, default 3 months): `soc_reports.bridge_limit_value`, `bridge_limit_unit`.
+- The Bridge letters tab only attaches letters (documents of kind `bridge_letter`, as many as needed; `DELETE /documents/:id` removes one) and holds the Successful bridge checkbox (`soc_reports.bridge_ok`). Status: not required / required, not received / received, not marked successful / received.
+- The per-link bridge limit (days) and the structured `soc_bridge` records are no longer used.
+
+## Update: sign-off per item, per report
+- The Sign-off tab no longer needs an audit link. The eight checklist questions (B1–B5, C1–C3) are always shown with their evidence, a conclusion and a comment (required unless "Met").
+- Each question has its own Sign off button. Once signed it shows the signer and date/time, and a Remove sign-off button (with confirmation). Stored in `soc_report_signoffs` (report_id, item_key). Routes: `GET /reports/:id/signoff`, `POST /reports/:id/signoff/:key`, `DELETE /reports/:id/signoff/:key`.
+- C3 cannot be signed until every CUEC is mapped (report-level or in an audit).
+- CUEC mapping accepts a typed company control number (`free: true`); recorded as entered, no RCM match or audit link needed.
+- The old link-based prepare/review/overall routes remain in soc.js but no longer have any UI.

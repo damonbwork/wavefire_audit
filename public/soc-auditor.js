@@ -38,8 +38,8 @@
   var RESULT_LBL = { no_exceptions: 'No exceptions', exception: 'Exception', not_tested: 'Not tested', not_applicable: 'Not applicable', other: 'Other' };
   var CONCL_LBL = { met: 'Met', met_exceptions: 'Met with exceptions', not_met: 'Not met', not_applicable: 'Not applicable', '': '' };
   var RELY_LBL = { rely: 'Rely', rely_additional: 'Rely with additional procedures', cannot_rely: 'Cannot rely', '': '' };
-  var BRIDGE_LBL = { not_required: 'Not required', required_not_received: 'Required, not received', received: 'Received', received_gap: 'Received, gap remains', received_review: 'Received, review needed', unknown: 'Dates missing' };
-  var SIGNOFF_LBL = { not_started: 'Not started', in_progress: 'In progress', prepared: 'Prepared', reviewed: 'Reviewed' };
+  var BRIDGE_LBL = { not_required: 'Not required', required_not_received: 'Required, not received', received: 'Received', received_gap: 'Received, gap remains', received_review: 'Received, not marked successful', unknown: 'Dates missing' };
+  var SIGNOFF_LBL = { not_started: 'Not started', in_progress: 'In progress', signed: 'Signed off' };
   var PURPOSES = ['SOX', 'PCI', 'HITRUST', 'HIPAA Security', 'Other'];
 
   // ───────────── styles ─────────────
@@ -198,6 +198,7 @@
     var has = !!ST.selected;
     m.foot.appendChild(h('span', { class: 'soc-mut soc-sm', style: 'margin-right:auto', text: has ? 'Roll forward duplicates the highlighted report for the next year and copies only contact information, control mapping and CUEC mapping.' : 'Highlight a report to enable Review, Roll forward and Export.' }));
     m.foot.appendChild(h('button', { class: 'soc-b', text: 'Service audit firms', onclick: openFirms }));
+    m.foot.appendChild(h('button', { class: 'soc-b', text: 'Reading hints', onclick: openHints }));
     m.foot.appendChild(h('button', { class: 'soc-b', text: 'Export', disabled: !has, onclick: function () { openExport(ST.selected); } }));
     m.foot.appendChild(h('button', { class: 'soc-b p', text: 'Review selected report', disabled: !has, onclick: function () { openReview(ST.selected); } }));
   }
@@ -265,7 +266,7 @@
   function curLink() { return RV.d.links.filter(function (l) { return l.id === RV.linkId; })[0] || null; }
   function items(kind) { return RV.d.items.filter(function (i) { return i.kind === kind; }); }
   function srcLink(it) { return it.page ? h('button', { class: 'soc-b l soc-sm', text: 'Show in report (p. ' + it.page + ')', onclick: function () { openViewer(RV.d.report, it.page, it.quote || it.title); } }) : null; }
-  var TABS = [['key', 'Key elements'], ['opinion', 'Opinion'], ['objectives', 'Control objectives'], ['controls', 'Controls and tests'], ['cuecs', 'CUECs'], ['sub', 'Subservice organizations'], ['apps', 'Applications'], ['exceptions', 'Exceptions'], ['bridge', 'Bridge letters'], ['contacts', 'Contacts'], ['signoff', 'Sign-off'], ['activity', 'Activity']];
+  var TABS = [['key', 'Key elements'], ['opinion', 'Opinion'], ['objectives', 'Control objectives'], ['risks', 'Risks'], ['controls', 'Controls and tests'], ['cuecs', 'CUECs'], ['sub', 'Subservice organizations'], ['apps', 'Applications'], ['exceptions', 'Exceptions'], ['contacts', 'Contacts'], ['bridge', 'Bridge letters'], ['signoff', 'Sign-off'], ['activity', 'Activity']];
   function rvRender() {
     var m = RV.m, d = RV.d, r = d.report, L = curLink(); clear(m.body); clear(m.foot);
     m.setTitle(r.orgName + ' · ' + [r.socStandard, r.reportType].filter(Boolean).join(' ') + ' · ' + r.refNo);
@@ -273,14 +274,23 @@
     var strip = h('div', { class: 'soc-strip' },
       h('div', null, h('b', { text: 'Period' }), r.reportType === 'Type 1' ? 'As of ' + (fmtD(r.throughDate) || '—') : (fmtD(r.fromDate) || '—') + ' – ' + (fmtD(r.throughDate) || '—')),
       h('div', null, h('b', { text: 'Opinion' }), f && f.opinion ? OPINION_LBL[f.opinion] : '—'),
-      h('div', null, h('b', { text: 'Company year end' }), fmtD(r.yearEnd) || 'Not entered'),
-      h('div', null, h('b', { text: 'Bridge letter needed' }), r.bridgeNeeded === true ? 'Yes' : (r.bridgeNeeded === false ? 'No' : '—')),
       h('div', null, h('b', { text: 'Service auditor' }), r.serviceAuditor || '—'),
-      h('div', null, h('b', { text: 'Bridge letter' }), f ? (BRIDGE_LBL[f.bridge] || '') + (f.gapDays != null ? ' · ' + f.gapDays + ' d gap' : '') : '—'),
-      h('div', null, h('b', { text: 'Controls in scope' }), f ? f.controls.inScope + ' of ' + f.controls.total + ' · ' + f.controls.outOfScope + ' out of scope · ' + f.controls.undecided + ' undecided' : '—'),
-      h('div', null, h('b', { text: 'CUECs mapped' }), f ? f.cuecs.mapped + ' of ' + f.cuecs.inScope + ' · ' + f.cuecs.outOfScope + ' out of scope' : '—'),
-      h('div', null, h('b', { text: 'Sign-off' }), f ? SIGNOFF_LBL[f.signoff] : '—'),
+      (function () { var cu = items('cuec'), tot = f ? f.cuecs.total : cu.length, ins = f ? f.cuecs.inScope : null, mp = f ? f.cuecs.mapped : (function () { var ids = {}; (d.rmappings || []).forEach(function (x) { if (x.state === 'confirmed') ids[x.itemId] = 1; }); return Object.keys(ids).length; })();
+        return h('div', { style: 'border:1px solid #c9d1dc;border-radius:6px;padding:6px 10px' }, h('b', { text: 'CUECs' }), h('div', { class: 'soc-sm', text: 'Total: ' + tot }), h('div', { class: 'soc-sm', text: 'In audit scope: ' + (ins === null ? '— (link an audit)' : ins) }), h('div', { class: 'soc-sm', text: 'Mapped: ' + mp })); })(),
+      h('div', null, h('b', { text: 'Sign-off' }), SIGNOFF_LBL[r.signoffState] || '—'),
       h('div', null, h('b', { text: 'Issues' }), f ? (f.issueCount ? f.issues.map(function (i) { return i.label; }).join('; ') : 'None') : '—'));
+    var yeIn = h('input', { type: 'date', class: 'soc-in', style: 'width:auto', value: r.yearEnd || '' }), bnIn = h('input', { type: 'checkbox', checked: !!r.bridgeNeeded });
+    var limV = h('input', { type: 'number', class: 'soc-in', style: 'width:64px', min: 1, value: r.bridgeLimitValue || 3 }), limU = sel([['months', 'months'], ['days', 'days']], r.bridgeLimitUnit || 'months');
+    function saveLim() { var v = parseInt(limV.value, 10); if (!(v >= 1)) return toast('Enter a number of 1 or more.', true); api('PUT', '/reports/' + RV.id, { bridgeLimitValue: v, bridgeLimitUnit: limU.value }).then(rvReload).catch(fail); }
+    limV.addEventListener('change', saveLim); limU.addEventListener('change', saveLim);
+    yeIn.addEventListener('change', function () { api('PUT', '/reports/' + RV.id, { yearEnd: yeIn.value }).then(rvReload).catch(fail); });
+    bnIn.addEventListener('change', function () { api('PUT', '/reports/' + RV.id, { bridgeNeeded: bnIn.checked }).then(rvReload).catch(fail); });
+    m.body.appendChild(h('div', { class: 'soc-row', style: 'margin-bottom:8px;flex-wrap:wrap;gap:14px;align-items:center' },
+      h('label', null, h('b', { text: 'Company year end ' }), yeIn),
+      h('label', null, bnIn, h('b', { text: ' Bridge letter needed' })),
+      h('span', { class: 'soc-row', style: 'gap:4px', title: 'The gap between the end of the report period and the year end that the company accepts without a bridge letter' }, h('span', { class: 'soc-mut soc-sm', text: 'Gap limit' }), limV, limU),
+      h('span', { class: 'soc-mut soc-sm', text: r.bridgeNeededManual ? 'Set by hand.' : (r.bridgeNeededCalc === null || r.bridgeNeededCalc === undefined ? 'Enter the period through date and the year end to calculate.' : 'Calculated: ' + (r.bridgeNeededCalc ? 'the report ends more than the gap limit before the year end.' : 'the report ends within the gap limit of the year end.')) }),
+      r.bridgeNeededManual ? h('button', { class: 'soc-b l soc-sm', text: 'Reset to calculated', onclick: function () { api('PUT', '/reports/' + RV.id, { bridgeNeeded: null }).then(rvReload).catch(fail); } }) : null));
     m.body.appendChild(strip);
     var linkRow = h('div', { class: 'soc-row', style: 'margin-bottom:6px' }, h('span', { class: 'soc-mut', text: 'Linked audits' }));
     d.links.forEach(function (l) { linkRow.appendChild(h('button', { class: 'soc-b' + (l.id === RV.linkId ? ' p' : ''), text: l.auditName + ' · ' + l.purpose, onclick: function () { RV.linkId = l.id; rvRender(); } })); });
@@ -290,7 +300,7 @@
     var tabs = h('div', { class: 'soc-tabs' }); TABS.forEach(function (t) { tabs.appendChild(h('button', { class: 'soc-tab' + (RV.tab === t[0] ? ' on' : ''), text: t[1], onclick: function () { RV.tab = t[0]; rvRender(); } })); });
     m.body.appendChild(tabs);
     var box = h('div'); m.body.appendChild(box);
-    var fn = { key: tabKey, opinion: tabOpinion, objectives: function (b) { tabScope(b, 'objective'); }, controls: tabControls, cuecs: function (b) { tabScope(b, 'cuec'); }, sub: tabSub, apps: tabApps, exceptions: tabExceptions, bridge: tabBridge, contacts: tabContacts, signoff: tabSignoff, activity: tabActivity }[RV.tab];
+    var fn = { key: tabKey, opinion: tabOpinion, objectives: function (b) { tabScope(b, 'objective'); }, risks: tabRisks, controls: tabControls, cuecs: function (b) { tabScope(b, 'cuec'); }, sub: tabSub, apps: tabApps, exceptions: tabExceptions, bridge: tabBridge, contacts: tabContacts, signoff: tabSignoff, activity: tabActivity }[RV.tab];
     fn(box);
     if (r.processingState === 'processing') m.foot.appendChild(h('span', { class: 'soc-mut', text: 'Reading the report…' }));
     m.foot.appendChild(h('button', { class: 'soc-b', text: 'Export', onclick: function () { openExport(RV.id, RV.linkId); } }));
@@ -316,20 +326,20 @@
   }
   function openAddLink() {
     var m = modal({ title: 'Link to an audit', size: 'sm' });
-    var au = sel([['', 'Choose an audit']].concat(ST.audits.map(function (a) { return [a.name, a.name + (a.year ? ' (' + a.year + ')' : '')]; })), ''), pu = sel(PURPOSES, 'SOX'), ps = h('input', { type: 'date', class: 'soc-in' }), rd = h('input', { type: 'date', class: 'soc-in' }), bd = h('input', { type: 'number', class: 'soc-in', value: 90, min: 1 });
+    var au = sel([['', 'Choose an audit']].concat(ST.audits.map(function (a) { return [a.name, a.name + (a.year ? ' (' + a.year + ')' : '')]; })), ''), pu = sel(PURPOSES, 'SOX'), ps = h('input', { type: 'date', class: 'soc-in' }), rd = h('input', { type: 'date', class: 'soc-in' });
     au.addEventListener('change', function () { var a = ST.audits.filter(function (x) { return x.name === au.value; })[0]; if (a && a.year) { ps.value = a.year + '-01-01'; rd.value = a.year + '-12-31'; } });
-    m.body.appendChild(h('div', { class: 'soc-grid2' }, field('Audit', au), field('Purpose', pu), field('Audit period start', ps), field('Reference date (period end)', rd), field('Bridge letter limit (days)', bd)));
+    m.body.appendChild(h('div', { class: 'soc-grid2' }, field('Audit', au), field('Purpose', pu), field('Audit period start', ps), field('Reference date (period end)', rd)));
     m.body.appendChild(h('p', { class: 'soc-mut soc-sm', text: 'A report used for two purposes on the same audit has two links. The reference date is the audit period end or client year end used for the gap to the report.' }));
     m.foot.appendChild(h('button', { class: 'soc-b p', text: 'Link', onclick: function (e) { busy(e.target, async function () {
-      var r = await api('POST', '/reports/' + RV.id + '/links', { auditName: au.value, purpose: pu.value, periodStart: ps.value || undefined, referenceDate: rd.value || undefined, bridgeDays: bd.value });
+      var r = await api('POST', '/reports/' + RV.id + '/links', { auditName: au.value, purpose: pu.value, periodStart: ps.value || undefined, referenceDate: rd.value || undefined });
       RV.linkId = r.link.id; m.close(); toast(r.carried ? r.carried + ' carried-forward mapping(s) attached as proposals.' : 'Linked.'); await rvReload(); }); } }));
   }
   function openEditLink(L) {
     var m = modal({ title: L.auditName + ' · ' + L.purpose, size: 'sm' });
-    var ps = h('input', { type: 'date', class: 'soc-in', value: L.periodStart || '' }), rd = h('input', { type: 'date', class: 'soc-in', value: L.referenceDate || '' }), bd = h('input', { type: 'number', class: 'soc-in', value: L.bridgeDays }), rr = h('input', { type: 'checkbox', checked: L.reviewerRequired });
-    m.body.appendChild(h('div', { class: 'soc-grid2' }, field('Audit period start', ps), field('Reference date', rd), field('Bridge limit (days)', bd), field('Reviewer sign-off required', rr)));
+    var ps = h('input', { type: 'date', class: 'soc-in', value: L.periodStart || '' }), rd = h('input', { type: 'date', class: 'soc-in', value: L.referenceDate || '' }), rr = h('input', { type: 'checkbox', checked: L.reviewerRequired });
+    m.body.appendChild(h('div', { class: 'soc-grid2' }, field('Audit period start', ps), field('Reference date', rd), field('Reviewer sign-off required', rr)));
     m.foot.appendChild(h('button', { class: 'soc-b d', text: 'Remove link', onclick: function () { confirmBox('Remove link', 'This removes the scope decisions, mappings, determinations and sign-off for this audit link. The report and its extracted data stay.', 'Remove', async function () { await api('DELETE', '/links/' + L.id); m.close(); await rvReload(); }); } }));
-    m.foot.appendChild(h('button', { class: 'soc-b p', text: 'Save', onclick: function (e) { busy(e.target, async function () { await api('PUT', '/links/' + L.id, { periodStart: ps.value, referenceDate: rd.value, bridgeDays: bd.value, reviewerRequired: rr.checked }); m.close(); await rvReload(); }); } }));
+    m.foot.appendChild(h('button', { class: 'soc-b p', text: 'Save', onclick: function (e) { busy(e.target, async function () { await api('PUT', '/links/' + L.id, { periodStart: ps.value, referenceDate: rd.value, reviewerRequired: rr.checked }); m.close(); await rvReload(); }); } }));
   }
 
   // ───────────── key elements ─────────────
@@ -338,17 +348,15 @@
     var std = sel([['', '—'], 'SOC 1', 'SOC 2', 'SOC 3'], r.socStandard), typ = sel([['', '—'], 'Type 1', 'Type 2'], r.reportType), lbl = h('input', { class: 'soc-in', value: r.label || '' }), au = h('input', { class: 'soc-in', value: r.serviceAuditor || '' });
     var fr = h('input', { type: 'date', class: 'soc-in', value: r.fromDate || '' }), th = h('input', { type: 'date', class: 'soc-in', value: r.throughDate || '' }), ld = h('input', { type: 'date', class: 'soc-in', value: r.letterDate || '' });
     var on = h('input', { class: 'soc-in', value: r.orgName || '', placeholder: 'Service organization' });
-    var ye = h('input', { type: 'date', class: 'soc-in', value: r.yearEnd || '' }), bn = h('input', { type: 'checkbox', checked: !!r.bridgeNeeded }), bnTouched = false;
-    bn.addEventListener('change', function () { bnTouched = true; });
     var ov = sel([['', 'Not recorded'], ['unmodified', 'Unqualified'], ['qualified', 'Qualified'], ['adverse', 'Adverse'], ['disclaimer', 'Disclaimer']], r.opinion || '');
     var sdText = h('textarea', { class: 'soc-in', style: 'min-height:150px', placeholder: 'Brief description (1 to 3 paragraphs) of the services and system, from the description of the system section of the report' }); sdText.value = (r.serviceDescription || {}).text || '';
     var sdPage = (r.serviceDescription || {}).page;
-    box.appendChild(h('div', { class: 'soc-grid2', style: 'max-width:760px' }, field('Service organization', on), field('SOC report', std), field('Type', typ), field('Opinion', ov), field('Label (searchable)', lbl), field('Period from', fr), field('Period through (Type 1: report date)', th), field('Opinion letter date', ld), field('Service auditor', au), field('Company year end', ye), field('Bridge letter needed', h('label', null, bn, ' ', h('span', { class: 'soc-mut soc-sm', text: r.bridgeNeededManual ? 'Set by hand' : (r.bridgeNeededCalc === null ? 'Enter the period through date and year end to calculate' : 'Calculated: ' + (r.bridgeNeededCalc ? 'the report ends more than 3 months before the year end' : 'the report ends within 3 months of the year end')) }), r.bridgeNeededManual ? h('button', { class: 'soc-b l soc-sm', text: 'Reset to calculated', onclick: function () { api('PUT', '/reports/' + RV.id, { bridgeNeeded: null }).then(rvReload).catch(fail); } }) : null))));
+    box.appendChild(h('div', { class: 'soc-grid2', style: 'max-width:760px' }, field('Service organization', on), field('SOC report', std), field('Type', typ), field('Opinion', ov), field('Label (searchable)', lbl), field('Period from', fr), field('Period through (Type 1: report date)', th), field('Opinion letter date', ld), field('Service auditor', au)));
     box.appendChild(h('div', { class: 'soc-sec', text: 'Description of services provided' }));
     box.appendChild(h('div', { class: 'soc-mut soc-sm', text: 'A short summary of the system and services, taken from the description of the system section (not the opinion letter).' }));
     box.appendChild(h('div', { style: 'max-width:760px' }, sdText, sdPage ? h('button', { class: 'soc-b l soc-sm', text: 'Show in report (p. ' + sdPage + ')', onclick: function () { openViewer(r, sdPage, (r.serviceDescription || {}).quote || ''); } }) : null));
     box.appendChild(h('div', { class: 'soc-mut soc-sm', style: 'margin:6px 0' }, 'Dates from the opinion letter override dates in the assertion or description. For a Type 1 report enter the single report date as Period through. It is used for the bridge-letter gap.'));
-    box.appendChild(h('button', { class: 'soc-b p', text: 'Save', onclick: function (e) { busy(e.target, async function () { await api('PUT', '/reports/' + RV.id, { orgName: on.value.trim() || undefined, opinion: ov.value, serviceDescription: sdText.value, yearEnd: ye.value, bridgeNeeded: bnTouched ? bn.checked : undefined, socStandard: std.value, reportType: typ.value, label: lbl.value, serviceAuditor: au.value, fromDate: fr.value, throughDate: th.value, letterDate: ld.value }); toast('Saved'); await rvReload(); }); } }));
+    box.appendChild(h('button', { class: 'soc-b p', text: 'Save', onclick: function (e) { busy(e.target, async function () { await api('PUT', '/reports/' + RV.id, { orgName: on.value.trim() || undefined, opinion: ov.value, serviceDescription: sdText.value, socStandard: std.value, reportType: typ.value, label: lbl.value, serviceAuditor: au.value, fromDate: fr.value, throughDate: th.value, letterDate: ld.value }); toast('Saved'); await rvReload(); }); } }));
     var fb = h('div', { class: 'soc-box' }, h('b', { text: 'Service audit firm register' }));
     api('GET', '/firms').then(function (fs) {
       var cur = RV.d.firm, so = sel([['', 'Not linked']].concat(fs.firms.map(function (x) { return [x.id, x.legalName]; })), cur ? cur.id : '', function (v) { api('PUT', '/reports/' + RV.id + '/firm', { firmId: v || null }).then(rvReload).catch(fail); });
@@ -404,6 +412,7 @@
     var picked = function () { return list.filter(function (i) { return selectedRows[i.id]; }).map(function (i) { return i.id; }); };
     bar.appendChild(h('button', { class: 'soc-b', text: 'Mark selected Not applicable…', onclick: function () { var ids = picked(); if (!ids.length) return toast('Tick the rows first.', true); askText('Mark ' + ids.length + ' item(s) not applicable', 'Reason (required, kept with each item). Controls under an objective are not changed unless you tick them.', 'Mark not applicable', async function (reason) { await api('PUT', '/links/' + L.id + '/decisions', { items: ids, status: 'not_applicable', reason: reason }); selectedRows = {}; await rvReload(); }); } }));
     bar.appendChild(h('button', { class: 'soc-b', text: 'Mark selected In scope', onclick: function () { var ids = picked(); if (!ids.length) return toast('Tick the rows first.', true); api('PUT', '/links/' + L.id + '/decisions', { items: ids, status: 'in_scope' }).then(function () { selectedRows = {}; return rvReload(); }).catch(fail); } }));
+    if (kind === 'cuec') bar.appendChild(h('button', { class: 'soc-b', text: 'Read CUECs from pages…', onclick: readCuecsDialog }));
     if (kind === 'cuec') bar.appendChild(h('button', { class: 'soc-b', text: 'Propose mappings', onclick: function (e) { busy(e.target, async function () { await loadRcm(true); var r = await api('POST', '/links/' + L.id + '/propose'); toast(r.created + ' proposal(s) added.'); await rvReload(); }); } }));
     if (kind === 'cuec') bar.appendChild(h('button', { class: 'soc-b', text: 'Confirm all proposals shown', onclick: function () { var ids = L.mappings.filter(function (m) { return m.state !== 'confirmed' && list.some(function (i) { return i.id === m.itemId; }); }).map(function (m) { return m.id; }); if (!ids.length) return toast('No proposals to confirm.'); confirmBox('Confirm proposals', 'Confirm ' + ids.length + ' proposed mapping(s)? Items marked Not applicable are never confirmed this way.', 'Confirm', async function () { var r = await api('POST', '/links/' + L.id + '/mappings/confirm', { ids: ids }); toast(r.confirmed + ' confirmed.'); await rvReload(); }); } }));
     return bar;
@@ -414,14 +423,14 @@
     var bar = h('div', { class: 'soc-row', style: 'margin:6px 0' },
       h('button', { class: 'soc-b', text: 'Propose mappings', onclick: function (e) { busy(e.target, async function () { await loadRcm(true); var r = await api('POST', '/reports/' + RV.id + '/propose'); toast(r.created + ' proposal(s) added.'); await rvReload(); }); } }),
       h('button', { class: 'soc-b', text: 'Confirm all proposals', onclick: function () { var ids = P.mappings.filter(function (m) { return m.state !== 'confirmed'; }).map(function (m) { return m.id; }); if (!ids.length) return toast('No proposals to confirm.'); confirmBox('Confirm proposals', 'Confirm ' + ids.length + ' proposed mapping(s)?', 'Confirm', async function () { var r = await api('POST', '/reports/' + RV.id + '/mappings/confirm', { ids: ids }); toast(r.confirmed + ' confirmed.'); await rvReload(); }); } }),
-      h('button', { class: 'soc-b', text: '+ Add CUEC', onclick: function () { addItemDialog('cuec'); } }), h('button', { class: 'soc-b p', text: 'Link to an audit', onclick: openAddLink }));
+      h('button', { class: 'soc-b', text: '+ Add CUEC', onclick: function () { addItemDialog('cuec'); } }), h('button', { class: 'soc-b', text: 'Read CUECs from pages…', onclick: readCuecsDialog }), h('button', { class: 'soc-b p', text: 'Link to an audit', onclick: openAddLink }));
     box.appendChild(bar);
     box.appendChild(h('div', { class: 'soc-mut soc-sm', text: 'No audit is linked yet, so scope (in scope or Not applicable) is not decided. The system has proposed a mapping to the RCM for each CUEC. Confirm or change them here; they are copied into each audit you link.' }));
     var tb = h('tbody'); list.forEach(function (it) { tb.appendChild(h('tr', null, h('td', null, refCell(it)), h('td', null, h('div', { text: it.body || it.title }), srcLink(it)), h('td', null, mapCell(it, P)))); });
     if (!list.length) tb.appendChild(h('tr', null, h('td', { colspan: 3, class: 'soc-mut', text: 'No CUECs recorded.' })));
     box.appendChild(h('table', { class: 'soc-tbl' }, h('thead', null, h('tr', null, ['Ref', 'Complementary user entity control', 'Maps to RCM control (entity)'].map(function (t) { return h('th', { text: t }); }))), tb));
   }
-  function refCell(it) { var d = it.data || {}, pre = { objective: 'OBJ', control: 'CTL', cuec: 'CUEC' }[it.kind]; return h('div', null, h('b', { text: it.ref || '—' }), d.sysNo && pre ? h('div', { class: 'soc-mut soc-sm', title: 'System-assigned number', text: '#' + pre + '-' + d.sysNo }) : null); }
+  function refCell(it) { var d = it.data || {}; return h('div', null, h('b', { text: it.ref || '—' }), d.sysNo ? h('div', { class: 'soc-mut soc-sm', title: 'System-assigned number (starts at 1 for each type)', text: 'No. ' + d.sysNo }) : null); }
   function tabScope(box, kind) {
     var L = curLink(); if (!L) { if (kind === 'cuec') return tabCuecNoLink(box); var ol = items('objective'), tb0 = h('tbody'); box.appendChild(h('div', { class: 'soc-mut soc-sm', text: 'No audit is linked yet, so scope is not decided. ' + ol.length + ' control objectives were read from the report.' })); ol.forEach(function (o) { tb0.appendChild(h('tr', null, h('td', null, refCell(o)), h('td', null, h('div', { text: o.title || '' }), o.body && o.body !== o.title ? h('div', { class: 'soc-mut soc-sm', text: o.body }) : null, srcLink(o)))); }); if (!ol.length) tb0.appendChild(h('tr', null, h('td', { colspan: 2, class: 'soc-mut', text: 'No control objectives recorded.' }))); box.appendChild(h('table', { class: 'soc-tbl' }, h('thead', null, h('tr', null, ['Ref', 'Control objective'].map(function (t) { return h('th', { text: t }); }))), tb0)); box.appendChild(h('button', { class: 'soc-b', text: '+ Add control objective', onclick: function () { addItemDialog('objective'); } })); return; }
     var list = items(kind); loadRcm().then(function () {}).catch(function () {});
@@ -481,12 +490,25 @@
     box.appendChild(h('table', { class: 'soc-tbl' }, h('thead', null, h('tr', null, ['', 'Ref', 'Obj.', 'Control in the report', 'Scope', 'Test results', 'Reliance'].map(function (t) { return h('th', { text: t }); }))), tb));
     box.appendChild(h('button', { class: 'soc-b', text: '+ Add control', onclick: function () { addItemDialog('control'); } }));
   }
-  function addItemDialog(kind) {
-    var m = modal({ title: 'Add ' + (kind === 'objective' ? 'control objective' : kind === 'cuec' ? 'CUEC' : 'control'), size: 'sm' });
+  function addItemDialog(kind, ex) {
+    var m = modal({ title: (ex ? 'Edit ' : 'Add ') + (kind === 'objective' ? 'control objective' : kind === 'cuec' ? 'CUEC' : kind === 'risk' ? 'risk' : 'control'), size: 'sm' });
     var ref = h('input', { class: 'soc-in' }), txt = h('textarea', { class: 'soc-in' }), pg = h('input', { type: 'number', class: 'soc-in' }), quote = h('textarea', { class: 'soc-in', placeholder: 'Exact words from the report (used to highlight)' });
-    var par = kind === 'control' ? sel([['', 'No objective']].concat(items('objective').map(function (o) { return [o.id, o.ref + ' ' + (o.title || '').slice(0, 50)]; })), '') : null, app = kind === 'control' ? h('input', { class: 'soc-in', placeholder: 'Application named in the report' }) : null;
-    m.body.appendChild(h('div', { class: 'soc-grid2' }, field('Reference', ref), kind === 'control' ? field('Objective', par) : null, kind === 'control' ? field('Application', app) : null, field('Text', txt), field('Page', pg), field('Quote', quote)));
-    m.foot.appendChild(h('button', { class: 'soc-b p', text: 'Add', onclick: function (e) { busy(e.target, async function () { await api('POST', '/reports/' + RV.id + '/items', { kind: kind, ref: ref.value, title: txt.value.slice(0, 200), body: txt.value, page: pg.value || undefined, quote: quote.value, parentId: par && par.value ? par.value : undefined, data: kind === 'control' ? { application: app.value } : undefined }); m.close(); await rvReload(); }); } }));
+    var par = (kind === 'control' || kind === 'risk') ? sel([['', 'No objective']].concat(items('objective').map(function (o) { return [o.id, o.ref + ' ' + (o.title || '').slice(0, 50)]; })), '') : null, app = kind === 'control' ? h('input', { class: 'soc-in', placeholder: 'Application named in the report' }) : null;
+    if (ex) { ref.value = ex.ref || ''; txt.value = ex.body || ex.title || ''; pg.value = ex.page || ''; quote.value = ex.quote || ''; if (par) par.value = ex.parentId || ''; }
+    m.body.appendChild(h('div', { class: 'soc-grid2' }, field('Reference', ref), (kind === 'control' || kind === 'risk') ? field('Objective', par) : null, kind === 'control' ? field('Application', app) : null, field('Text', txt), field('Page', pg), field('Quote', quote)));
+    m.foot.appendChild(h('button', { class: 'soc-b p', text: ex ? 'Save' : 'Add', onclick: function (e) { busy(e.target, async function () { var pl = { ref: ref.value, title: txt.value.slice(0, 200), body: txt.value, page: pg.value || undefined, quote: quote.value, parentId: par && par.value ? par.value : (ex ? null : undefined), data: kind === 'control' ? { application: app.value } : undefined }; if (ex) await api('PUT', '/items/' + ex.id, pl); else { pl.kind = kind; await api('POST', '/reports/' + RV.id + '/items', pl); } m.close(); await rvReload(); }); } }));
+  }
+  // Risks the report states for its control objectives. Shown for reference; they carry no scope decision.
+  function tabRisks(box) {
+    var list = items('risk'), objs = {}; items('objective').forEach(function (o) { objs[o.id] = o; });
+    box.appendChild(h('div', { class: 'soc-mut soc-sm', text: list.length + ' risk' + (list.length === 1 ? '' : 's') + ' read from the report. Each keeps the report\'s own reference and gets a system number starting at 1.' }));
+    var tb = h('tbody');
+    list.forEach(function (it) { var o = it.parentId && objs[it.parentId];
+      tb.appendChild(h('tr', null, h('td', null, refCell(it)), h('td', null, h('div', { text: it.body || it.title }), srcLink(it)), h('td', { class: 'soc-sm', text: o ? o.ref : '' }),
+        h('td', null, h('button', { class: 'soc-b l soc-sm', text: 'Edit', onclick: function () { addItemDialog('risk', it); } }), h('button', { class: 'soc-b l d soc-sm', text: 'Remove', onclick: function () { confirmBox('Remove risk', 'Remove risk ' + (it.ref || '') + '? Its number is not reused.', 'Remove', async function () { await api('DELETE', '/items/' + it.id); await rvReload(); }); } })))); });
+    if (!list.length) tb.appendChild(h('tr', null, h('td', { colspan: 4, class: 'soc-mut', text: 'No risks recorded. Many reports do not state risks. Add one by hand if needed.' })));
+    box.appendChild(h('table', { class: 'soc-tbl' }, h('thead', null, h('tr', null, ['Ref', 'Risk', 'Obj.', ''].map(function (t) { return h('th', { text: t }); }))), tb));
+    box.appendChild(h('button', { class: 'soc-b', text: '+ Add risk', onclick: function () { addItemDialog('risk'); } }));
   }
   function testDialog(ctl, t) {
     var m = modal({ title: 'Test result for ' + ctl.ref, size: 'md' });
@@ -513,6 +535,9 @@
       if (!shown.length) list.appendChild(h('div', { style: 'padding:10px' }, h('div', { class: 'soc-mut', text: 'No RCM control found. Add it to the RCM in the usual place, then map it here.' })));
     }
     q.addEventListener('input', drawList); drawList(); m.body.appendChild(q); m.body.appendChild(list);
+    var typed = h('input', { class: 'soc-in', placeholder: 'Or type the company control number', style: 'width:100%', 'data-typed': '1' });
+    typed.addEventListener('input', function () { if (typed.value.trim()) { chosen = null; drawList(); } });
+    m.body.appendChild(typed); m.body.appendChild(h('div', { class: 'soc-mut soc-sm', text: 'Type the number as it appears in the company control matrix. It is recorded as entered, and does not need an audit link.' }));
     if (!isObj) {
       var seed = existing.length ? existing[0].entityIds : (L.mappings.filter(function (x) { return x.itemId === it.id; }).length ? [] : []);
       appEntities.forEach(function (e) { var cb = h('input', { type: 'checkbox', checked: seed.indexOf(e.id) >= 0 }); entChecks[e.id] = cb; ents.appendChild(h('label', { style: 'display:inline-flex;gap:4px;margin:2px 10px 2px 0' }, cb, e.name + (e.type ? ' (' + e.type + ')' : ''))); });
@@ -523,8 +548,8 @@
     var cov = sel([['full', 'Fully covers'], ['partial', 'Partially covers'], ['supports', 'Supports']], 'full'), note = h('input', { class: 'soc-in', placeholder: 'Note (optional)', style: 'width:100%' });
     m.body.appendChild(h('div', { class: 'soc-row', style: 'margin-top:8px' }, h('span', { class: 'soc-mut', text: 'Coverage' }), cov)); m.body.appendChild(note);
     m.foot.appendChild(h('button', { class: 'soc-b', text: 'Cancel', onclick: m.close }));
-    m.foot.appendChild(h('button', { class: 'soc-b p', text: 'Map', onclick: function (e) { if (!chosen) return toast('Choose one first.', true); busy(e.target, async function () {
-      await api('POST', (L.id ? '/links/' + L.id : '/reports/' + RV.id) + '/mappings', { itemId: it.id, targetType: isObj ? 'objective' : 'control', targetId: chosen, entityIds: Object.keys(entChecks).filter(function (k) { return entChecks[k].checked; }), coverage: cov.value, note: note.value }); m.close(); await rvReload(); }); } }));
+    m.foot.appendChild(h('button', { class: 'soc-b p', text: 'Map', onclick: function (e) { var tv = typed.value.trim(); if (!chosen && !tv) return toast('Choose a control or type the company control number.', true); busy(e.target, async function () {
+      await api('POST', (L.id ? '/links/' + L.id : '/reports/' + RV.id) + '/mappings', { itemId: it.id, targetType: isObj ? 'objective' : 'control', targetId: chosen || tv, free: !chosen, entityIds: Object.keys(entChecks).filter(function (k) { return entChecks[k].checked; }), coverage: cov.value, note: note.value }); m.close(); await rvReload(); }); } }));
   }
   function addEntityDialog(done, name0) {
     var m = modal({ title: 'Add an assessment entity', size: 'sm' }), nm = h('input', { class: 'soc-in', value: name0 || '' }), ds = h('textarea', { class: 'soc-in', placeholder: 'Description (optional)' });
@@ -605,29 +630,30 @@
     });
   }
   function tabBridge(box) {
-    var L = curLink(); if (!L) return needLink(box); var f = L.facts;
-    box.appendChild(h('div', { class: 'soc-box' }, h('div', { class: 'soc-strip' }, h('div', null, h('b', { text: 'Effective date' }), fmtD(f.effectiveDate) || '—'), h('div', null, h('b', { text: 'Reference date' }), fmtD(f.referenceDate) || '—'), h('div', null, h('b', { text: 'Gap' }), f.gapDays == null ? '—' : f.gapDays + ' days'), h('div', null, h('b', { text: 'Limit' }), L.bridgeDays + ' days'),
-      h('div', null, h('b', { text: 'Bridge letter' }), pill(BRIDGE_LBL[f.bridge], ['received', 'not_required'].indexOf(f.bridge) >= 0 ? 'g' : 'y'))), h('div', { class: 'soc-mut soc-sm', text: 'The effective date is the report’s through date (for a Type 1 report, the single date it is as of). A letter is required when the gap to the reference date is more than the limit. A letter satisfies the requirement when it leaves a gap of no more than the limit and reports no changes or exceptions.' })));
-    var bl = RV.d.bridges.filter(function (b) { return !b.linkId || b.linkId === L.id; });
-    var tb = h('tbody'); bl.forEach(function (b) { tb.appendChild(h('tr', null, h('td', { text: fmtD(b.letterDate) }), h('td', { text: fmtD(b.coversThrough) }), h('td', { text: b.referredReport }), h('td', { text: b.signer }), h('td', { text: b.noChanges ? 'No changes' : 'Changes reported' }), h('td', { text: b.noExceptions ? 'No exceptions' : 'Exceptions reported' }), h('td', null, b.docId ? h('button', { class: 'soc-b l', text: 'Open file', onclick: function () { window.open('/api/soc/documents/' + b.docId + '/file', '_blank'); } }) : '', h('button', { class: 'soc-b l d', text: 'Remove', onclick: function () { api('DELETE', '/bridge/' + b.id).then(rvReload).catch(fail); } })))); });
-    if (!bl.length) tb.appendChild(h('tr', null, h('td', { colspan: 7, class: 'soc-mut', text: 'No bridge letter imported.' })));
-    box.appendChild(h('table', { class: 'soc-tbl' }, h('thead', null, h('tr', null, ['Letter date', 'Covers through', 'Report referred to', 'Signed by', 'Changes', 'Exceptions', ''].map(function (t) { return h('th', { text: t }); }))), tb));
-    box.appendChild(h('button', { class: 'soc-b', text: 'Import a bridge letter', onclick: function () {
-      var m = modal({ title: 'Import bridge letter', size: 'md' }), file = h('input', { type: 'file' }), ld = h('input', { type: 'date', class: 'soc-in' }), ct = h('input', { type: 'date', class: 'soc-in' }), rr = h('input', { class: 'soc-in' }), sg = h('input', { class: 'soc-in' }), nc = h('input', { type: 'checkbox', checked: true }), ne = h('input', { type: 'checkbox', checked: true }), nt = h('input', { class: 'soc-in' });
-      m.body.appendChild(h('div', { class: 'soc-grid2' }, field('File (optional)', file), field('Letter date', ld), field('Covers through', ct), field('Report referred to', rr), field('Signed by', sg), field('No changes to controls', nc), field('No exceptions noted', ne), field('Note', nt)));
-      m.foot.appendChild(h('button', { class: 'soc-b p', text: 'Save', onclick: function (e) { busy(e.target, async function () { var docId; if (file.files[0]) { var fd = new FormData(); fd.append('file', file.files[0]); fd.append('kind', 'bridge_letter'); docId = (await api('POST', '/reports/' + RV.id + '/documents', undefined, fd)).doc.id; }
-        await api('POST', '/reports/' + RV.id + '/bridge', { linkId: L.id, letterDate: ld.value, coversThrough: ct.value || ld.value, referredReport: rr.value, signer: sg.value, noChanges: nc.checked, noExceptions: ne.checked, note: nt.value, docId: docId }); m.close(); await rvReload(); }); } }));
-    } }));
+    var r = RV.d.report, letters = (RV.d.docs || []).filter(function (d) { return d.kind === 'bridge_letter'; }), need = r.bridgeNeeded;
+    box.appendChild(h('div', { class: 'soc-mut soc-sm', text: need === true ? 'The system determined that a bridge letter is needed: the report period ends more than ' + r.bridgeLimitValue + ' ' + r.bridgeLimitUnit + ' before the company year end. Attach the letter or letters below.' : need === false ? 'The system determined that no bridge letter is needed: the report period ends within ' + r.bridgeLimitValue + ' ' + r.bridgeLimitUnit + ' of the company year end. You can still attach one.' : 'Enter the period through date and the company year end in the header so the system can determine whether a bridge letter is needed.' }));
+    var list = h('div', { style: 'margin:8px 0' });
+    letters.forEach(function (d) { list.appendChild(h('div', { class: 'soc-row', style: 'margin:3px 0' }, h('span', { text: d.name }), h('span', { class: 'soc-mut soc-sm', text: fmtDT(d.uploadedAt) + (d.uploadedBy ? ' · ' + d.uploadedBy : '') }),
+      h('button', { class: 'soc-b l soc-sm', text: 'Download', onclick: function () { fetch('/api/soc/documents/' + d.id + '/file', { credentials: 'same-origin' }).then(function (x) { if (!x.ok) throw new Error('The file could not be loaded.'); return x.blob(); }).then(function (bl) { var a = document.createElement('a'); a.href = URL.createObjectURL(bl); a.download = d.name; document.body.appendChild(a); a.click(); a.remove(); }).catch(fail); } }),
+      h('button', { class: 'soc-b l d soc-sm', text: 'Remove', onclick: function () { confirmBox('Remove bridge letter', 'Remove ' + d.name + '?', 'Remove', async function () { await api('DELETE', '/documents/' + d.id); await rvReload(); }); } }))); });
+    if (!letters.length) list.appendChild(h('div', { class: 'soc-mut', text: 'No bridge letter attached.' }));
+    box.appendChild(list);
+    var fi = h('input', { type: 'file', multiple: true, accept: '.pdf,.png,.jpg,.jpeg,.doc,.docx' });
+    box.appendChild(h('div', { class: 'soc-row', style: 'margin:6px 0' }, fi, h('button', { class: 'soc-b p', text: 'Attach bridge letter(s)', onclick: function (e) { if (!fi.files.length) return toast('Choose one or more files.', true); busy(e.target, async function () {
+      for (var i = 0; i < fi.files.length; i++) { var fd = new FormData(); fd.append('file', fi.files[i]); fd.append('kind', 'bridge_letter'); await api('POST', '/reports/' + RV.id + '/documents', undefined, fd); }
+      toast('Attached.'); await rvReload(); }); } })));
+    var ok = h('input', { type: 'checkbox', checked: !!r.bridgeOk }); ok.addEventListener('change', function () { api('PUT', '/reports/' + RV.id, { bridgeOk: ok.checked }).then(rvReload).catch(fail); });
+    box.appendChild(h('label', { style: 'display:block;margin-top:10px' }, ok, h('b', { text: ' Successful bridge' }), h('span', { class: 'soc-mut soc-sm', text: '  The letter or letters cover the gap and report no changes or exceptions.' })));
   }
   function tabContacts(box) {
     var org = RV.d.org, r = RV.d.report; if (!org) return box.appendChild(h('div', { class: 'soc-mut', text: 'No service organization record.' }));
-    var contacts = (org.contacts || []).map(function (c) { return { firstName: c.firstName || (c.lastName ? '' : c.name) || '', lastName: c.lastName || '', company: c.company || org.name || '', department: c.department || c.role || '', email: c.email || '', email2: c.email2 || '', phone: c.phone || '' }; });
-    var ch = sel([['', '—'], 'Email', 'Trust portal', 'Account manager', 'Other'], org.channel), pu = h('input', { class: 'soc-in', value: org.portalUrl || '', placeholder: 'https://…' }), nda = sel([['', 'Not recorded'], ['none', 'None'], ['needed', 'Needed'], ['in_place', 'In place']], org.ndaStatus), lt = h('input', { type: 'number', class: 'soc-in', value: org.leadTimeDays == null ? '' : org.leadTimeDays }), ow = h('input', { class: 'soc-in', value: org.relationshipOwner || '' }), nt = h('textarea', { class: 'soc-in' }); nt.value = org.notes || '';
-    box.appendChild(h('div', { class: 'soc-grid2', style: 'max-width:760px' }, field('How the company usually provides reports', ch), field('Portal link', pu), field('NDA', nda), field('Usual lead time (days)', lt), field('Relationship owner', ow), field('Notes', nt)));
+    var contacts = (org.contacts || []).map(function (c) { return { firstName: c.firstName || (c.lastName ? '' : c.name) || '', lastName: c.lastName || '', company: c.company || '', department: c.department || c.role || '', owner: !!c.owner, email: c.email || '', email2: c.email2 || '', phone: c.phone || '' }; });
+    var ch = sel([['', '—'], 'Email', 'Trust portal', 'Account manager', 'Other'], org.channel), pu = h('input', { class: 'soc-in', value: org.portalUrl || '', placeholder: 'https://…' }), nda = sel([['', 'Not recorded'], ['none', 'None'], ['needed', 'Needed'], ['in_place', 'In place']], org.ndaStatus), lt = h('input', { type: 'number', class: 'soc-in', value: org.leadTimeDays == null ? '' : org.leadTimeDays }), nt = h('textarea', { class: 'soc-in' }); nt.value = org.notes || '';
+    box.appendChild(h('div', { class: 'soc-grid2', style: 'max-width:760px' }, field('How the company usually provides reports', ch), field('Portal link', pu), field('NDA', nda), field('Usual lead time (days)', lt), field('Notes', nt)));
     var ctab = h('div'), COLS = [['firstName', 'First name'], ['lastName', 'Last name'], ['company', 'Company'], ['department', 'Department'], ['email', 'Email'], ['email2', 'Secondary email (optional)'], ['phone', 'Phone']];
-    function drawC() { clear(ctab); if (!contacts.length) ctab.appendChild(h('div', { class: 'soc-mut', text: 'No contacts recorded.' })); contacts.forEach(function (c, i) { ctab.appendChild(h('div', { class: 'soc-row', style: 'margin:3px 0;flex-wrap:wrap' }, COLS.map(function (k) { return h('input', { class: 'soc-in', style: 'flex:1 1 130px;min-width:110px', placeholder: k[1], title: k[1], value: c[k[0]] || '', oninput: function (e) { c[k[0]] = e.target.value; } }); }), h('button', { class: 'soc-b l d', text: 'Remove', onclick: function () { contacts.splice(i, 1); drawC(); } }))); }); }
+    function drawC() { clear(ctab); if (!contacts.length) ctab.appendChild(h('div', { class: 'soc-mut', text: 'No contacts recorded.' })); contacts.forEach(function (c, i) { ctab.appendChild(h('div', { class: 'soc-row', style: 'margin:3px 0;flex-wrap:wrap' }, COLS.map(function (k) { return h('input', { class: 'soc-in', style: 'flex:1 1 130px;min-width:110px', placeholder: k[1], title: k[1], value: c[k[0]] || '', oninput: function (e) { c[k[0]] = e.target.value; } }); }), h('label', { class: 'soc-sm', style: 'white-space:nowrap' }, h('input', { type: 'checkbox', checked: !!c.owner, onchange: function (e) { c.owner = e.target.checked; } }), ' Relationship owner'), h('button', { class: 'soc-b l d', text: 'Remove', onclick: function () { contacts.splice(i, 1); drawC(); } }))); }); }
     drawC(); box.appendChild(h('div', { class: 'soc-sec', text: 'Contacts at ' + org.name })); box.appendChild(ctab);
-    box.appendChild(h('div', { class: 'soc-row', style: 'margin-top:6px' }, h('button', { class: 'soc-b', text: '+ Contact', onclick: function () { contacts.push({ company: org.name }); drawC(); } }), h('button', { class: 'soc-b p', text: 'Save contact information', onclick: function (e) { busy(e.target, async function () { await api('PUT', '/orgs/' + org.id, { name: org.name, channel: ch.value, portalUrl: pu.value, ndaStatus: nda.value, leadTimeDays: lt.value, relationshipOwner: ow.value, notes: nt.value, contacts: contacts, aliases: org.aliases }); toast('Saved'); await rvReload(); }); } })));
+    box.appendChild(h('div', { class: 'soc-row', style: 'margin-top:6px' }, h('button', { class: 'soc-b', text: '+ Contact', onclick: function () { contacts.push({}); drawC(); } }), h('button', { class: 'soc-b p', text: 'Save contact information', onclick: function (e) { busy(e.target, async function () { await api('PUT', '/orgs/' + org.id, { name: org.name, channel: ch.value, portalUrl: pu.value, ndaStatus: nda.value, leadTimeDays: lt.value, relationshipOwner: org.relationshipOwner || '', notes: nt.value, contacts: contacts, aliases: org.aliases }); toast('Saved'); await rvReload(); }); } })));
     // how this report was obtained: free text plus optional files (a forwarded email, a screenshot of the request or the receipt)
     box.appendChild(h('div', { class: 'soc-sec', text: 'How this report was received' }));
     var how = h('textarea', { class: 'soc-in', placeholder: 'For example: requested by email to the account manager on 3 Oct, received 10 Oct. Forwarded to the WaveFire mailbox; or downloaded from the trust portal.' }); how.value = r.receivedHow || '';
@@ -644,42 +670,33 @@
 
   // ═════════════════════════ SIGN-OFF ═════════════════════════
   var SO = null;
+  var SO_CONCL = [['', 'Conclude…'], ['met', 'Met'], ['met_exceptions', 'Met with exceptions'], ['not_met', 'Not met'], ['not_applicable', 'Not applicable']];
   function tabSignoff(box) {
-    var L = curLink(); if (!L) return needLink(box);
-    api('GET', '/links/' + L.id + '/signoff').then(function (v) { SO = v; drawSignoff(box, L, v); }).catch(fail);
+    api('GET', '/reports/' + RV.id + '/signoff').then(function (v) { SO = v; drawSignoff(box, v); }).catch(fail);
   }
-  function drawSignoff(box, L, v) {
+  // The questions are always shown. Each one is concluded and signed off on its own, like a workpaper review sign-off: it keeps who signed and when.
+  function drawSignoff(box, v) {
     clear(box);
-    box.appendChild(h('div', { class: 'soc-mut soc-sm', text: 'Checklist for ' + (L.purpose === 'SOX' ? 'a SOX audit under PCAOB AS 2601 and AICPA AU-C 402' : 'a ' + L.purpose + ' assessment (same structure, adjusted wording)') + '. The system prepares the evidence and a suggested conclusion for each item. You make each conclusion.' }));
-    var wrap = h('div', { style: 'display:flex;gap:16px;align-items:flex-start;flex-wrap:wrap' }), left = h('div', { style: 'flex:1 1 640px;min-width:0' }), right = h('div', { class: 'soc-box', style: 'flex:0 0 380px' });
+    box.appendChild(h('div', { class: 'soc-mut soc-sm', text: 'Reliance checklist (PCAOB AS 2601 / AICPA AU-C 402 structure). The evidence is prepared from the report. Choose a conclusion, then sign off each item. Signing records your name and the date and time.' }));
+    var signed = v.items.filter(function (i) { return i.signedBy; }).length;
+    box.appendChild(h('div', { class: 'soc-sm', style: 'margin:6px 0', text: signed + ' of ' + v.items.length + ' items signed off' }));
     var section = '';
     v.items.forEach(function (it) {
-      if (it.section !== section) { section = it.section; left.appendChild(h('div', { class: 'soc-sec', text: section })); }
-      var cs = sel([['', 'Conclude…'], ['met', 'Met'], ['met_exceptions', 'Met with exceptions'], ['not_met', 'Not met'], ['not_applicable', 'Not applicable']], it.conclusion), cm = h('input', { class: 'soc-in', placeholder: 'Comment', value: it.comment || '', style: 'width:100%;margin-top:4px' });
-      function save() { if (!cs.value) return; api('PUT', '/links/' + L.id + '/signoff/items/' + it.key, { conclusion: cs.value, comment: cm.value }).then(function (nv) { SO = nv; drawSignoff(box, L, nv); }).catch(function (e) { fail(e); }); }
-      cs.addEventListener('change', function () { if (cs.value === 'met' && (!it.suggested || it.suggested === 'met')) save(); else if (cm.value.trim().length >= 3) save(); else { cm.focus(); cm.style.borderColor = '#b83232'; toast('Add a comment, then press Enter.'); } });
-      cm.addEventListener('keydown', function (e) { if (e.key === 'Enter') save(); }); cm.addEventListener('blur', function () { if (cs.value && cm.value !== (it.comment || '')) save(); });
-      left.appendChild(h('div', { class: 'soc-box', style: 'display:flex;gap:12px' }, h('span', { class: 'soc-chip', text: it.key, style: 'height:20px' }),
-        h('div', { style: 'flex:1;min-width:0' }, h('b', { text: it.title }), it.evidence.map(function (e) { return h('div', { class: 'soc-sm soc-mut', text: e }); }), it.reason ? h('div', { class: 'soc-sm', style: 'margin-top:3px', text: it.reason }) : null, it.anchors && it.anchors.length && it.anchors[0].page ? h('button', { class: 'soc-b l soc-sm', text: 'Show in report', onclick: function () { openViewer(RV.d.report, it.anchors[0].page, ''); } }) : null),
-        h('div', { style: 'width:230px;flex:none' }, h('div', { class: 'soc-sm soc-mut', text: 'Suggested' }), it.suggested ? pill(CONCL_LBL[it.suggested], it.suggested === 'met' ? 'g' : it.suggested === 'not_met' ? 'r' : 'y') : h('span', { class: 'soc-mut soc-sm', text: 'Auditor concludes' }), h('div', { class: 'soc-sm soc-mut', style: 'margin-top:4px', text: 'Conclusion' }), cs, cm)));
+      if (it.section !== section) { section = it.section; box.appendChild(h('div', { class: 'soc-sec', text: section })); }
+      var done = !!it.signedBy, cs = sel(SO_CONCL, it.conclusion), cm = h('input', { class: 'soc-in', placeholder: 'Comment (required unless Met)', value: it.comment || '', style: 'width:100%;margin-top:4px' });
+      cs.disabled = done; cm.disabled = done;
+      var btn;
+      if (done) btn = h('div', null, h('div', { class: 'soc-sm', style: 'font-weight:600', text: 'Signed off' }), h('div', { class: 'soc-sm', text: it.signedBy }), h('div', { class: 'soc-sm soc-mut', text: fmtDT(it.signedAt) }),
+        h('button', { class: 'soc-b d soc-sm', style: 'margin-top:4px', text: 'Remove sign-off', onclick: function (e) { confirmBox('Remove sign-off', 'Remove the sign-off for ' + it.key + '? Your name and time stamp are cleared and the item can be changed.', 'Remove', async function () { SO = await api('DELETE', '/reports/' + RV.id + '/signoff/' + it.key); drawSignoff(box, SO); }); } }));
+      else btn = h('button', { class: 'soc-b p', text: 'Sign off', onclick: function (e) {
+        if (!cs.value) { toast('Choose a conclusion first.', true); return; }
+        if (cs.value !== 'met' && cm.value.trim().length < 3) { cm.focus(); cm.style.borderColor = '#b83232'; toast('Add a comment for this conclusion.', true); return; }
+        busy(e.target, async function () { SO = await api('POST', '/reports/' + RV.id + '/signoff/' + it.key, { conclusion: cs.value, comment: cm.value }); drawSignoff(box, SO); toast('Signed off'); }); } });
+      box.appendChild(h('div', { class: 'soc-box', style: 'display:flex;gap:12px', 'data-so': it.key }, h('span', { class: 'soc-chip', text: it.key, style: 'height:20px' }),
+        h('div', { style: 'flex:1;min-width:0' }, h('b', { text: it.title }), it.evidence.map(function (e) { return h('div', { class: 'soc-sm soc-mut', text: e }); })),
+        h('div', { style: 'width:230px;flex:none' }, cs, cm),
+        h('div', { style: 'width:150px;flex:none' }, btn)));
     });
-    wrap.appendChild(left);
-    right.appendChild(h('b', { text: 'Overall reliance conclusion' }));
-    right.appendChild(h('div', { class: 'soc-box soc-sm', text: v.statement.replace('can / cannot be relied on', v.overall ? RELY_LBL[v.overall] : 'can / cannot be relied on') }));
-    var ov = v.overall; ['rely', 'rely_additional', 'cannot_rely'].forEach(function (k) { right.appendChild(h('label', { style: 'display:block;margin:3px 0' }, h('input', { type: 'radio', name: 'soc-overall', checked: ov === k, onchange: function () { ov = k; } }), ' ' + RELY_LBL[k], v.suggestion === k ? h('span', { class: 'soc-chip', style: 'margin-left:6px', text: 'Suggested' }) : null)); });
-    right.appendChild(h('div', { class: 'soc-mut soc-sm', text: v.suggestion ? 'Suggested from the items. Choose differently only with a reason in the basis.' : 'A suggestion appears once every item is concluded.' }));
-    var basis = h('textarea', { class: 'soc-in', placeholder: 'Basis for the conclusion, including any additional procedures performed', style: 'min-height:90px' }); basis.value = v.basis || ''; right.appendChild(basis);
-    right.appendChild(h('button', { class: 'soc-b', style: 'margin-top:6px', text: 'Save conclusion', onclick: function (e) { busy(e.target, async function () { var nv = await api('PUT', '/links/' + L.id + '/signoff', { overall: ov, basis: basis.value }); SO = nv; drawSignoff(box, L, nv); toast('Saved'); }); } }));
-    right.appendChild(h('div', { class: 'soc-box', style: 'border-style:dashed' }, v.outstanding.length ? [h('b', { text: v.outstanding.length + ' item(s) need a conclusion' }), v.outstanding.map(function (o) { return h('div', { class: 'soc-sm', text: o.key + ' ' + o.title }); })] : h('b', { text: 'Every item is concluded' })));
-    right.appendChild(h('div', { class: 'soc-sm', style: 'line-height:1.7' }, h('div', null, h('span', { class: 'soc-mut', text: 'Status ' }), pill(SIGNOFF_LBL[v.state] + (v.stale ? ' · out of date' : ''), v.stale ? 'r' : v.state === 'reviewed' ? 'g' : 'y')), h('div', null, h('span', { class: 'soc-mut', text: 'Preparer ' }), v.preparedBy ? v.preparedBy + ' · ' + fmtDT(v.preparedAt) : 'Not signed'), h('div', null, h('span', { class: 'soc-mut', text: 'Reviewer ' }), v.reviewedBy ? v.reviewedBy + ' · ' + fmtDT(v.reviewedAt) : (v.reviewerRequired ? 'Required, not signed' : 'Optional, not signed'))));
-    right.appendChild(h('div', { class: 'soc-mut soc-sm', text: 'Signing keeps a snapshot. If the data changes afterwards the sign-off is marked out of date and must be signed again. The reviewer must be a different person from the preparer.' }));
-    var ctl = h('div', { class: 'soc-row', style: 'margin-top:8px' });
-    ctl.appendChild(h('button', { class: 'soc-b p', text: 'Sign off as preparer', disabled: v.outstanding.length || !v.overall || (v.state === 'prepared' || v.state === 'reviewed') && !v.stale, onclick: function (e) { busy(e.target, async function () { SO = await api('POST', '/links/' + L.id + '/signoff/prepare'); await rvReload(); toast('Prepared.'); }); } }));
-    ctl.appendChild(h('button', { class: 'soc-b', text: 'Sign off as reviewer', disabled: v.state !== 'prepared' || v.stale, onclick: function (e) { busy(e.target, async function () { SO = await api('POST', '/links/' + L.id + '/signoff/review'); await rvReload(); toast('Reviewed.'); }); } }));
-    if (v.state === 'prepared' || v.state === 'reviewed') ctl.appendChild(h('button', { class: 'soc-b d', text: 'Reopen…', onclick: function () { askText('Reopen the sign-off', 'Why is it being reopened?', 'Reopen', async function (reason) { await api('POST', '/links/' + L.id + '/signoff/reopen', { reason: reason }); await rvReload(); }); } }));
-    right.appendChild(ctl);
-    if (v.history && v.history.length) right.appendChild(h('details', { style: 'margin-top:8px' }, h('summary', { class: 'soc-sm', text: 'History' }), v.history.map(function (x) { return h('div', { class: 'soc-sm soc-mut', text: fmtDT(x.at) + ' · ' + x.by + ' · ' + x.action + (x.why ? ' · ' + x.why : '') }); })));
-    wrap.appendChild(right); box.appendChild(wrap);
   }
 
   // ═════════════════════════ SERVICE AUDIT FIRM REGISTER ═════════════════════════
@@ -783,9 +800,153 @@
     '"opinions":[{"kind":"description|design|operating","opinion":"unmodified|qualified|adverse|disclaimer","wording":"verbatim opinion sentence","page":n,"quote":"short verbatim phrase"}],' +
     '"subservice":[{"name":"","method":"inclusive|carve_out","services":"","page":n,"quote":""}],"apps":[{"name":"application or system name","purpose":"","hosting":"","page":n,"quote":""}],' +
     '"cuecs":[{"ref":"","text":"","page":n,"quote":""}],"objectives":[{"ref":"","title":"","text":"","page":n,"quote":""}],' +
+    '"risks":[{"ref":"","text":"risk stated in the report","objectiveRef":"reference of the control objective it belongs to, if any","page":n,"quote":""}],' +
+    '' +
     '"controls":[{"ref":"","objectiveRef":"","text":"control description","application":"application it relates to, if stated","page":n,"quote":"","tests":[{"testPerformed":"","sample":"","result":"no_exceptions|exception|not_tested|not_applicable|other","wording":"the result wording in the report","exceptionDetail":"","mgmtResponse":"","summary":"one sentence","page":n,"quote":""}]}],' +
     '"tests":[{"controlRef":"reference of the control this result belongs to","controlText":"control description if known","testPerformed":"","sample":"","result":"no_exceptions|exception|not_tested|not_applicable|other","wording":"","exceptionDetail":"","mgmtResponse":"","summary":"","page":n,"quote":""}]}. ' +
-    'Rules: List EVERY control objective, control and complementary user entity control (CUEC) on these pages; never summarize them, skip rows or stop early. Keep the report\'s own numbering exactly as printed (for example "CO 1", "1.1", "CC6.1", "A1.2"). In the controls and tests tables (usually Section IV) each row has a control, the test performed and the result: output the control with its tests. For every exception, deviation or noted item, output a test with result "exception", the exact wording from the report in "wording", the specifics in "exceptionDetail" and management\'s response in "mgmtResponse" when given. When results or exceptions are on pages apart from the control description, put them in the top-level "tests" array with the control\'s reference in "controlRef". CUECs are usually titled "Complementary User Entity Controls". serviceDescription is a brief factual summary in 1 to 3 short paragraphs of the services the service organization provides and the system that supports them, written from the section titled like "Description of the system" or "Description of services provided" (usually Section III). Never take it from the opinion letter, the assertion, or the auditor\'s procedures. Include it only when these pages contain that section. serviceOrganization is the company whose controls are described (named on the cover, in the assertion or the opinion), never the audit firm. Dates as YYYY-MM-DD only when stated. "page" is the number in the nearest PAGE marker. "quote" must be copied exactly from the page, at most 160 characters. The opinion letter dates override dates elsewhere. A subservice organization described as excluded or "carved out" is carve_out; one whose controls are included is inclusive. Do not invent items. Tests of controls that were not performed because the control did not operate are "not_tested". Use the report\'s own control and objective references.';
+    'Rules: List EVERY control objective, risk, control and complementary user entity control (CUEC). Risks are only those the report itself states (for example in a risk assessment or beside an objective); do not invent them on these pages; never summarize them, skip rows or stop early. Keep the report\'s own numbering exactly as printed (for example "CO 1", "1.1", "CC6.1", "A1.2"). In the controls and tests tables (usually Section IV) each row has a control, the test performed and the result: output the control with its tests. For every exception, deviation or noted item, output a test with result "exception", the exact wording from the report in "wording", the specifics in "exceptionDetail" and management\'s response in "mgmtResponse" when given. When results or exceptions are on pages apart from the control description, put them in the top-level "tests" array with the control\'s reference in "controlRef". CUECs are usually titled "Complementary User Entity Controls". serviceDescription is a brief factual summary in 1 to 3 short paragraphs of the services the service organization provides and the system that supports them, written from the section titled like "Description of the system" or "Description of services provided" (usually Section III). Never take it from the opinion letter, the assertion, or the auditor\'s procedures. Include it only when these pages contain that section. serviceOrganization is the company whose controls are described (named on the cover, in the assertion or the opinion), never the audit firm. Dates as YYYY-MM-DD only when stated. "page" is the number in the nearest PAGE marker. "quote" must be copied exactly from the page, at most 160 characters. The opinion letter dates override dates elsewhere. Subservice organizations: list only companies that are NAMED in the section of the description of the system titled like "Subservice Organizations" (or in the complementary subservice organization controls table). Never create one from the opinion letter, the management assertion, or the auditor\'s procedures, which only say that "a subservice organization" is used. Use the company\'s name (for example "Oracle Cloud Infrastructure"), never the type of service, and list each company once. Leave "subservice" empty on pages that do not name one. Subservice organizations: take their names ONLY from the description of the system (the section usually titled "Subservice Organizations", and the heading of the table of complementary subservice organization controls). The opinion letter, the management assertion and the auditor\'s procedures mention them only in general terms (for example "a subservice organization for cloud hosting services"); never create a subservice entry from those pages, and list each named organization once. If the pages you were given do not contain that section, return an empty subservice list. A subservice organization described as excluded or "carved out" is carve_out; one whose controls are included is inclusive. Do not invent items. Tests of controls that were not performed because the control did not operate are "not_tested". Use the report\'s own control and objective references.';
+  // ───────────── dedicated CUEC reading ─────────────
+  // The general pass reads every page in sections and can miss a CUEC table. This pass finds the pages that carry the
+  // Complementary User Entity Controls section, keeps table columns apart, and asks for every row.
+  var CUEC_PROMPT = 'You read pages of a SOC 1 or SOC 2 report that contain the section on complementary user entity controls (CUECs). The report may call them "complementary user entity controls", "user entity responsibilities", "user control considerations" or "complementary user entity considerations". They are controls that the CUSTOMER of the service organization must have in place. ' +
+    'List EVERY CUEC, one object per numbered item, bullet or table row. Do not summarize, merge or skip rows, and do not stop early. In tables, columns are separated by " | " and a row may wrap onto several lines or continue on the next page: join the pieces into one CUEC. ' +
+    'The CUEC text is the description of what the user entity must do (usually the longest column). "ref" is the number or ID printed for the row (for example "1", "CUEC-12", "CC6.1"); leave it empty if none is printed. "related" is the control objective, criterion or control area the row is listed under, if shown. ' +
+    'Do NOT list complementary subservice organization controls (CSOCs), the service organization\'s own controls, or general descriptions. "page" is the number in the nearest PAGE marker. "quote" is copied exactly from the page, at most 160 characters. ' +
+    'Return only JSON: {"cuecs":[{"ref":"","text":"","related":"","page":n,"quote":""}],"statedCount":null,"continues":false}. "statedCount" is the number of CUECs if the report states it, else null. "continues" is true if the list seems to carry on after the last page given.';
+  var CUEC_HEAD = /complementary\s+user[\s-]+entit|user[\s-]+entity\s+(controls|responsibilit|consideration)|user\s+control\s+consideration|\bCUECs?\b/i;
+  async function pdfPageTextTable(pdf, n) { // keeps the order of items on a line and marks the gaps between table columns
+    var p = await pdf.getPage(n), tc = await p.getTextContent(), rows = [];
+    tc.items.forEach(function (it) { if (!it.str || !it.str.trim()) return; var y = Math.round(it.transform[5]), row = rows.filter(function (r) { return Math.abs(r.y - y) <= 3; })[0]; if (!row) { row = { y: y, cells: [] }; rows.push(row); } row.cells.push({ x: it.transform[4], w: it.width || 0, t: it.str }); });
+    rows.sort(function (a, b) { return b.y - a.y; });
+    return rows.map(function (r) { r.cells.sort(function (a, b) { return a.x - b.x; }); var out = '', end = null; r.cells.forEach(function (c) { if (end !== null) out += (c.x - end > 12 ? ' | ' : ' '); out += c.t.trim(); end = c.x + c.w; }); return out; }).join('\n');
+  }
+  function parsePageRange(txt, max) {
+    var out = [], seen = {}; String(txt || '').split(/[,;\s]+/).forEach(function (part) { var m = part.match(/^(\d+)(?:\s*[-–]\s*(\d+))?$/); if (!m) return; var a = +m[1], b = m[2] ? +m[2] : a; for (var i = Math.min(a, b); i <= Math.max(a, b) && i <= max; i++) if (i >= 1 && !seen[i]) { seen[i] = 1; out.push(i - 1); } });
+    return out.sort(function (a, b) { return a - b; });
+  }
+  // Candidate pages: those with the section heading plus the pages that follow while they still look like a list or table.
+  function findCuecPages(texts) {
+    var pick = {}, n = texts.length;
+    for (var i = 0; i < n; i++) {
+      if (!CUEC_HEAD.test(texts[i])) continue;
+      var toc = (texts[i].match(/\.{4,}|\s\d{1,3}\s*$/gm) || []).length > 6; if (toc) continue; // table of contents page
+      pick[i] = 1;
+      for (var j = i + 1; j < n && j <= i + 8; j++) { var t = texts[j], rowish = (t.match(/^\s*(\d{1,3}[.)]?|[A-Z]{2,5}[- ]?\d{1,3}(\.\d+)?)\s+\S/gm) || []).length + (t.match(/ \| /g) || []).length; if (CUEC_HEAD.test(t) || rowish >= 3) pick[j] = 1; else break; }
+    }
+    return Object.keys(pick).map(Number).sort(function (a, b) { return a - b; });
+  }
+  async function readCuecPages(reportId, pdf, idxs, texts, say, isCancelled, system) {
+    var created = 0, found = 0, stated = null, byRef = {}, calls = 0;
+    for (var k = 0; k < idxs.length; k += 3) {
+      if (isCancelled && isCancelled()) break;
+      var grp = idxs.slice(k, k + 3), cont = true, rounds = 0;
+      while (cont && rounds++ < 2) {
+        var text = grp.map(function (i) { return '=== PAGE ' + (i + 1) + ' ===\n' + texts[i]; }).join('\n\n');
+        say('Reading CUEC pages ' + (grp[0] + 1) + '–' + (grp[grp.length - 1] + 1) + '…');
+        if (calls++) await sleep(3200);
+        var rr = await fetch('/api/ai/analyze', { method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ system: system || CUEC_PROMPT, max_tokens: 8000, messages: [{ role: 'user', content: text }] }) });
+        if (rr.status === 429) { await sleep(30000); calls--; continue; }
+        var body = {}; try { body = await rr.json(); } catch (e) {}
+        if (!rr.ok) throw new Error(body.error || ('The AI request failed (' + rr.status + ').'));
+        var pr = parseLoose(((body.content || []).filter(function (c) { return c.type === 'text'; }).map(function (c) { return c.text; }).join('')));
+        var obj = pr.obj || { cuecs: [] }, list = (obj.cuecs || []).filter(function (c) { return c && String(c.text || '').trim().length > 8; });
+        if (obj.statedCount && !stated) stated = +obj.statedCount || null;
+        if (list.length) { var out = await api('POST', '/reports/' + reportId + '/extraction', { cuecs: list.map(function (c) { return { ref: c.ref, text: (c.related ? '[' + c.related + '] ' : '') + c.text, page: c.page, quote: c.quote }; }) }); created += out.created.cuecs || 0; found += list.length; list.forEach(function (c) { if (c.ref) byRef[String(c.ref).trim()] = 1; }); }
+        // the list runs on past this group: read the next pages too
+        var last = grp[grp.length - 1];
+        if (obj.continues && last + 1 < texts.length && idxs.indexOf(last + 1) < 0) { grp = [last + 1, Math.min(last + 2, texts.length - 1)].filter(function (v, i, a) { return a.indexOf(v) === i; }); } else cont = false;
+      }
+    }
+    return { created: created, found: found, stated: stated, refs: Object.keys(byRef) };
+  }
+  // Warns when the printed numbers have gaps or the report's own count is higher than what was read.
+  function cuecCheck(res) {
+    var warn = [], nums = res.refs.map(function (r) { return /^\d+$/.test(r) ? +r : null; }).filter(function (v) { return v !== null; }).sort(function (a, b) { return a - b; });
+    if (res.stated && res.found < res.stated) warn.push('The report states ' + res.stated + ' CUECs but ' + res.found + ' were read.');
+    if (nums.length > 3) { var miss = []; for (var i = nums[0]; i <= nums[nums.length - 1]; i++) if (nums.indexOf(i) < 0) miss.push(i); if (miss.length) warn.push('CUEC numbers not found: ' + miss.slice(0, 12).join(', ') + (miss.length > 12 ? '…' : '') + '.'); }
+    return warn;
+  }
+  // ───────────── hints and feedback ─────────────
+  var SEC_LBL = { general: 'Anything', cuec: 'CUECs', objective: 'Control objectives', risk: 'Risks', control: 'Controls and tests', test: 'Test results', opinion: 'Opinion', subservice: 'Subservice organizations' };
+  async function loadHints(orgName) { try { return (await api('GET', '/hints?org=' + encodeURIComponent(orgName || ''))).hints || []; } catch (e) { return []; } }
+  function withHints(prompt, hints, sections, extra) {
+    var lines = (hints || []).filter(function (x) { return !sections || sections.indexOf(x.section) >= 0 || x.section === 'general'; }).map(function (x) { return '- ' + (x.section !== 'general' && !sections ? SEC_LBL[x.section] + ': ' : '') + x.text; });
+    if (extra && extra.trim()) lines.push('- ' + extra.trim());
+    return lines.length ? prompt + '\n\nGuidance from the people who use this system, based on earlier reports. Follow it where it applies to these pages:\n' + lines.join('\n') : prompt;
+  }
+  function saveHint(section, text, orgId) { return api('POST', '/hints', { section: section, text: text, orgId: orgId || undefined }); }
+  // Pages: blank = find the CUEC heading anywhere; "29" = start at page 29 and read on; "25-35" = look for the CUEC pages inside that range.
+  function readCuecsDialog() {
+    var r = RV.d.report, org = RV.d.org, m = modal({ title: 'Read CUECs from the report', size: 'md' }), pgs = h('input', { class: 'soc-in', placeholder: 'Blank, 29, or 25-35' }), guide = h('textarea', { class: 'soc-in', placeholder: 'Optional. For example: the CUECs are in a table with columns Control area and Customer responsibility; ignore the subservice section.' }), clr = h('input', { type: 'checkbox', checked: true }), st = h('div', { class: 'soc-sm', style: 'margin-top:8px' }), fb = h('div', { style: 'margin-top:8px' }), last = null;
+    m.body.appendChild(h('div', { class: 'soc-grid2' }, field('Starting page or page range', pgs), field('Guidance for this read', guide), field('Replace the CUECs the system read earlier', h('label', null, clr, ' Yes (edited and hand-added ones stay)'))));
+    m.body.appendChild(h('p', { class: 'soc-mut soc-sm', text: 'Leave the pages blank to let the system find the CUEC heading. One number is the page to start at; the system reads on from there while the list continues. A range such as 25-35 is where to look; the system finds the CUEC pages inside it. Only the text of the pages read is sent to the AI service.' }));
+    m.body.appendChild(st); m.body.appendChild(fb);
+    function showFeedback(res, pagesUsed) {
+      clear(fb); var w = cuecCheck(res), sum = 'Read ' + res.found + ' CUECs from pages ' + pagesUsed + '.' + (w.length ? ' ' + w.join(' ') : '');
+      st.textContent = sum; st.style.color = w.length ? '#9a6b00' : '';
+      var rem = h('input', { type: 'checkbox', checked: true }), remG = h('input', { type: 'checkbox', checked: !!guide.value.trim() }), done = h('div', { class: 'soc-sm soc-mut' });
+      fb.appendChild(h('div', { style: 'font-weight:600;margin-bottom:4px', text: 'Is this the right section?' }));
+      fb.appendChild(h('div', { class: 'soc-row' },
+        h('button', { class: 'soc-b', text: '👍 Yes', onclick: function (e) { busy(e.target, async function () {
+          await api('POST', '/reports/' + RV.id + '/feedback', { section: 'cuec', rating: 'up', pages: pagesUsed, found: res.found });
+          if (rem.checked && org) await saveHint('cuec', 'In ' + (org.name) + ' reports the CUEC table was found on pages ' + pagesUsed + ' of a report (page numbers shift between years, so look near them).', org.id);
+          if (remG.checked && guide.value.trim()) await saveHint('cuec', guide.value.trim(), org ? org.id : null);
+          done.textContent = 'Thank you. Saved' + (rem.checked || remG.checked ? ' and remembered for the next read.' : '.'); setTimeout(function () { m.close(); rvReload(); }, 900); }); } }),
+        h('button', { class: 'soc-b', text: '👎 No', onclick: function (e) { busy(e.target, async function () {
+          await api('POST', '/reports/' + RV.id + '/feedback', { section: 'cuec', rating: 'down', pages: pagesUsed, found: res.found });
+          done.textContent = 'Noted. Change the pages or add guidance above (what the CUECs look like, where they are), then select Read again.'; guide.focus(); }); } }),
+        h('label', { class: 'soc-sm' }, rem, ' Remember these pages for ' + (org ? org.name : 'this organization')), h('label', { class: 'soc-sm' }, remG, ' Remember the guidance')));
+      fb.appendChild(done); rvReload();
+    }
+    m.foot.appendChild(h('button', { class: 'soc-b', text: 'Close', onclick: m.close }));
+    m.foot.appendChild(h('button', { class: 'soc-b p', text: 'Read', onclick: function (e) { busy(e.target, async function () {
+      var pdf = await getPdf(r.fileDocId), N = pdf.numPages, txt = pgs.value.trim(), texts = [], idxs = [], used = '';
+      st.style.color = ''; st.textContent = 'Opening the report…'; clear(fb);
+      var range = txt.match(/^(\d+)\s*[-–]\s*(\d+)$/), one = txt.match(/^(\d+)$/);
+      if (range) { var a = Math.max(1, Math.min(+range[1], +range[2])), z = Math.min(N, Math.max(+range[1], +range[2])); for (var n = 1; n <= N; n++) texts.push(n >= a && n <= z ? await pdfPageTextTable(pdf, n) : ''); idxs = findCuecPages(texts).filter(function (i) { return i + 1 >= a && i + 1 <= z; }); if (!idxs.length) { for (var q = a; q <= z && idxs.length < 12; q++) idxs.push(q - 1); } }
+      else if (one) { var st0 = Math.min(N, +one[1]); for (var n2 = 1; n2 <= N; n2++) texts.push(n2 >= st0 && n2 <= Math.min(N, st0 + 12) ? await pdfPageTextTable(pdf, n2) : ''); for (var q2 = st0; q2 <= Math.min(N, st0 + 3); q2++) idxs.push(q2 - 1); }
+      else if (txt) { st.textContent = 'Enter a page number or a range such as 25-35, or leave it blank.'; return; }
+      else { for (var n3 = 1; n3 <= N; n3++) texts.push(await pdfPageTextTable(pdf, n3)); idxs = findCuecPages(texts); if (!idxs.length) { st.textContent = 'No page with a CUEC heading was found. Enter a starting page or a range.'; return; } }
+      var hints = await loadHints(org ? org.name : '');
+      if (clr.checked) await api('POST', '/reports/' + RV.id + '/items/clear-ai', { kind: 'cuec' });
+      var res = await readCuecPages(RV.id, pdf, idxs, texts, function (t) { st.textContent = t; }, null, withHints(CUEC_PROMPT, hints, ['cuec'], guide.value));
+      try { await api('POST', '/reports/' + RV.id + '/propose'); } catch (x) {}
+      used = (idxs[0] + 1) + (idxs.length > 1 ? '–' + (idxs[idxs.length - 1] + 1) : ''); showFeedback(res, used); }); } }));
+  }
+  // Reading hints: the list the AI is given, with a way to add, remove and download them as soc-hints.md
+  function openHints() {
+    var m = modal({ title: 'Reading hints', size: 'md' }), list = h('div'), sec = sel(Object.keys(SEC_LBL).map(function (k) { return [k, SEC_LBL[k]]; }), 'cuec'), org = h('input', { class: 'soc-in', placeholder: 'Service organization (optional)' }), txt = h('textarea', { class: 'soc-in', placeholder: 'What the system should know when it reads, for example where the CUECs are and what they look like.' });
+    m.body.appendChild(h('p', { class: 'soc-mut soc-sm', text: 'These are added to the instructions the AI receives when it reads a report. Hints marked soc-hints.md come from the file in the application. The others were saved here; download them as soc-hints.md to commit them with the code.' }));
+    m.body.appendChild(list);
+    m.body.appendChild(h('div', { class: 'soc-sec', text: 'Add a hint' })); m.body.appendChild(h('div', { class: 'soc-grid2' }, field('Applies to', sec), field('Service organization', org), field('Hint', txt)));
+    function draw() { api('GET', '/hints?all=1').then(function (d) { clear(list); (d.hints || []).forEach(function (x) { list.appendChild(h('div', { class: 'soc-row soc-sp', style: 'border-bottom:1px solid #e6e9ee;padding:4px 0' }, h('div', null, h('b', { text: SEC_LBL[x.section] || x.section }), x.org ? h('span', { class: 'soc-chip', text: x.org }) : null, ' ', x.text, h('span', { class: 'soc-mut soc-sm', text: x.origin === 'file' ? '  · soc-hints.md' : '  · saved here' })), x.origin === 'saved' ? h('button', { class: 'soc-b l d soc-sm', text: 'Remove', onclick: function () { api('DELETE', '/hints/' + x.id).then(draw).catch(fail); } }) : null)); }); if (!(d.hints || []).length) list.appendChild(h('div', { class: 'soc-mut', text: 'No hints yet.' })); }).catch(fail); }
+    draw();
+    m.foot.appendChild(h('button', { class: 'soc-b', text: 'Download hints as .md', onclick: function () { api('GET', '/hints/export').then(function (d) { var a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([d.content], { type: 'text/markdown' })); a.download = d.fileName; document.body.appendChild(a); a.click(); a.remove(); }).catch(fail); } }));
+    m.foot.appendChild(h('button', { class: 'soc-b p', text: 'Add hint', onclick: function (e) { busy(e.target, async function () {
+      var o = org.value.trim() ? ((await api('GET', '/orgs')).orgs.filter(function (x) { return x.name.toLowerCase() === org.value.trim().toLowerCase(); })[0]) : null; if (org.value.trim() && !o) return toast('That service organization is not in the list. Leave it blank for all, or import a report for it first.', true);
+      await saveHint(sec.value, txt.value, o ? o.id : null); txt.value = ''; toast('Saved.'); draw(); }); } }));
+    m.foot.appendChild(h('button', { class: 'soc-b', text: 'Close', onclick: m.close }));
+  }
+  // Thumbs on the whole read, shown on the finish screen of an import
+  function readFeedback(box, r, reread) {
+    var wrap = h('div', { style: 'margin-top:10px;border-top:1px solid #e6e9ee;padding-top:8px' }), body = h('div');
+    wrap.appendChild(h('div', { style: 'font-weight:600', text: 'Did it pick up the right material?' })); wrap.appendChild(body); box.appendChild(wrap);
+    function thanks(t) { clear(body); body.appendChild(h('div', { class: 'soc-sm soc-mut', text: t })); }
+    function ask() {
+      clear(body); body.appendChild(h('div', { class: 'soc-row', style: 'margin:4px 0' },
+        h('button', { class: 'soc-b', text: '👍 Yes', onclick: function () { api('POST', '/reports/' + r.id + '/feedback', { section: 'general', rating: 'up' }).then(function () { thanks('Thank you.'); }).catch(fail); } }),
+        h('button', { class: 'soc-b', text: '👎 No', onclick: function () {
+          clear(body); var sc = sel(Object.keys(SEC_LBL).filter(function (k) { return k !== 'general'; }).map(function (k) { return [k, SEC_LBL[k]]; }), 'cuec'), nt = h('textarea', { class: 'soc-in', placeholder: 'What should it have picked up, and where is it? For example: the CUEC table on pages 29 to 31, three columns.' }), rem = h('input', { type: 'checkbox', checked: true });
+          body.appendChild(h('div', { class: 'soc-grid2', style: 'margin-top:6px' }, field('What was missed or wrong', sc), field('Where and how it looks', nt), field('Remember', h('label', null, rem, ' for ' + (r.orgName || 'this service organization')))));
+          body.appendChild(h('div', { class: 'soc-row' }, h('button', { class: 'soc-b p', text: 'Save', onclick: function (e) { busy(e.target, async function () {
+            await api('POST', '/reports/' + r.id + '/feedback', { section: sc.value, rating: 'down', note: nt.value });
+            var orgId = null; try { orgId = (await api('GET', '/reports/' + r.id)).org.id; } catch (x) {}
+            if (nt.value.trim().length >= 5) await saveHint(sc.value, nt.value.trim(), rem.checked ? orgId : null);
+            thanks('Saved. It will be used the next time a report is read.'); if (sc.value === 'cuec') body.appendChild(h('button', { class: 'soc-b', style: 'margin-top:6px', text: 'Read the CUECs again now…', onclick: reread })); }); } }))); } })));
+    }
+    ask();
+  }
+
   // Parses the AI's JSON, tolerating code fences and an answer cut off in the middle: the last complete object is kept and open brackets are closed.
   function parseLoose(raw) {
     var t = String(raw || '').trim().replace(/^```(?:json)?/i, '').replace(/```\s*$/, ''), i = t.indexOf('{'); if (i < 0) return { ok: false, obj: null }; t = t.slice(i);
@@ -817,12 +978,12 @@
       if (chars < 200 * Math.min(pdf.numPages, 5)) throw new Error('This PDF has no readable text layer (it looks scanned). It cannot be read here. Enter the items by hand, or provide a text-searchable copy.');
       var chunks = [], cur = [], curLen = 0;
       pages.forEach(function (t, i) { if (cur.length && (cur.length >= 6 || curLen + t.length > 24000)) { chunks.push(cur); cur = []; curLen = 0; } cur.push(i); curLen += t.length; }); if (cur.length) chunks.push(cur);
-      var totals = { controls: 0, tests: 0, objectives: 0, cuecs: 0, subservice: 0, apps: 0, opinions: 0 }, skipped = [], calls = 0, lastObj = '', done = 0;
+      var hintList = await loadHints(r.orgName), SYS = withHints(SYSTEM_PROMPT, hintList, null), totals = { controls: 0, tests: 0, objectives: 0, risks: 0, cuecs: 0, subservice: 0, apps: 0, opinions: 0 }, skipped = [], calls = 0, lastObj = '', done = 0;
       async function askAI(idxs) {
         var text = (lastObj ? 'Context from earlier pages: the control objective in progress was "' + lastObj + '".\n\n' : '') + idxs.map(function (i) { return '=== PAGE ' + (i + 1) + ' ===\n' + pages[i]; }).join('\n\n'), tries = 0;
         for (;;) {
           tries++; if (calls++ > 0) await sleep(3200);
-          var rr = await fetch('/api/ai/analyze', { method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ system: SYSTEM_PROMPT, max_tokens: 8000, messages: [{ role: 'user', content: text }] }) });
+          var rr = await fetch('/api/ai/analyze', { method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ system: SYS, max_tokens: 8000, messages: [{ role: 'user', content: text }] }) });
           if (rr.status === 429 && tries < 5) { log.textContent = 'The AI service asked to slow down. Waiting…'; await sleep(30000); continue; }
           var body = {}; try { body = await rr.json(); } catch (e) {}
           if (!rr.ok) { if (tries < 3) { await sleep(5000); continue; } throw new Error(body.error || ('The AI request failed (' + rr.status + ').')); }
@@ -845,13 +1006,22 @@
         if (!done++) { try { var hd = (await api('GET', '/reports/' + r.id)).report; var got = [hd.orgName, [hd.socStandard, hd.reportType].filter(Boolean).join(' '), hd.serviceAuditor && ('audited by ' + hd.serviceAuditor)].filter(Boolean).join(' · '); if (got) { var idl = h('div', { style: 'margin-top:6px;font-weight:600', text: 'Identified: ' + got }); msg.parentNode.insertBefore(idl, bar); } } catch (e) {} }
       }
       for (var ci = 0; ci < chunks.length; ci++) { await readRange(chunks[ci]); setBar(0.1 + 0.9 * (ci + 1) / chunks.length); }
-      var summary = 'Read ' + pdf.numPages + ' pages: ' + totals.objectives + ' control objectives, ' + totals.controls + ' controls, ' + totals.tests + ' test results, ' + totals.cuecs + ' CUECs, ' + totals.subservice + ' subservice organizations, ' + totals.apps + ' applications.';
+      var cuecWarn = [];
+      try {
+        msg.textContent = 'Looking for the CUEC section…'; var cTexts = [];
+        for (var cn = 1; cn <= pdf.numPages; cn++) cTexts.push(await pdfPageTextTable(pdf, cn));
+        var cIdx = findCuecPages(cTexts);
+        if (cIdx.length) { await api('POST', '/reports/' + r.id + '/items/clear-ai', { kind: 'cuec' }); var cHints = hintList; try { var hd2 = (await api('GET', '/reports/' + r.id)).report; cHints = await loadHints(hd2.orgName); } catch (e2) {} var cRes = await readCuecPages(r.id, pdf, cIdx.slice(0, 30), cTexts, function (t) { msg.textContent = t; }, function () { return cancelled; }, withHints(CUEC_PROMPT, cHints, ['cuec'])); totals.cuecs += cRes.created; cuecWarn = cuecCheck(cRes); }
+        else cuecWarn.push('No page with a CUEC heading was found. On the CUECs tab use "Read CUECs from pages…" and enter the page numbers.');
+      } catch (ce) { cuecWarn.push('The CUEC pass did not finish: ' + ce.message); }
+      var summary = 'Read ' + pdf.numPages + ' pages: ' + totals.objectives + ' control objectives, ' + totals.risks + ' risks, ' + totals.controls + ' controls, ' + totals.tests + ' test results, ' + totals.cuecs + ' CUECs, ' + totals.subservice + ' subservice organizations, ' + totals.apps + ' applications.';
       var warn = [];
       if (!totals.controls) warn.push('No controls were found. If the report has a controls and tests section, use "Read the report again", or add them by hand.');
       if (!totals.objectives) warn.push('No control objectives were found.');
+      cuecWarn.forEach(function (w) { warn.push(w); });
       if (skipped.length) warn.push('Pages not read: ' + skipped.join(', ') + '. Use "Read the report again" to retry.');
       await api('PUT', '/reports/' + r.id + '/processing', { state: 'extracted', pageCount: pdf.numPages });
-      try { var dl = (await api('GET', '/reports/' + r.id)).links || []; for (var li = 0; li < dl.length; li++) await api('POST', '/links/' + dl[li].id + '/propose'); } catch (e) {} setBar(1); msg.textContent = 'Done. ' + summary; if (warn.length) { var wl = h('div', { style: 'margin-top:8px;color:#b83232' }, warn.map(function (w) { return h('div', { text: w }); })); log.parentNode.insertBefore(wl, log); } log.textContent = 'Every item can be edited, and “Show in report” opens the page.';
+      try { var dl = (await api('GET', '/reports/' + r.id)).links || []; for (var li = 0; li < dl.length; li++) await api('POST', '/links/' + dl[li].id + '/propose'); } catch (e) {} setBar(1); msg.textContent = 'Done. ' + summary; if (warn.length) { var wl = h('div', { style: 'margin-top:8px;color:#b83232' }, warn.map(function (w) { return h('div', { text: w }); })); log.parentNode.insertBefore(wl, log); } log.textContent = 'Every item can be edited, and “Show in report” opens the page.'; readFeedback(log.parentNode, r, function () { m.close(); readCuecsDialog(); });
       m.foot.appendChild(h('button', { class: 'soc-b p', text: 'Review', onclick: function () { m.close(); } }));
     } catch (e) { msg.textContent = e.message; msg.style.color = '#b83232'; try { await api('PUT', '/reports/' + r.id + '/processing', { state: 'failed', note: e.message.slice(0, 400) }); } catch (x) {} m.foot.appendChild(h('button', { class: 'soc-b', text: 'Close', onclick: m.close })); }
     if (RV) rvReload();
