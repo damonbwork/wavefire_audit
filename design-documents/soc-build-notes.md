@@ -37,3 +37,9 @@ JSZip is loaded from cdnjs for XLSX; if blocked, the export falls back to CSV fi
 - `soc_reports.year_end`, `bridge_needed`, `bridge_needed_manual`: bridge letter needed when period-through + 3 calendar months is before the company year end. The checkbox is calculated; a manual setting overrides and can be reset. The facts bridge rule now uses calendar months.
 - Client reading: 6-page / 24k-char chunks; truncated or unparseable answers are split and re-read; partial JSON is repaired; the finish screen shows counts and warns when no controls/objectives were found or pages were skipped.
 - Migration: ALTER on soc_reports and soc_mappings (incl. DROP NOT NULL on link_id). Test on a production copy first.
+
+## Update: no report requests; contacts and receipt
+- "Request report" removed from the UI (start screen, Contacts tab). The `soc_requests` table and routes remain unused; the export no longer includes requests.
+- Contacts (per service organization): first name, last name, company, department, email, secondary email, phone.
+- `soc_reports.received_how` (note) and documents of kind `receipt` record how a report was obtained (forwarded email, screenshot, portal download).
+- Import new report sits directly under the page header, above the filters.

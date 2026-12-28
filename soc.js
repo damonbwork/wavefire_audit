@@ -121,6 +121,7 @@ module.exports = function mountSoc(ctx) {
       `ALTER TABLE soc_reports ADD COLUMN IF NOT EXISTS service_description TEXT DEFAULT ''`,
       `ALTER TABLE soc_reports ADD COLUMN IF NOT EXISTS service_description_page INTEGER`,
       `ALTER TABLE soc_reports ADD COLUMN IF NOT EXISTS service_description_quote TEXT DEFAULT ''`,
+      `ALTER TABLE soc_reports ADD COLUMN IF NOT EXISTS received_how TEXT DEFAULT ''`,
       `ALTER TABLE soc_reports ADD COLUMN IF NOT EXISTS year_end DATE`,
       `ALTER TABLE soc_reports ADD COLUMN IF NOT EXISTS bridge_needed BOOLEAN`,
       `ALTER TABLE soc_reports ADD COLUMN IF NOT EXISTS bridge_needed_manual BOOLEAN NOT NULL DEFAULT false`,
@@ -486,7 +487,7 @@ module.exports = function mountSoc(ctx) {
       report: { id: r.id, refNo: r.ref_no, label: r.label, orgId: r.org_id, orgName: r.org_name, socStandard: r.soc_standard, reportType: r.report_type, fileDocId: r.file_doc_id, uploadedAt: r.uploaded_at,
         processingState: r.processing_state, processingNote: r.processing_note, fromDate: dstr(r.from_date), throughDate: dstr(r.through_date), letterDate: dstr(r.letter_date),
         yearEnd: dstr(r.year_end), bridgeNeeded: r.bridge_needed, bridgeNeededManual: r.bridge_needed_manual, bridgeNeededCalc: bridgeNeededCalc(r),
-        opinion: normOp(r.opinion), serviceDescription: { text: r.service_description || '', page: r.service_description_page, quote: r.service_description_quote || '' },
+        receivedHow: r.received_how || '', opinion: normOp(r.opinion), serviceDescription: { text: r.service_description || '', page: r.service_description_page, quote: r.service_description_quote || '' },
         serviceAuditor: r.service_auditor, firmId: r.firm_id, priorReportId: r.prior_report_id, supersededBy: r.superseded_by, pageCount: r.page_count, createdAt: r.created_at, createdBy: r.created_by },
       rmappings: (b.rmaps || []).map(mapOut), org: b.org ? orgOut(b.org) : null, firm: b.firm ? firmOut(b.firm) : null,
       items: b.items.map(itemOut), tests: b.tests.map(testOut), links, bridges: b.bridges.map(bridgeOut), docs: b.docs.map(docOut), requests: b.requests.map(reqOut),
@@ -705,6 +706,7 @@ module.exports = function mountSoc(ctx) {
     if ('yearEnd' in x) { if (x.yearEnd && !isDate(x.yearEnd)) throw httpErr(400, 'yearEnd must be a date (YYYY-MM-DD).'); add('year_end', x.yearEnd || null); }
     if ('bridgeNeeded' in x) { if (x.bridgeNeeded === null) { add('bridge_needed_manual', false); } else { add('bridge_needed', !!x.bridgeNeeded); add('bridge_needed_manual', true); } }
     if ('opinion' in x) { const o = normOp(x.opinion); if (x.opinion && !o) throw httpErr(400, 'Opinion must be unqualified, qualified, adverse or disclaimer.'); add('opinion', o); }
+    if ('receivedHow' in x) add('received_how', s(x.receivedHow, 4000));
     if ('serviceDescription' in x) add('service_description', s(x.serviceDescription, 8000));
     if ('serviceDescriptionPage' in x) { const n = parseInt(x.serviceDescriptionPage, 10); add('service_description_page', Number.isFinite(n) && n > 0 && n < 5000 ? n : null); }
     for (const [k, col] of [['fromDate', 'from_date'], ['throughDate', 'through_date'], ['letterDate', 'letter_date']]) if (k in x) { if (x[k] && !isDate(x[k])) throw httpErr(400, k + ' must be a date (YYYY-MM-DD).'); add(col, x[k] || null); }
@@ -741,7 +743,7 @@ module.exports = function mountSoc(ctx) {
   }));
   S.post('/reports/:id/documents', upload.single('file'), wrap(async (req, res) => {
     const t = T(req), { b } = await getBundle(t, req.params.id);
-    const kind = oneOf(req.body && req.body.kind, ['bridge_letter', 'evidence'], 'evidence');
+    const kind = oneOf(req.body && req.body.kind, ['bridge_letter', 'evidence', 'receipt'], 'evidence');
     const doc = await storeFile(t, b.r.id, req.file, kind, A(req), false);
     await logEvent(t, b.r.id, null, A(req), 'document.add', { kind, name: doc.name }, req);
     res.json({ doc: docOut(doc) });
@@ -1144,7 +1146,7 @@ module.exports = function mountSoc(ctx) {
   S.post('/orgs', wrap(async (req, res) => { const o = await ensureOrg(T(req), (req.body || {}).name); res.json({ org: orgOut(o) }); }));
   S.put('/orgs/:id', wrap(async (req, res) => {
     const t = T(req); if (!isUuid(req.params.id)) throw httpErr(400, 'Bad id'); const x = req.body || {};
-    const contacts = (Array.isArray(x.contacts) ? x.contacts : []).slice(0, 30).map(c => ({ name: s(c.name, 200), role: s(c.role, 200), email: s(c.email, 300), phone: s(c.phone, 100) }));
+    const contacts = (Array.isArray(x.contacts) ? x.contacts : []).slice(0, 50).map(c => ({ firstName: s(c.firstName, 100), lastName: s(c.lastName, 100), company: s(c.company, 200), department: s(c.department, 200), email: s(c.email, 300), email2: s(c.email2, 300), phone: s(c.phone, 100), name: s(c.name, 200), role: s(c.role, 200) }));
     const portal = s(x.portalUrl, 500); if (portal && !/^https?:\/\//i.test(portal)) throw httpErr(400, 'The portal link must start with http:// or https://.');
     const { rowCount } = await pool.query(`UPDATE soc_orgs SET name=COALESCE(NULLIF($3,''),name), aliases=$4::jsonb, contacts=$5::jsonb, channel=$6, portal_url=$7, nda_status=$8, lead_time_days=$9, relationship_owner=$10, notes=$11, updated_at=NOW() WHERE tenant_id=$1 AND id=$2`,
       [t, req.params.id, s(x.name, 200).trim(), JSON.stringify((Array.isArray(x.aliases) ? x.aliases : []).slice(0, 20).map(a => s(a, 200))), JSON.stringify(contacts), s(x.channel, 100), portal, oneOf(x.ndaStatus, ['', 'none', 'needed', 'in_place'], ''), x.leadTimeDays === '' || x.leadTimeDays == null ? null : int(x.leadTimeDays, null, 0, 365), s(x.relationshipOwner, 200), s(x.notes, 3000)]);
@@ -1379,8 +1381,7 @@ module.exports = function mountSoc(ctx) {
       b.tests.filter(x => x.result === 'exception').map(x => { const c = ctlById[x.control_id], d = L && L.exdoc[x.id]; return [ref, c ? c.ref : '', x.test_performed, x.exception_detail, x.mgmt_response, d ? d.root_cause : '', d ? d.severity : '', d ? d.impact : '', d ? d.compensating : '', d ? d.procedures : ''].concat(withQuotes ? [x.page || '', x.quote || ''] : [x.page || '']); })) });
     sheets.push({ name: 'Bridge letters', rows: [['Report', 'Letter date', 'Covers through', 'Referred report', 'Signer', 'No changes', 'No exceptions', 'Note']].concat(b.bridges.filter(x => !x.link_id || (link && x.link_id === link.id)).map(x => [ref, dstr(x.letter_date) || '', dstr(x.covers_through) || '', x.referred_report, x.signer, x.no_changes ? 'Yes' : 'No', x.no_exceptions ? 'Yes' : 'No', x.note])) });
     const org = b.org;
-    sheets.push({ name: 'Contacts and requests', rows: [['Report', 'Type', 'Name / channel', 'Role / to', 'Email / status', 'Phone / date', 'Notes']].concat((org ? org.contacts || [] : []).map(c => [ref, 'Contact', c.name, c.role, c.email, c.phone, '']),
-      b.requests.map(q => [ref, 'Request', q.channel, q.to_text, q.status, dstr(q.sent_at) || dstr(q.created_at) || '', q.notes])) });
+    sheets.push({ name: 'Contacts', rows: [['Report', 'First name', 'Last name', 'Company', 'Department', 'Email', 'Secondary email', 'Phone']].concat((org ? org.contacts || [] : []).map(c => [ref, c.firstName || c.name || '', c.lastName || '', c.company || '', c.department || '', c.email || '', c.email2 || '', c.phone || ''])).concat([[ref, 'How the report was received', b.r.received_how || '']]) });
     sheets.push({ name: 'Source references', rows: [['Report', 'Kind', 'Ref', 'Text'].concat(srcH)].concat(b.items.filter(i => i.page || i.quote).map(i => [ref, i.kind, i.ref, (i.title || i.body || '').slice(0, 300)].concat(src(i)))) });
     if (link) {
       const so = signoffItems(b, link, all), stored = L.signoff;

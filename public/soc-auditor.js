@@ -138,17 +138,30 @@
     if (!c) return h('span', { class: 'soc-mut', text: '—' });
     return h('div', null, h('b', { text: c.mapped + ' of ' + c.inScope }), (c.outOfScope || c.undecided) ? h('div', { class: 'soc-mut soc-sm', text: [c.outOfScope ? c.outOfScope + ' out of scope' : '', c.undecided ? c.undecided + ' undecided' : ''].filter(Boolean).join(' · ') }) : null);
   }
+  // Selecting does not redraw the list, so a second click lands on the same row and opens it.
+  function selectRowInPlace(tr) {
+    var tb = tr.parentNode; Array.prototype.forEach.call(tb.querySelectorAll('tr.s'), function (x) { x.classList.remove('s'); }); tr.classList.add('s');
+    if (startM && startM.foot) { Array.prototype.forEach.call(startM.ov.querySelectorAll('.soc-row button[disabled], .soc-ft button[disabled]'), function (b) { b.disabled = false; b.removeAttribute('disabled'); }); var sp = startM.foot.querySelector('span.soc-mut'); if (sp) sp.textContent = 'Roll forward duplicates the highlighted report for the next year and copies only contact information, control mapping and CUEC mapping. Double-click or press Enter to open it.'; }
+  }
+  document.addEventListener('keydown', function (e) {
+    if (e.key !== 'Enter' || !ST.selected || RV || !startM || !document.body.contains(startM.ov)) return;
+    var t = e.target, tag = t && t.tagName; if (tag === 'INPUT' || tag === 'SELECT' || tag === 'TEXTAREA' || tag === 'BUTTON' || tag === 'A') return;
+    if (startM.ov.offsetParent === null && getComputedStyle(startM.ov).position !== 'fixed') return;
+    if (document.querySelectorAll('.soc-ov').length > (startM.ov.classList.contains('soc-ov') ? 1 : 0)) return;
+    e.preventDefault(); openReview(ST.selected);
+  });
   async function renderStart() {
     var m = startM, f = ST.filters; clear(m.body); clear(m.foot);
     var qs = [f.year ? 'audit_year=' + encodeURIComponent(f.year) : '', f.purpose ? 'purpose=' + encodeURIComponent(f.purpose) : '', f.q ? 'q=' + encodeURIComponent(f.q) : '', f.chip ? 'chip=' + f.chip : ''].filter(Boolean).join('&');
     var data; try { data = await api('GET', '/reports' + (qs ? '?' + qs : '')); } catch (e) { return fail(e); }
     ST.reports = data.reports;
     if (ST.selected && !ST.reports.some(function (r) { return r.id === ST.selected; })) ST.selected = null;
+    m.body.appendChild(h('div', { class: 'soc-row', style: 'margin-bottom:8px' }, h('button', { class: 'soc-b p', text: 'Import new report', onclick: openImport }), h('button', { class: 'soc-b', text: 'Roll forward prior report', disabled: !ST.selected, onclick: function () { rollForward(ST.selected); } })));
     var bar = h('div', { class: 'soc-row', style: 'margin-bottom:8px' },
       h('span', { class: 'soc-mut', text: 'Audit year' }), sel([['', 'All']].concat(auditYears().map(function (y) { return [y, y]; })), f.year, function (v) { f.year = v; renderStart(); }),
       h('span', { class: 'soc-mut', text: 'Audit purpose' }), sel([['', 'All']].concat(PURPOSES.map(function (p) { return [p, p]; })).concat([['Not linked', 'Not linked']]), f.purpose, function (v) { f.purpose = v; renderStart(); }),
       h('input', { class: 'soc-in', placeholder: 'Search…', value: f.q, onkeydown: function (e) { if (e.key === 'Enter') { f.q = e.target.value; renderStart(); } } }),
-      [['carve', 'Has carve-outs'], ['subreport', 'Subservice report outstanding'], ['scoping', 'Scoping undecided'], ['request', 'Request outstanding'], ['missing', 'Missing'], ['signoff', 'Sign-off outstanding']].map(function (c) {
+      [['carve', 'Has carve-outs'], ['subreport', 'Subservice report outstanding'], ['scoping', 'Scoping undecided'], ['missing', 'Missing'], ['signoff', 'Sign-off outstanding']].map(function (c) {
         return h('button', { class: 'soc-b' + (f.chip === c[0] ? ' p' : ''), text: c[1], onclick: function () { f.chip = f.chip === c[0] ? '' : c[0]; renderStart(); } });
       }),
       h('label', { class: 'soc-sm' }, h('input', { type: 'checkbox', checked: f.group, onchange: function (e) { f.group = e.target.checked; renderStart(); } }), ' Group subservice reports under parent'));
@@ -161,18 +174,18 @@
       var ordered = []; rows.forEach(function (r) { if (r.requiredBy.length && byId[r.requiredBy[0].id]) return; r._indent = 0; ordered.push(r); (kids[r.id] || []).forEach(function (k) { k._indent = 1; ordered.push(k); }); }); rows = ordered;
     } else rows.forEach(function (r) { r._indent = 0; });
     var tb = h('tbody');
-    if (!rows.length) tb.appendChild(h('tr', null, h('td', { colspan: 12, class: 'soc-mut', style: 'padding:24px', text: 'No SOC reports match. Use Import new report, or Request report to start tracking one that is missing.' })));
+    if (!rows.length) tb.appendChild(h('tr', null, h('td', { colspan: 12, class: 'soc-mut', style: 'padding:24px', text: 'No SOC reports match. Use Import new report.' })));
     rows.forEach(function (r) {
       var rep = r.report, repCell;
       if (rep.state === 'uploaded') repCell = h('div', null, pill('Uploaded', 'g'), h('div', { class: 'soc-mut soc-sm', text: fmtD(rep.uploadedAt) }));
       else if (rep.state === 'processing') repCell = pill('Processing', 'y');
-      else repCell = h('div', null, pill('Missing', 'r'), h('div', { class: 'soc-mut soc-sm', text: rep.request ? 'Request ' + rep.request.status + (rep.request.sentAt ? ' ' + fmtD(rep.request.sentAt) : '') : 'No request' }));
+      else repCell = h('div', null, pill('Missing', 'r'), h('div', { class: 'soc-mut soc-sm', text: 'No file yet' }));
       var period = r.reportType === 'Type 1' ? (r.throughDate ? 'As of ' + fmtD(r.throughDate) : '') : (r.fromDate || r.throughDate ? fmtD(r.fromDate) + ' – ' + fmtD(r.throughDate) : '');
       var sc = r.subservice, subCell = h('div', null, h('b', { text: sc.total + ' provider' + (sc.total === 1 ? '' : 's') }),
         h('div', { class: 'soc-sm' }, sc.inclusive + ' inclusive · ' + sc.carveOut + ' carve-out'),
         sc.carveOut ? h('div', { class: 'soc-sm soc-mut' }, sc.required + ' need a report · ' + sc.obtained + ' obtained' + (sc.undetermined ? ' · ' + sc.undetermined + ' not determined' : '')) : null,
         sc.total ? h('button', { class: 'soc-b l soc-sm', text: '▾ List', onclick: function (e) { e.stopPropagation(); showSubList(r); } }) : null);
-      var tr = h('tr', { class: 'c' + (ST.selected === r.id ? ' s' : ''), onclick: function () { ST.selected = r.id; openReview(r.id); }, style: 'cursor:pointer' },
+      var tr = h('tr', { class: 'c' + (ST.selected === r.id ? ' s' : ''), onclick: function () { var now = Date.now(), dbl = ST.lastClick && ST.lastClick.id === r.id && now - ST.lastClick.t < 400; ST.lastClick = { id: r.id, t: now }; ST.selected = r.id; if (dbl) { ST.lastClick = null; openReview(r.id); } else selectRowInPlace(tr); }, style: 'cursor:pointer' },
         h('td', { style: 'padding-left:' + (8 + r._indent * 22) + 'px' }, h('b', { text: r.orgName || 'Not yet identified' }), h('div', null, h('span', { class: 'soc-chip', text: r.refNo }), r.label ? h('span', { class: 'soc-mut soc-sm', text: r.label }) : null,
           r.requiredBy.map(function (x) { return h('span', { class: 'soc-chip prop', title: 'This report is required by ' + x.refNo, text: 'Required by ' + x.refNo }); }))),
         h('td', { text: r.socStandard || '—' }), h('td', { text: r.reportType || '—' }), h('td', null, repCell), h('td', { text: period || '—' }), h('td', null, r.opinion ? pill(r.opinion, r.opinion === 'Unqualified' ? 'g' : 'r') : '—'),
@@ -185,9 +198,6 @@
     var has = !!ST.selected;
     m.foot.appendChild(h('span', { class: 'soc-mut soc-sm', style: 'margin-right:auto', text: has ? 'Roll forward duplicates the highlighted report for the next year and copies only contact information, control mapping and CUEC mapping.' : 'Highlight a report to enable Review, Roll forward and Export.' }));
     m.foot.appendChild(h('button', { class: 'soc-b', text: 'Service audit firms', onclick: openFirms }));
-    m.foot.appendChild(h('button', { class: 'soc-b', text: 'Request report', onclick: function () { openRequestNew(); } }));
-    m.foot.appendChild(h('button', { class: 'soc-b', text: 'Import new report', onclick: openImport }));
-    m.foot.appendChild(h('button', { class: 'soc-b', text: 'Roll forward prior report', disabled: !has, onclick: function () { rollForward(ST.selected); } }));
     m.foot.appendChild(h('button', { class: 'soc-b', text: 'Export', disabled: !has, onclick: function () { openExport(ST.selected); } }));
     m.foot.appendChild(h('button', { class: 'soc-b p', text: 'Review selected report', disabled: !has, onclick: function () { openReview(ST.selected); } }));
   }
@@ -230,26 +240,6 @@
       });
     } }));
   }
-  async function openRequestNew(orgId, reportId) {
-    var orgs = (await api('GET', '/orgs')).orgs;
-    var m = modal({ title: 'Request SOC report', size: 'md' });
-    var name = h('input', { class: 'soc-in', list: 'soc-orgs2', placeholder: 'Service organization' }), dl = h('datalist', { id: 'soc-orgs2' }, orgs.map(function (o) { return h('option', { value: o.name }); }));
-    var to = h('input', { class: 'soc-in', placeholder: 'Email or contact' }), channel = sel([['', 'Channel'], 'Email', 'Trust portal', 'Account manager', 'Other'], ''), notes = h('textarea', { class: 'soc-in', placeholder: 'Message / notes' });
-    var info = h('div', { class: 'soc-mut soc-sm' });
-    function pick() { var o = orgs.filter(function (x) { return x.name.toLowerCase() === name.value.trim().toLowerCase(); })[0]; if (o) { var c = (o.contacts || [])[0]; if (c && !to.value) to.value = c.email || c.name || ''; if (o.channel) channel.value = o.channel; info.textContent = (o.portalUrl ? 'Portal: ' + o.portalUrl + '. ' : '') + (o.leadTimeDays != null ? 'Usual lead time ' + o.leadTimeDays + ' days. ' : '') + (o.ndaStatus ? 'NDA: ' + o.ndaStatus.replace('_', ' ') + '.' : ''); } }
-    name.addEventListener('change', pick);
-    m.body.appendChild(h('div', { class: 'soc-grid2' }, field('Service organization', name), field('To', to), field('Channel', channel), field('Notes', notes))); m.body.appendChild(dl); m.body.appendChild(info);
-    m.body.appendChild(h('p', { class: 'soc-mut soc-sm', text: 'Nothing is sent from here. This records the request and gives you the text to send. Mark it Sent once you have sent it.' }));
-    m.foot.appendChild(h('button', { class: 'soc-b', text: 'Cancel', onclick: m.close }));
-    function go(status) { return function (e) { if (!name.value.trim()) return toast('Enter the service organization.', true); busy(e.target, async function () {
-      var rid = reportId; if (!rid) { var rep = await api('POST', '/reports', { orgName: name.value.trim() }); rid = rep.id; ST.selected = rid; }
-      var org = (await api('GET', '/orgs')).orgs.filter(function (x) { return x.name.toLowerCase() === name.value.trim().toLowerCase(); })[0];
-      await api('POST', '/orgs/' + org.id + '/requests', { reportId: rid, to: to.value, channel: channel.value, notes: notes.value, status: status });
-      toast(status === 'sent' ? 'Request recorded as sent.' : 'Request saved as a draft.'); m.close(); if (startM && document.body.contains(startM.ov)) renderStart(); }); }; }
-    m.foot.appendChild(h('button', { class: 'soc-b', text: 'Save as draft', onclick: go('draft') }));
-    m.foot.appendChild(h('button', { class: 'soc-b p', text: 'Record as sent', onclick: function (e) { var t = e.target; confirmBox('Record request as sent', 'Confirm that you have sent this request to ' + (name.value.trim() || 'the service organization') + '. The expected date is calculated from their usual lead time.', 'Yes, it was sent', async function () { await go('sent')({ target: t }); }); } }));
-    if (orgId) { var o = orgs.filter(function (x) { return x.id === orgId; })[0]; if (o) { name.value = o.name; pick(); } }
-  }
   function rollForward(id) {
     var r = ST.reports.filter(function (x) { return x.id === id; })[0]; if (!r) return;
     confirmBox('Roll forward ' + r.refNo, 'This creates a new record for ' + r.orgName + ' for the following year, with status Awaiting report. It copies only contact information (kept on the organization), control mapping and CUEC mapping. Mappings attach to the new report by wording after it is read, and stay proposals marked carried forward. Applicability decisions and subservice determinations are not copied.', 'Roll forward', async function () {
@@ -268,6 +258,7 @@
   async function rvReload() {
     if (!RV) return; var d;
     try { d = await api('GET', '/reports/' + RV.id); } catch (e) { fail(e); return; }
+    if (!RV) return; // closed while loading
     RV.d = d; if (!RV.linkId || !d.links.some(function (l) { return l.id === RV.linkId; })) RV.linkId = d.links.length ? d.links[0].id : null;
     rvRender();
   }
@@ -561,7 +552,7 @@
               var cands = all.reports.filter(function (x) { return x.id !== RV.id; });
               repCell.appendChild(sel([['', 'No report linked']].concat(cands.map(function (x) { return [x.id, x.refNo + ' ' + x.orgName]; })), fx.matched ? fx.matched.id : '', function (v) { api('PUT', '/links/' + L.id + '/subservice/' + it.id, { determination: 'required', matchedReportId: v || undefined }).then(rvReload).catch(fail); }));
               if (fx.matched) repCell.appendChild(h('div', null, h('button', { class: 'soc-b l soc-sm', text: 'Open ' + fx.matched.refNo, onclick: function () { RV.m.close(); openReview(fx.matched.id); } }), fx.matched.uploaded ? pill('Obtained', 'g') : pill('Not uploaded', 'r')));
-              else repCell.appendChild(h('div', null, pill('Not obtained', 'r'), h('button', { class: 'soc-b l soc-sm', text: 'Request it…', onclick: function () { addSubReportRequest(it); } })));
+              else repCell.appendChild(h('div', null, pill('Not obtained', 'r'), h('button', { class: 'soc-b l soc-sm', text: 'Create record…', onclick: function () { addSubReportRequest(it); } })));
             }
           }
         } else detCell.appendChild(h('span', { class: 'soc-mut', text: method ? 'Inclusive: none needed' : '' }));
@@ -629,18 +620,23 @@
     } }));
   }
   function tabContacts(box) {
-    var org = RV.d.org; if (!org) return box.appendChild(h('div', { class: 'soc-mut', text: 'No service organization record.' }));
-    var contacts = (org.contacts || []).map(function (c) { return { name: c.name, role: c.role, email: c.email, phone: c.phone }; });
+    var org = RV.d.org, r = RV.d.report; if (!org) return box.appendChild(h('div', { class: 'soc-mut', text: 'No service organization record.' }));
+    var contacts = (org.contacts || []).map(function (c) { return { firstName: c.firstName || (c.lastName ? '' : c.name) || '', lastName: c.lastName || '', company: c.company || org.name || '', department: c.department || c.role || '', email: c.email || '', email2: c.email2 || '', phone: c.phone || '' }; });
     var ch = sel([['', '—'], 'Email', 'Trust portal', 'Account manager', 'Other'], org.channel), pu = h('input', { class: 'soc-in', value: org.portalUrl || '', placeholder: 'https://…' }), nda = sel([['', 'Not recorded'], ['none', 'None'], ['needed', 'Needed'], ['in_place', 'In place']], org.ndaStatus), lt = h('input', { type: 'number', class: 'soc-in', value: org.leadTimeDays == null ? '' : org.leadTimeDays }), ow = h('input', { class: 'soc-in', value: org.relationshipOwner || '' }), nt = h('textarea', { class: 'soc-in' }); nt.value = org.notes || '';
-    box.appendChild(h('div', { class: 'soc-grid2', style: 'max-width:760px' }, field('Preferred channel', ch), field('Portal link', pu), field('NDA', nda), field('Usual lead time (days)', lt), field('Relationship owner', ow), field('Notes', nt)));
-    var ctab = h('div'); function drawC() { clear(ctab); contacts.forEach(function (c, i) { ctab.appendChild(h('div', { class: 'soc-row', style: 'margin:3px 0' }, ['name', 'role', 'email', 'phone'].map(function (k) { return h('input', { class: 'soc-in', placeholder: k, value: c[k] || '', oninput: function (e) { c[k] = e.target.value; } }); }), h('button', { class: 'soc-b l d', text: 'Remove', onclick: function () { contacts.splice(i, 1); drawC(); } }))); }); }
-    drawC(); box.appendChild(h('div', { class: 'soc-sec', text: 'Contacts' })); box.appendChild(ctab);
-    box.appendChild(h('div', { class: 'soc-row', style: 'margin-top:6px' }, h('button', { class: 'soc-b', text: '+ Contact', onclick: function () { contacts.push({}); drawC(); } }), h('button', { class: 'soc-b p', text: 'Save contact information', onclick: function (e) { busy(e.target, async function () { await api('PUT', '/orgs/' + org.id, { name: org.name, channel: ch.value, portalUrl: pu.value, ndaStatus: nda.value, leadTimeDays: lt.value, relationshipOwner: ow.value, notes: nt.value, contacts: contacts, aliases: org.aliases }); toast('Saved'); await rvReload(); }); } })));
-    box.appendChild(h('div', { class: 'soc-sec', text: 'Request log' }));
-    var tb = h('tbody'); RV.d.requests.forEach(function (q) { tb.appendChild(h('tr', null, h('td', { text: fmtDT(q.sentAt || q.createdAt) }), h('td', { text: q.channel }), h('td', { text: q.to }), h('td', null, sel(['draft', 'sent', 'acknowledged', 'received', 'cancelled'], q.status, function (v) { api('PUT', '/requests/' + q.id, { status: v }).then(rvReload).catch(fail); })), h('td', { text: q.expectedDate ? 'Expected ' + fmtD(q.expectedDate) : '' }), h('td', { text: q.notes }))); });
-    if (!RV.d.requests.length) tb.appendChild(h('tr', null, h('td', { colspan: 6, class: 'soc-mut', text: 'No requests logged.' })));
-    box.appendChild(h('table', { class: 'soc-tbl' }, h('thead', null, h('tr', null, ['Date', 'Channel', 'To', 'Status', 'Expected', 'Notes'].map(function (t) { return h('th', { text: t }); }))), tb));
-    box.appendChild(h('button', { class: 'soc-b', text: 'Request report…', onclick: function () { openRequestNew(org.id, RV.id); } }));
+    box.appendChild(h('div', { class: 'soc-grid2', style: 'max-width:760px' }, field('How the company usually provides reports', ch), field('Portal link', pu), field('NDA', nda), field('Usual lead time (days)', lt), field('Relationship owner', ow), field('Notes', nt)));
+    var ctab = h('div'), COLS = [['firstName', 'First name'], ['lastName', 'Last name'], ['company', 'Company'], ['department', 'Department'], ['email', 'Email'], ['email2', 'Secondary email (optional)'], ['phone', 'Phone']];
+    function drawC() { clear(ctab); if (!contacts.length) ctab.appendChild(h('div', { class: 'soc-mut', text: 'No contacts recorded.' })); contacts.forEach(function (c, i) { ctab.appendChild(h('div', { class: 'soc-row', style: 'margin:3px 0;flex-wrap:wrap' }, COLS.map(function (k) { return h('input', { class: 'soc-in', style: 'flex:1 1 130px;min-width:110px', placeholder: k[1], title: k[1], value: c[k[0]] || '', oninput: function (e) { c[k[0]] = e.target.value; } }); }), h('button', { class: 'soc-b l d', text: 'Remove', onclick: function () { contacts.splice(i, 1); drawC(); } }))); }); }
+    drawC(); box.appendChild(h('div', { class: 'soc-sec', text: 'Contacts at ' + org.name })); box.appendChild(ctab);
+    box.appendChild(h('div', { class: 'soc-row', style: 'margin-top:6px' }, h('button', { class: 'soc-b', text: '+ Contact', onclick: function () { contacts.push({ company: org.name }); drawC(); } }), h('button', { class: 'soc-b p', text: 'Save contact information', onclick: function (e) { busy(e.target, async function () { await api('PUT', '/orgs/' + org.id, { name: org.name, channel: ch.value, portalUrl: pu.value, ndaStatus: nda.value, leadTimeDays: lt.value, relationshipOwner: ow.value, notes: nt.value, contacts: contacts, aliases: org.aliases }); toast('Saved'); await rvReload(); }); } })));
+    // how this report was obtained: free text plus optional files (a forwarded email, a screenshot of the request or the receipt)
+    box.appendChild(h('div', { class: 'soc-sec', text: 'How this report was received' }));
+    var how = h('textarea', { class: 'soc-in', placeholder: 'For example: requested by email to the account manager on 3 Oct, received 10 Oct. Forwarded to the WaveFire mailbox; or downloaded from the trust portal.' }); how.value = r.receivedHow || '';
+    var rc = (RV.d.docs || []).filter(function (d) { return d.kind === 'receipt'; }), list = h('div');
+    rc.forEach(function (d) { list.appendChild(h('div', { class: 'soc-row', style: 'margin:3px 0' }, h('span', { text: d.name }), h('span', { class: 'soc-mut soc-sm', text: fmtDT(d.uploadedAt) }), h('button', { class: 'soc-b l soc-sm', text: 'Download', onclick: function () { fetch('/api/soc/documents/' + d.id + '/file', { credentials: 'same-origin' }).then(function (x) { if (!x.ok) throw new Error('The file could not be loaded.'); return x.blob(); }).then(function (bl) { var a = document.createElement('a'); a.href = URL.createObjectURL(bl); a.download = d.name; document.body.appendChild(a); a.click(); a.remove(); }).catch(fail); } }))); });
+    var fi = h('input', { type: 'file', accept: '.pdf,.png,.jpg,.jpeg,.eml,.msg,.txt,.html' });
+    box.appendChild(how); box.appendChild(list);
+    box.appendChild(h('div', { class: 'soc-row', style: 'margin-top:6px' }, fi, h('button', { class: 'soc-b', text: 'Attach file', onclick: function (e) { if (!fi.files[0]) return toast('Choose a file.', true); busy(e.target, async function () { var fd = new FormData(); fd.append('file', fi.files[0]); fd.append('kind', 'receipt'); await api('POST', '/reports/' + RV.id + '/documents', undefined, fd); await api('PUT', '/reports/' + RV.id, { receivedHow: how.value }); toast('Attached.'); await rvReload(); }); } }), h('button', { class: 'soc-b p', text: 'Save note', onclick: function (e) { busy(e.target, async function () { await api('PUT', '/reports/' + RV.id, { receivedHow: how.value }); toast('Saved'); await rvReload(); }); } })));
+    box.appendChild(h('div', { class: 'soc-mut soc-sm', style: 'margin-top:4px', text: 'Attach the forwarded email, a screenshot of the request or of the portal download, or the receipt, so there is evidence of where the report came from.' }));
   }
   function tabActivity(box) {
     api('GET', '/reports/' + RV.id + '/events').then(function (e) { box.appendChild(h('table', { class: 'soc-tbl' }, h('thead', null, h('tr', null, ['When', 'Who', 'Action', 'Detail'].map(function (t) { return h('th', { text: t }); }))), h('tbody', null, e.events.map(function (x) { return h('tr', null, h('td', { text: fmtDT(x.at) }), h('td', { text: x.actor }), h('td', { text: x.action }), h('td', { class: 'soc-sm soc-mut', text: JSON.stringify(x.detail).slice(0, 200) })); })))); }).catch(fail);
@@ -868,7 +864,7 @@
         fmt = sel([['xlsx', 'Excel workbook (the full analysis)'], ['pdf', 'PDF summary (print-ready page)']], 'xlsx'), prop = sel([['0', 'Decisions only'], ['1', 'Decisions with proposals shown beside them (labelled)']], '0'), q = h('input', { type: 'checkbox' });
       m.body.appendChild(h('div', { class: 'soc-mut soc-sm', text: d.report.refNo + ' · ' + d.report.orgName }));
       m.body.appendChild(h('div', { class: 'soc-grid2', style: 'margin-top:8px' }, field('Audit', lk), field('Format', fmt), field('Content', prop), field('Quoted passages', h('label', null, q, ' Include quoted passages (page numbers are always included)'))));
-      m.body.appendChild(h('p', { class: 'soc-mut soc-sm', text: 'Includes the opinion, control objectives and controls, tests, CUECs, subservice providers, exceptions, bridge letters, contacts and requests, source references and the sign-off checklist. Out-of-scope items are included and marked Not applicable. The file is marked confidential. The export is logged.' }));
+      m.body.appendChild(h('p', { class: 'soc-mut soc-sm', text: 'Includes the opinion, control objectives and controls, tests, CUECs, subservice providers, exceptions, bridge letters, contacts, source references and the sign-off checklist. Out-of-scope items are included and marked Not applicable. The file is marked confidential. The export is logged.' }));
       m.foot.appendChild(h('button', { class: 'soc-b', text: 'Cancel', onclick: m.close }));
       m.foot.appendChild(h('button', { class: 'soc-b p', text: 'Export', onclick: function (e) { busy(e.target, async function () {
         var r = await api('GET', '/reports/' + id + '/export?proposals=' + prop.value + '&quotes=' + (q.checked ? 1 : 0) + (lk.value ? '&link=' + lk.value : ''));
