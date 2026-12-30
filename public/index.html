@@ -2551,7 +2551,7 @@
                   <i class="ti ti-plus"></i>Add / edit
                 </button>
               </div>
-              <div id="aud-entities" style="display:flex;flex-wrap:wrap;gap:6px;min-height:24px"><span class="entity-tag" style="display:inline-flex;align-items:center;gap:5px">
+              <div id="aud-entities" style="display:flex;flex-wrap:wrap;gap:5px"><span class="entity-tag" style="display:inline-flex;align-items:center;gap:5px">
         <i class="ti ti-building-hospital"></i>St Charles ASC
         <span onclick="removeAuditEntity('stcharles')" style="margin-left:3px;cursor:pointer;opacity:0.6;font-size:11px;line-height:1" title="Remove">×</span>
       </span><span class="entity-tag" style="display:inline-flex;align-items:center;gap:5px">
@@ -42617,6 +42617,35 @@ function logWPInfoChanges(ref) {
   // No-op: field changes are logged immediately on change, not on Ok.
 }
 
+// The workpaper being edited: the current index when it still points at the workpaper shown, otherwise found by its reference.
+function _wpHeaderCurrent() {
+  const subEl = document.getElementById('wpd-sub');
+  const shown = subEl ? ((subEl.textContent.match(/^([^\s·]+)/) || [])[1] || '') : '';
+  const w = WORKPAPERS[currentWPIndex];
+  if (w && (!shown || w.ref === shown)) return w;
+  return WORKPAPERS.find(x => x.ref === shown) || w || null;
+}
+function _exitWPHeaderEdit() {
+  const viewEl = document.getElementById('wpd-header-view'), editEl = document.getElementById('wpd-header-edit'), btn = document.getElementById('wpd-edit-btn');
+  if (viewEl) viewEl.style.display = '';
+  if (editEl) editEl.style.display = 'none';
+  if (btn) { btn.innerHTML = '<i class="ti ti-edit"></i>Edit'; btn.style.color = ''; }
+  document.getElementById('wpd-cancel-btn')?.remove();
+}
+// Ok: saves what changed (nothing if nothing changed) and always leaves edit mode.
+function saveWPHeaderEdit() {
+  try { _saveWPHeaderEditCore(); } catch (e) { console.error('Workpaper header save failed', e); }
+  finally { _exitWPHeaderEdit(); }
+}
+// Cancel (button or Esc): leave edit mode and discard anything typed.
+function cancelWPHeaderEdit() { _exitWPHeaderEdit(); }
+document.addEventListener('keydown', (e) => {
+  const editEl = document.getElementById('wpd-header-edit');
+  if (!editEl || editEl.style.display === 'none' || !editEl.contains(document.activeElement)) return;
+  if (e.key === 'Escape') { e.preventDefault(); cancelWPHeaderEdit(); }
+  else if (e.key === 'Enter' && document.activeElement && ['wpd-title-input', 'wpd-ref-input'].includes(document.activeElement.id)) { e.preventDefault(); saveWPHeaderEdit(); }
+});
+
 function toggleWPHeaderEdit() {
   const viewEl  = document.getElementById('wpd-header-view');
   const editEl  = document.getElementById('wpd-header-edit');
@@ -42627,7 +42656,7 @@ function toggleWPHeaderEdit() {
   const refIn   = document.getElementById('wpd-ref-input');
   const tagIn   = document.getElementById('wpd-tag-input');
   const tagView = document.getElementById('wpd-tag-view');
-  const w       = WORKPAPERS[currentWPIndex];
+  const w       = _wpHeaderCurrent();
 
   if (editEl.style.display === 'none') {
     // Enter edit mode — unlock WP info fields and snapshot
@@ -42665,13 +42694,19 @@ function toggleWPHeaderEdit() {
     editEl.style.display = 'flex';
     btn.innerHTML = '<i class="ti ti-check"></i>Ok';
     btn.style.color = '#166534';
+    if (!document.getElementById('wpd-cancel-btn')) {
+      const cancel = document.createElement('button');
+      cancel.id = 'wpd-cancel-btn'; cancel.className = 'btn-s'; cancel.style.cssText = 'font-size:11px;padding:3px 8px'; cancel.textContent = 'Cancel';
+      cancel.onclick = cancelWPHeaderEdit;
+      btn.before(cancel);
+    }
     titleIn.focus(); titleIn.select();
   } else {
     saveWPHeaderEdit();
   }
 }
 
-function saveWPHeaderEdit() {
+function _saveWPHeaderEditCore() {
   const viewEl  = document.getElementById('wpd-header-view');
   const editEl  = document.getElementById('wpd-header-edit');
   const btn     = document.getElementById('wpd-edit-btn');
@@ -42681,7 +42716,7 @@ function saveWPHeaderEdit() {
   const refIn   = document.getElementById('wpd-ref-input');
   const tagIn   = document.getElementById('wpd-tag-input');
   const tagView = document.getElementById('wpd-tag-view');
-  const w       = WORKPAPERS[currentWPIndex];
+  const w       = _wpHeaderCurrent();
   if (!w) return;
 
   const newTitle = titleIn.value.trim() || w.name;
@@ -42710,6 +42745,9 @@ function saveWPHeaderEdit() {
   const seqRaw   = refIn?.value.replace(/[^0-9]/g, '') || oldParts[oldParts.length - 1] || '001';
   const seq      = seqRaw.padStart(3, '0');
   const newRef   = `${base}-${newTag}-${seq}`;
+
+  // Nothing changed: leave edit mode without saving anything.
+  if (newTitle === oldTitle && newRef === oldRef) return;
 
   // Log WP info field changes (deferred until Ok)
   logWPInfoChanges(oldRef);
@@ -42764,7 +42802,7 @@ function saveWPHeaderEdit() {
   }
 
   // Update tag view
-  tagView.textContent = newTag;
+  if (tagView) tagView.textContent = newTag;
 
   // Update sub line with new ref
   const parts = subEl.textContent.split('·').map(s => s.trim());
