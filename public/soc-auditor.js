@@ -314,6 +314,7 @@
     var tabs = h('div', { class: 'soc-tabs' }); TABS.forEach(function (t) { tabs.appendChild(h('button', { class: 'soc-tab' + (RV.tab === t[0] ? ' on' : ''), text: t[1], onclick: function () { RV.tab = t[0]; rvRender(); } })); });
     m.body.appendChild(tabs);
     var box = h('div'); m.body.appendChild(box);
+    tabFeedback(box, r, RV.tab);
     var fn = { key: tabKey, opinion: tabOpinion, objectives: function (b) { tabScope(b, 'objective'); }, risks: tabRisks, controls: tabControls, cuecs: function (b) { tabScope(b, 'cuec'); }, sub: tabSub, apps: tabApps, exceptions: tabExceptions, bridge: tabBridge, contacts: tabContacts, signoff: tabSignoff, activity: tabActivity }[RV.tab];
     fn(box);
     if (r.processingState === 'processing') m.foot.appendChild(h('span', { class: 'soc-mut', text: 'Reading the report…' }));
@@ -572,37 +573,74 @@
   }
   // ───────────── subservice, applications ─────────────
   function tabSub(box) {
-    var L = curLink(), subs = items('subservice');
-    box.appendChild(h('div', { class: 'soc-mut soc-sm', text: 'Method is proposed from the report and confirmed here. Carve-out providers need a determination for each audit link: a SOC report is required, not required (with a reason), or not yet determined. Not yet determined blocks sign-off.' }));
+    var subs = items('subservice'), SF = {}; (RV.d.subFacts || []).forEach(function (x) { SF[x.id] = x; });
+    box.appendChild(h('div', { class: 'soc-mut soc-sm', text: 'Method is proposed from the report and confirmed here. For a carve-out provider, mark whether its SOC report is required. No audit link is needed. A carve-out that is not yet determined blocks the sign-off.' }));
     api('GET', '/reports').then(function (all) {
       var tb = h('tbody');
       subs.forEach(function (it) {
-        var fx = L ? L.facts.subservice.filter(function (x) { return x.id === it.id; })[0] : null, method = it.data.methodConfirmed || it.data.methodProposed || '';
-        var detCell = h('td'), repCell = h('td');
+        var fx = SF[it.id] || { determination: 'undetermined', reason: '' }, method = it.data.methodConfirmed || it.data.methodProposed || '';
+        var detCell = h('td'), linkCell = h('td'), repCell = h('td');
+        function setDet(v, reason, keepMatch) { var body = { determination: v, reason: reason || '' }; if (!keepMatch && v !== 'required') body.matchedReportId = undefined; return api('PUT', '/reports/' + RV.id + '/subservice/' + it.id, body).then(rvReload).catch(fail); }
         if (method === 'carve_out') {
-          if (!L) detCell.appendChild(h('span', { class: 'soc-mut', text: 'Link an audit' }));
-          else {
-            detCell.appendChild(sel([['undetermined', 'Not yet determined'], ['required', 'SOC report required'], ['not_required', 'Not required']], fx.determination, function (v) {
-              var pickRep = function (reason, rid) { return api('PUT', '/links/' + L.id + '/subservice/' + it.id, { determination: v, reason: reason || '', matchedReportId: rid || undefined }).then(rvReload).catch(fail); };
-              if (v === 'not_required') askText('No report required', 'Why is a subservice report not required?', 'Save', function (reason) { return pickRep(reason); }); else pickRep('');
-            }));
-            if (fx.determination === 'not_required' && fx.reason) detCell.appendChild(h('div', { class: 'soc-mut soc-sm', text: fx.reason }));
-            if (fx.determination === 'required') {
-              var cands = all.reports.filter(function (x) { return x.id !== RV.id; });
-              repCell.appendChild(sel([['', 'No report linked']].concat(cands.map(function (x) { return [x.id, x.refNo + ' ' + x.orgName]; })), fx.matched ? fx.matched.id : '', function (v) { api('PUT', '/links/' + L.id + '/subservice/' + it.id, { determination: 'required', matchedReportId: v || undefined }).then(rvReload).catch(fail); }));
-              if (fx.matched) repCell.appendChild(h('div', null, h('button', { class: 'soc-b l soc-sm', text: 'Open ' + fx.matched.refNo, onclick: function () { RV.m.close(); openReview(fx.matched.id); } }), fx.matched.uploaded ? pill('Obtained', 'g') : pill('Not uploaded', 'r')));
-              else repCell.appendChild(h('div', null, pill('Not obtained', 'r'), h('button', { class: 'soc-b l soc-sm', text: 'Create record…', onclick: function () { addSubReportRequest(it); } })));
-            }
-          }
+          var bReq = h('button', { class: 'soc-b soc-sm' + (fx.determination === 'required' ? ' p' : ''), text: 'Required', 'data-sub-req': it.data.no, onclick: function () { setDet(fx.determination === 'required' ? 'undetermined' : 'required', '', true); } });
+          var bNot = h('button', { class: 'soc-b soc-sm' + (fx.determination === 'not_required' ? ' p' : ''), text: 'Not required', 'data-sub-not': it.data.no, onclick: function () {
+            if (fx.determination === 'not_required') return setDet('undetermined', '');
+            askText('No report required', 'Why is a subservice report not required?', 'Save', function (reason) { return setDet('not_required', reason); }); } });
+          detCell.appendChild(h('div', { class: 'soc-row', style: 'gap:4px' }, bReq, bNot));
+          if (fx.determination === 'undetermined') detCell.appendChild(h('div', { class: 'soc-mut soc-sm', text: 'Not yet determined' }));
+          if (fx.determination === 'not_required' && fx.reason) detCell.appendChild(h('div', { class: 'soc-mut soc-sm', text: fx.reason }));
+          linkCell.appendChild(h('button', { class: 'soc-b soc-sm', text: fx.matched ? 'Change\u2026' : 'Link report\u2026', 'data-sub-link': it.data.no, onclick: function () {
+            openReportPicker(RV.id, function (rid) { api('PUT', '/reports/' + RV.id + '/subservice/' + it.id, { determination: 'required', matchedReportId: rid }).then(rvReload).catch(fail); }); } }));
+          if (fx.matched) {
+            var mr = all.reports.filter(function (x) { return x.id === fx.matched.id; })[0];
+            repCell.appendChild(h('div', null, h('b', { text: mr ? mr.orgName || mr.refNo : fx.matched.refNo }), h('span', { class: 'soc-chip', text: fx.matched.refNo })));
+            repCell.appendChild(h('div', null, fx.matched.uploaded ? pill('Obtained', 'g') : pill('Not uploaded', 'r'), h('button', { class: 'soc-b l soc-sm', text: 'Open', onclick: function () { RV.m.close(); openReview(fx.matched.id); } }),
+              h('button', { class: 'soc-b l soc-sm', text: 'Clear link', 'data-sub-clear': it.data.no, onclick: function () { api('PUT', '/reports/' + RV.id + '/subservice/' + it.id, { determination: fx.determination, reason: fx.reason || '', matchedReportId: null }).then(rvReload).catch(fail); } })));
+          } else if (fx.determination === 'required') repCell.appendChild(h('div', null, pill('Not obtained', 'r'), h('button', { class: 'soc-b l soc-sm', text: 'Create record\u2026', onclick: function () { addSubReportRequest(it); } })));
         } else detCell.appendChild(h('span', { class: 'soc-mut', text: method ? 'Inclusive: none needed' : '' }));
         tb.appendChild(h('tr', null, h('td', { text: it.data.no }), h('td', null, h('b', { text: it.title }), h('div', { class: 'soc-mut soc-sm', text: it.data.services || it.body }), srcLink(it)),
           h('td', null, sel([['', 'Not classified'], ['inclusive', 'Inclusive'], ['carve_out', 'Carve-out']], method, function (v) { api('PUT', '/items/' + it.id, { data: { methodProposed: it.data.methodProposed, methodConfirmed: v, services: it.data.services } }).then(rvReload).catch(fail); }), it.data.methodProposed && !it.data.methodConfirmed ? h('div', { class: 'soc-mut soc-sm', text: 'Proposed from the report. Choose to confirm.' }) : null), detCell, repCell,
+          detCell, linkCell, repCell,
           h('td', null, h('button', { class: 'soc-b l d soc-sm', text: 'Remove', onclick: function () { confirmBox('Remove provider', 'Remove ' + it.data.no + ' ' + it.title + '? Its number is not reused.', 'Remove', async function () { await api('DELETE', '/items/' + it.id); await rvReload(); }); } }))));
       });
-      if (!subs.length) tb.appendChild(h('tr', null, h('td', { colspan: 6, class: 'soc-mut', text: 'No subservice organizations recorded.' })));
-      box.appendChild(h('table', { class: 'soc-tbl' }, h('thead', null, h('tr', null, ['No.', 'Provider', 'Method', 'Determination (this audit)', 'Subservice report', ''].map(function (t) { return h('th', { text: t }); }))), tb));
-      box.appendChild(h('button', { class: 'soc-b', text: '+ Add provider', onclick: function () { var nm = h('input', { class: 'soc-in' }), m = modal({ title: 'Add subservice organization', size: 'sm' }), mt = sel([['', 'Not classified'], ['inclusive', 'Inclusive'], ['carve_out', 'Carve-out']], ''), sv = h('input', { class: 'soc-in', placeholder: 'Services provided' }); m.body.appendChild(h('div', { class: 'soc-grid2' }, field('Name', nm), field('Method', mt), field('Services', sv))); m.foot.appendChild(h('button', { class: 'soc-b p', text: 'Add', onclick: function (e) { busy(e.target, async function () { await api('POST', '/reports/' + RV.id + '/items', { kind: 'subservice', title: nm.value, data: { methodProposed: mt.value, methodConfirmed: mt.value, services: sv.value } }); m.close(); await rvReload(); }); } })); } }));
+      if (!subs.length) tb.appendChild(h('tr', null, h('td', { colspan: 7, class: 'soc-mut', text: 'No subservice organizations recorded.' })));
+      box.appendChild(h('table', { class: 'soc-tbl' }, h('thead', null, h('tr', null, ['No.', 'Provider', 'Method', 'SOC report required?', 'Link report', 'Linked subservice report', ''].map(function (t) { return h('th', { text: t }); }))), tb));
+      box.appendChild(h('button', { class: 'soc-b', text: '+ Add subservice provider', onclick: function () { var nm = h('input', { class: 'soc-in' }), m = modal({ title: 'Add subservice organization', size: 'sm' }), mt = sel([['', 'Not classified'], ['inclusive', 'Inclusive'], ['carve_out', 'Carve-out']], ''), sv = h('input', { class: 'soc-in', placeholder: 'Services provided' }); m.body.appendChild(h('div', { class: 'soc-grid2' }, field('Name', nm), field('Method', mt), field('Services', sv))); m.foot.appendChild(h('button', { class: 'soc-b p', text: 'Add', onclick: function (e) { busy(e.target, async function () { await api('POST', '/reports/' + RV.id + '/items', { kind: 'subservice', title: nm.value, data: { methodProposed: mt.value, methodConfirmed: mt.value, services: sv.value } }); m.close(); await rvReload(); }); } })); } }));
     }).catch(fail);
+  }
+  // Pick a SOC report from the list. Same search and filters as the SOC Reports start screen. Double click, or select and press Enter, chooses it.
+  function openReportPicker(excludeId, onPick) {
+    var f = { year: '', purpose: '', q: '', chip: '' }, sid = null, rows = [], loading = 0;
+    var m = modal({ title: 'Link a SOC report', size: 'md' }), bar = h('div', { class: 'soc-row', style: 'margin-bottom:8px' }), tbw = h('div'), msg = h('div', { class: 'soc-mut soc-sm', style: 'margin-bottom:6px' });
+    m.body.appendChild(h('div', { class: 'soc-mut soc-sm', style: 'margin-bottom:6px', text: 'Double click a report, or select it and press Enter, to link it.' })); m.body.appendChild(bar); m.body.appendChild(msg); m.body.appendChild(tbw);
+    m.foot.appendChild(h('button', { class: 'soc-b', text: 'Cancel', onclick: m.close })); var okb = h('button', { class: 'soc-b p', text: 'Link selected', onclick: function () { choose(); } }); m.foot.appendChild(okb);
+    function choose() { if (!sid) return; var id = sid; m.close(); document.removeEventListener('keydown', onKey, true); onPick(id); }
+    function onKey(e) { if (!document.body.contains(m.ov)) { document.removeEventListener('keydown', onKey, true); return; } if (e.key === 'Enter' && sid && !(e.target && /^(INPUT|SELECT|TEXTAREA)$/.test(e.target.tagName))) { e.preventDefault(); e.stopPropagation(); choose(); } }
+    document.addEventListener('keydown', onKey, true);
+    function draw() {
+      clear(bar);
+      bar.appendChild(h('span', { class: 'soc-mut', text: 'Audit year' })); bar.appendChild(sel([['', 'All']].concat(auditYears().map(function (y) { return [y, y]; })), f.year, function (v) { f.year = v; load(); }));
+      bar.appendChild(h('span', { class: 'soc-mut', text: 'Audit purpose' })); bar.appendChild(sel([['', 'All']].concat(PURPOSES.map(function (x) { return [x, x]; })).concat([['Not linked', 'Not linked']]), f.purpose, function (v) { f.purpose = v; load(); }));
+      bar.appendChild(h('input', { class: 'soc-in', placeholder: 'Search\u2026', value: f.q, 'data-pick-q': '1', onkeydown: function (e) { if (e.key === 'Enter') { e.stopPropagation(); f.q = e.target.value; load(); } } }));
+      [['carve', 'Has carve-outs'], ['subreport', 'Subservice report outstanding'], ['scoping', 'Scoping undecided'], ['missing', 'Missing'], ['signoff', 'Sign-off outstanding']].forEach(function (c) { bar.appendChild(h('button', { class: 'soc-b' + (f.chip === c[0] ? ' p' : ''), text: c[1], onclick: function () { f.chip = f.chip === c[0] ? '' : c[0]; load(); } })); });
+    }
+    function paint() {
+      clear(tbw); msg.textContent = rows.length + ' report' + (rows.length === 1 ? '' : 's') + (f.year || f.purpose || f.q || f.chip ? ' match the filters' : '');
+      var tb = h('tbody'); if (!rows.length) tb.appendChild(h('tr', null, h('td', { colspan: 6, class: 'soc-mut', style: 'padding:18px', text: 'No SOC reports match.' })));
+      rows.forEach(function (r) {
+        var period = r.reportType === 'Type 1' ? (r.throughDate ? 'As of ' + fmtD(r.throughDate) : '') : (r.fromDate || r.throughDate ? fmtD(r.fromDate) + ' \u2013 ' + fmtD(r.throughDate) : '');
+        var tr = h('tr', { class: 'c' + (sid === r.id ? ' s' : ''), 'data-pick': r.id, onclick: function () { sid = r.id; Array.prototype.forEach.call(tb.children, function (x) { x.classList.toggle('s', x.getAttribute('data-pick') === r.id); }); }, ondblclick: function () { sid = r.id; choose(); } },
+          h('td', null, h('b', { text: r.orgName || 'Not yet identified' }), h('div', null, h('span', { class: 'soc-chip', text: r.refNo }), r.label ? h('span', { class: 'soc-mut soc-sm', text: ' ' + r.label }) : null)), h('td', { text: r.socStandard || '\u2014' }), h('td', { text: r.reportType || '\u2014' }),
+          h('td', null, r.report.state === 'uploaded' ? pill('Uploaded', 'g') : (r.report.state === 'processing' ? pill('Processing', 'y') : pill('Missing', 'r'))), h('td', { text: period || '\u2014' }), h('td', { text: r.opinion || '\u2014' }));
+        tb.appendChild(tr);
+      });
+      tbw.appendChild(h('table', { class: 'soc-tbl' }, h('thead', null, h('tr', null, ['Service organization', 'SOC', 'Type', 'Report', 'Opinion period', 'Opinion'].map(function (t) { return h('th', { text: t }); }))), tb));
+    }
+    function load() {
+      var n = ++loading, qs = [f.year ? 'audit_year=' + encodeURIComponent(f.year) : '', f.purpose ? 'purpose=' + encodeURIComponent(f.purpose) : '', f.q ? 'q=' + encodeURIComponent(f.q) : '', f.chip ? 'chip=' + f.chip : ''].filter(Boolean).join('&');
+      draw(); api('GET', '/reports' + (qs ? '?' + qs : '')).then(function (d) { if (n !== loading) return; rows = d.reports.filter(function (r) { return r.id !== excludeId; }); if (sid && !rows.some(function (r) { return r.id === sid; })) sid = null; paint(); }).catch(fail);
+    }
+    load();
   }
   function addSubReportRequest(it) { api('POST', '/reports', { orgName: it.title }).then(function (r) { toast('Created ' + r.refNo + ' (awaiting report). Choose it in the list.'); return rvReload(); }).catch(fail); }
   function tabApps(box) {
@@ -692,12 +730,14 @@
   function drawSignoff(box, v) {
     clear(box);
     box.appendChild(h('div', { class: 'soc-mut soc-sm', text: 'Reliance checklist (PCAOB AS 2601 / AICPA AU-C 402 structure). The evidence is prepared from the report. Choose a conclusion, then sign off each item. Signing records your name and the date and time.' }));
-    var signed = v.items.filter(function (i) { return i.signedBy; }).length;
-    box.appendChild(h('div', { class: 'soc-sm', style: 'margin:6px 0', text: signed + ' of ' + v.items.length + ' items signed off' }));
+    var live = v.items.filter(function (i) { return !i.na; }), signed = live.filter(function (i) { return i.signedBy; }).length;
+    box.appendChild(h('div', { class: 'soc-sm', style: 'margin:6px 0', text: signed + ' of ' + live.length + ' items signed off' + (live.length < v.items.length ? ' (' + (v.items.length - live.length) + ' not applicable)' : '') }));
     var section = '';
     v.items.forEach(function (it) {
       if (it.section !== section) { section = it.section; box.appendChild(h('div', { class: 'soc-sec', text: section })); }
-      var done = !!it.signedBy, cs = sel(SO_CONCL, it.conclusion), cm = h('input', { class: 'soc-in', placeholder: 'Comment (required unless Met)', value: it.comment || '', style: 'width:100%;margin-top:4px' });
+      if (it.na) { box.appendChild(h('div', { class: 'soc-box', style: 'display:flex;gap:12px;opacity:.5', 'data-so': it.key, 'data-na': '1' }, h('span', { class: 'soc-chip', text: it.key, style: 'height:20px' }),
+        h('div', { style: 'flex:1;min-width:0' }, h('b', { text: it.title }), h('div', { class: 'soc-sm soc-mut', text: 'Not applicable: no subservice report is required.' }), it.evidence.map(function (e) { return h('div', { class: 'soc-sm soc-mut', text: e }); })))); return; }
+      var done = !!it.signedBy, cs = sel(SO_CONCL, it.conclusion || it.suggested || ''), cm = h('input', { class: 'soc-in', placeholder: 'Comment (required unless Met)', value: it.comment || (!it.conclusion && it.suggested !== 'met' ? it.suggestedComment || '' : ''), style: 'width:100%;margin-top:4px' });
       cs.disabled = done; cm.disabled = done;
       var btn;
       if (done) btn = h('div', null, h('div', { class: 'soc-sm', style: 'font-weight:600', text: 'Signed off' }), h('div', { class: 'soc-sm', text: it.signedBy }), h('div', { class: 'soc-sm soc-mut', text: fmtDT(it.signedAt) }),
@@ -942,23 +982,42 @@
     m.foot.appendChild(h('button', { class: 'soc-b', text: 'Close', onclick: m.close }));
   }
   // Thumbs on the whole read, shown on the finish screen of an import
-  function readFeedback(box, r, reread) {
-    var wrap = h('div', { style: 'margin-top:10px;border-top:1px solid #e6e9ee;padding-top:8px' }), body = h('div');
-    wrap.appendChild(h('div', { style: 'font-weight:600', text: 'Did it pick up the right material?' })); wrap.appendChild(body); box.appendChild(wrap);
-    function thanks(t) { clear(body); body.appendChild(h('div', { class: 'soc-sm soc-mut', text: t })); }
-    function ask() {
-      clear(body); body.appendChild(h('div', { class: 'soc-row', style: 'margin:4px 0' },
-        h('button', { class: 'soc-b', text: '👍 Yes', onclick: function () { api('POST', '/reports/' + r.id + '/feedback', { section: 'general', rating: 'up' }).then(function () { thanks('Thank you.'); }).catch(fail); } }),
-        h('button', { class: 'soc-b', text: '👎 No', onclick: function () {
-          clear(body); var sc = sel(Object.keys(SEC_LBL).filter(function (k) { return k !== 'general'; }).map(function (k) { return [k, SEC_LBL[k]]; }), 'cuec'), nt = h('textarea', { class: 'soc-in', placeholder: 'What should it have picked up, and where is it? For example: the CUEC table on pages 29 to 31, three columns.' }), rem = h('input', { type: 'checkbox', checked: true });
-          body.appendChild(h('div', { class: 'soc-grid2', style: 'margin-top:6px' }, field('What was missed or wrong', sc), field('Where and how it looks', nt), field('Remember', h('label', null, rem, ' for ' + (r.orgName || 'this service organization')))));
-          body.appendChild(h('div', { class: 'soc-row' }, h('button', { class: 'soc-b p', text: 'Save', onclick: function (e) { busy(e.target, async function () {
-            await api('POST', '/reports/' + r.id + '/feedback', { section: sc.value, rating: 'down', note: nt.value });
+  // "Did it pick up the right material?" sits at the top right of each tab that shows read material.
+  var TAB_SECTION = { key: 'general', opinion: 'opinion', objectives: 'objective', risks: 'risk', controls: 'control', cuecs: 'cuec', sub: 'subservice', apps: 'general', exceptions: 'test' };
+  function tabFeedback(box, r, tab) {
+    var section = TAB_SECTION[tab]; if (!section) return;
+    var row = h('div', { style: 'display:flex;justify-content:flex-end;margin-bottom:6px', 'data-fb': tab }), wrap = h('div', { style: 'max-width:460px;width:100%;text-align:right' }), bar = h('div', { class: 'soc-row', style: 'justify-content:flex-end;gap:6px' }), panel = h('div', { style: 'text-align:left' });
+    row.appendChild(wrap); wrap.appendChild(bar); wrap.appendChild(panel); box.appendChild(row);
+    function thanks(t, extra) { clear(bar); clear(panel); bar.appendChild(h('span', { class: 'soc-sm soc-mut', text: t })); if (extra) bar.appendChild(extra); }
+    function open(rating) {
+      clear(panel);
+      var why = h('textarea', { class: 'soc-in', placeholder: 'Rationale (optional)', style: 'min-height:48px;width:100%' }), missed = null, where = null, rem = null;
+      var box2 = h('div', { class: 'soc-box', style: 'margin-top:6px' });
+      box2.appendChild(h('div', { class: 'soc-sm', style: 'font-weight:600;margin-bottom:4px', text: rating === 'up' ? 'Thumbs up. Why was it right? (optional)' : 'Thumbs down' }));
+      if (rating === 'down') {
+        missed = h('textarea', { class: 'soc-in', placeholder: 'What did not get picked up?', style: 'min-height:48px;width:100%;margin-bottom:4px' });
+        where = h('input', { class: 'soc-in', placeholder: 'What section or page in the SOC report?', style: 'width:100%;margin-bottom:4px' });
+        rem = h('input', { type: 'checkbox', checked: true });
+        box2.appendChild(missed); box2.appendChild(where);
+      }
+      box2.appendChild(why);
+      if (rating === 'down') box2.appendChild(h('label', { class: 'soc-sm', style: 'display:block;margin-top:4px' }, rem, ' Remember this as a hint for ' + (r.orgName || 'this service organization')));
+      box2.appendChild(h('div', { class: 'soc-row', style: 'margin-top:6px;justify-content:flex-end' }, h('button', { class: 'soc-b', text: 'Cancel', onclick: function () { clear(panel); } }),
+        h('button', { class: 'soc-b p', text: 'Save', onclick: function (e) { busy(e.target, async function () {
+          var m1 = missed ? missed.value.trim() : '', w1 = where ? where.value.trim() : '', y1 = why.value.trim();
+          var note = [m1 && 'Missed: ' + m1, w1 && 'Where: ' + w1, y1 && 'Why: ' + y1].filter(Boolean).join(' | ');
+          await api('POST', '/reports/' + r.id + '/feedback', { section: section, rating: rating, note: note, pages: w1.slice(0, 100) });
+          if (rating === 'down' && rem.checked && (m1 + w1).length >= 5) {
             var orgId = null; try { orgId = (await api('GET', '/reports/' + r.id)).org.id; } catch (x) {}
-            if (nt.value.trim().length >= 5) await saveHint(sc.value, nt.value.trim(), rem.checked ? orgId : null);
-            thanks('Saved. It will be used the next time a report is read.'); if (sc.value === 'cuec') body.appendChild(h('button', { class: 'soc-b', style: 'margin-top:6px', text: 'Read the CUECs again now…', onclick: reread })); }); } }))); } })));
+            await saveHint(section, (m1 ? 'Missed: ' + m1 + '. ' : '') + (w1 ? 'Where in the report: ' + w1 + '.' : ''), orgId);
+          }
+          thanks('Thank you. ' + (rating === 'down' ? 'It will be used the next time a report is read.' : ''), rating === 'down' && section === 'cuec' ? h('button', { class: 'soc-b soc-sm', text: 'Read the CUECs again now\u2026', onclick: readCuecsDialog }) : null);
+        }); } })));
+      panel.appendChild(box2);
     }
-    ask();
+    bar.appendChild(h('span', { class: 'soc-sm soc-mut', text: 'Did it pick up the right material?' }));
+    bar.appendChild(h('button', { class: 'soc-b soc-sm', text: '\ud83d\udc4d', title: 'Yes', 'data-fb-up': '1', onclick: function () { open('up'); } }));
+    bar.appendChild(h('button', { class: 'soc-b soc-sm', text: '\ud83d\udc4e', title: 'No', 'data-fb-down': '1', onclick: function () { open('down'); } }));
   }
 
   // Parses the AI's JSON, tolerating code fences and an answer cut off in the middle: the last complete object is kept and open brackets are closed.
@@ -1035,8 +1094,7 @@
       cuecWarn.forEach(function (w) { warn.push(w); });
       if (skipped.length) warn.push('Pages not read: ' + skipped.join(', ') + '. Use "Read the report again" to retry.');
       await api('PUT', '/reports/' + r.id + '/processing', { state: 'extracted', pageCount: pdf.numPages });
-      try { var dl = (await api('GET', '/reports/' + r.id)).links || []; for (var li = 0; li < dl.length; li++) await api('POST', '/links/' + dl[li].id + '/propose'); } catch (e) {} setBar(1); msg.textContent = 'Done. ' + summary; if (warn.length) { var wl = h('div', { style: 'margin-top:8px;color:#b83232' }, warn.map(function (w) { return h('div', { text: w }); })); log.parentNode.insertBefore(wl, log); } log.textContent = 'Every item can be edited, and “Show in report” opens the page.'; readFeedback(log.parentNode, r, function () { m.close(); readCuecsDialog(); });
-      m.foot.appendChild(h('button', { class: 'soc-b p', text: 'Review', onclick: function () { m.close(); } }));
+      try { var dl = (await api('GET', '/reports/' + r.id)).links || []; for (var li = 0; li < dl.length; li++) await api('POST', '/links/' + dl[li].id + '/propose'); } catch (e) {} setBar(1); msg.textContent = 'Done. ' + summary; if (warn.length) { var wl = h('div', { style: 'margin-top:8px;color:#b83232' }, warn.map(function (w) { return h('div', { text: w }); })); log.parentNode.insertBefore(wl, log); } log.textContent = 'Every item can be edited, and “Show in report” opens the page.';       m.foot.appendChild(h('button', { class: 'soc-b p', text: 'Review', onclick: function () { m.close(); } }));
     } catch (e) { msg.textContent = e.message; msg.style.color = '#b83232'; try { await api('PUT', '/reports/' + r.id + '/processing', { state: 'failed', note: e.message.slice(0, 400) }); } catch (x) {} m.foot.appendChild(h('button', { class: 'soc-b', text: 'Close', onclick: m.close })); }
     if (RV) rvReload();
   }

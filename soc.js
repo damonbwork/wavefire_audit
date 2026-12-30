@@ -54,6 +54,15 @@ module.exports = function mountSoc(ctx) {
     { key: 'C2', section: 'Specific controls and exceptions', title: 'Impact of exceptions' },
     { key: 'C3', section: 'Specific controls and exceptions', title: 'Complementary user entity controls (CUECs)' },
   ];
+  // Report-level checklist: period coverage and the bridge letter are one item.
+  const RS_ITEMS = [
+    { key: 'B1', section: 'Service auditor and report scope', title: 'Competence and objectivity of the service auditor' },
+    { key: 'B2', section: 'Service auditor and report scope', title: 'Report type and opinion' },
+    { key: 'B3', section: 'Service auditor and report scope', title: 'Period coverage and bridge letter' },
+    { key: 'B4', section: 'Service auditor and report scope', title: 'Subservice organizations' },
+    { key: 'C1', section: 'Specific controls and exceptions', title: 'Assessment of internal control exceptions' },
+    { key: 'C3', section: 'Specific controls and exceptions', title: 'Complementary user entity controls (CUECs)' },
+  ];
   const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: MAX_FILE_BYTES, files: 1 } });
   const DOC_EXT = { pdf: [[0x25, 0x50, 0x44, 0x46]], png: [[0x89, 0x50, 0x4e, 0x47]], jpg: [[0xff, 0xd8, 0xff]], jpeg: [[0xff, 0xd8, 0xff]],
     docx: [[0x50, 0x4b]], xlsx: [[0x50, 0x4b]], doc: [[0xd0, 0xcf, 0x11, 0xe0]], xls: [[0xd0, 0xcf, 0x11, 0xe0]] };
@@ -185,6 +194,12 @@ module.exports = function mountSoc(ctx) {
       `CREATE TABLE IF NOT EXISTS soc_report_signoffs (
          tenant_id TEXT NOT NULL, report_id UUID NOT NULL, item_key TEXT NOT NULL, conclusion TEXT NOT NULL, comment TEXT DEFAULT '', signed_by TEXT DEFAULT '', signed_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
          PRIMARY KEY (report_id, item_key))`,
+      // Period coverage and the bridge letter became one item (B3) and Subservice became B4: clear the sign-offs made under the earlier numbering, once.
+      `ALTER TABLE soc_report_signoffs ADD COLUMN IF NOT EXISTS v INT NOT NULL DEFAULT 1`,
+      `DELETE FROM soc_report_signoffs WHERE v = 1 AND item_key IN ('B3','B4','B5')`,
+      `DELETE FROM soc_report_signoffs WHERE v < 3 AND item_key IN ('C1','C2')`,
+      `CREATE TABLE IF NOT EXISTS soc_report_sub_det (
+         tenant_id TEXT NOT NULL, report_id UUID NOT NULL, item_id UUID PRIMARY KEY, determination TEXT NOT NULL, reason TEXT DEFAULT '', matched_report_id UUID, decided_by TEXT DEFAULT '', decided_at TIMESTAMPTZ DEFAULT NOW())`,
       `CREATE TABLE IF NOT EXISTS soc_requests (
          id UUID PRIMARY KEY DEFAULT gen_random_uuid(), tenant_id TEXT NOT NULL, org_id UUID NOT NULL, report_id UUID, channel TEXT DEFAULT '', to_text TEXT DEFAULT '', status TEXT NOT NULL DEFAULT 'draft',
          sent_at TIMESTAMPTZ, expected_date DATE, notes TEXT DEFAULT '', created_by TEXT DEFAULT '', created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(), updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW())`,
@@ -235,6 +250,7 @@ module.exports = function mountSoc(ctx) {
     const linkIds = links.map(l => l.id);
     const orgIds = Array.from(new Set(reports.map(r => r.org_id).filter(Boolean)));
     const firmIds = Array.from(new Set(reports.map(r => r.firm_id).filter(Boolean)));
+    const rsd = await by(`SELECT * FROM soc_report_sub_det WHERE tenant_id=$1 AND report_id = ANY($2::uuid[])`, [t, ids]);
     const rso = await by(`SELECT * FROM soc_report_signoffs WHERE tenant_id=$1 AND report_id = ANY($2::uuid[])`, [t, ids]);
     const rmaps = await by(`SELECT * FROM soc_mappings WHERE tenant_id=$1 AND link_id IS NULL AND report_id = ANY($2::uuid[]) ORDER BY created_at`, [t, ids]);
     const [decs, maps, dets, concl, exdocs, signoffs, soItems, orgs, firms] = await Promise.all([
@@ -252,7 +268,7 @@ module.exports = function mountSoc(ctx) {
     const firmMap = {}; firms.forEach(f => { firmMap[f.id] = f; });
     reports.forEach(r => {
       out[r.id] = { r, org: r.org_id ? orgMap[r.org_id] || null : null, firm: r.firm_id ? firmMap[r.firm_id] || null : null,
-        rmaps: rmaps.filter(m => m.report_id === r.id), rso: rso.filter(x => x.report_id === r.id), items: items.filter(i => i.report_id === r.id), tests: tests.filter(x => x.report_id === r.id), links: links.filter(l => l.report_id === r.id),
+        rmaps: rmaps.filter(m => m.report_id === r.id), rso: rso.filter(x => x.report_id === r.id), rsd: rsd.filter(x => x.report_id === r.id), items: items.filter(i => i.report_id === r.id), tests: tests.filter(x => x.report_id === r.id), links: links.filter(l => l.report_id === r.id),
         bridges: bridges.filter(x => x.report_id === r.id), docs: docs.filter(x => x.report_id === r.id),
         requests: reqs.filter(x => x.report_id === r.id || (r.org_id && x.org_id === r.org_id)), byLink: {} };
       out[r.id].links.forEach(l => {
@@ -318,7 +334,9 @@ module.exports = function mountSoc(ctx) {
     // subservice
     const subs = byKind('subservice');
     f.subservice = subs.map(it => {
-      const det = L && L.det[it.id] ? L.det[it.id] : null;
+      // Report-level determination (no audit link needed); an audit link's own determination, when there is one, wins for that link.
+      const rdet = (b.rsd || []).find(x => x.item_id === it.id) || Object.values(b.byLink).map(bl => bl.det[it.id]).find(Boolean) || null;
+      const det = L && L.det[it.id] ? L.det[it.id] : rdet;
       const method = subMethod(it);
       let matched = null;
       if (det && det.matched_report_id && allBundles && allBundles[det.matched_report_id]) {
@@ -458,7 +476,7 @@ module.exports = function mountSoc(ctx) {
     const r = b.r, link = pickLink(b, q || {});
     const f = facts(b, link, all);
     const requiredBy = [];
-    Object.values(all).forEach(ob => { if (ob.r.id === r.id) return; ob.links.forEach(l => { const d = ob.byLink[l.id].det; Object.keys(d).forEach(k => { if (d[k].matched_report_id === r.id && d[k].determination === 'required') requiredBy.push({ id: ob.r.id, refNo: ob.r.ref_no, orgName: ob.r.org_name }); }); }); });
+    Object.values(all).forEach(ob => { if (ob.r.id === r.id) return; (ob.rsd || []).forEach(d => { if (d.matched_report_id === r.id && d.determination === 'required') requiredBy.push({ id: ob.r.id, refNo: ob.r.ref_no, orgName: ob.r.org_name }); }); ob.links.forEach(l => { const d = ob.byLink[l.id].det; Object.keys(d).forEach(k => { if (d[k].matched_report_id === r.id && d[k].determination === 'required') requiredBy.push({ id: ob.r.id, refNo: ob.r.ref_no, orgName: ob.r.org_name }); }); }); });
     const seen = new Set();
     return {
       id: r.id, refNo: r.ref_no, label: r.label, orgId: r.org_id, orgName: r.org_name, socStandard: r.soc_standard, reportType: r.report_type,
@@ -477,9 +495,10 @@ module.exports = function mountSoc(ctx) {
     const all = { ...bundles };
     const extra = new Set();
     Object.values(bundles).forEach(b => Object.values(b.byLink).forEach(L => Object.values(L.det).forEach(d => { if (d.matched_report_id && !all[d.matched_report_id]) extra.add(d.matched_report_id); })));
+    Object.values(bundles).forEach(b => (b.rsd || []).forEach(d => { if (d.matched_report_id && !all[d.matched_report_id]) extra.add(d.matched_report_id); }));
     if (extra.size) Object.assign(all, await loadBundles(t, Array.from(extra)));
     // reports that name these reports as matched, so "Required by" can be shown
-    const { rows } = await pool.query(`SELECT DISTINCT l.report_id FROM soc_sub_det d JOIN soc_links l ON l.id = d.link_id WHERE d.tenant_id=$1 AND d.matched_report_id = ANY($2::uuid[])`, [t, ids]);
+    const { rows } = await pool.query(`SELECT DISTINCT l.report_id FROM soc_sub_det d JOIN soc_links l ON l.id = d.link_id WHERE d.tenant_id=$1 AND d.matched_report_id = ANY($2::uuid[]) UNION SELECT report_id FROM soc_report_sub_det WHERE tenant_id=$1 AND matched_report_id = ANY($2::uuid[])`, [t, ids]);
     const need = rows.map(x => x.report_id).filter(x => !all[x]);
     if (need.length) Object.assign(all, await loadBundles(t, need));
     return { bundles, all };
@@ -499,7 +518,7 @@ module.exports = function mountSoc(ctx) {
         yearEnd: dstr(r.year_end), bridgeNeeded: r.bridge_needed, bridgeNeededManual: r.bridge_needed_manual, signoffState: reportSignoffState(b), bridgeNeededCalc: bridgeNeededCalc(r), bridgeLimitValue: r.bridge_limit_value || 3, bridgeLimitUnit: r.bridge_limit_unit || 'months', bridgeOk: !!r.bridge_ok,
         receivedHow: r.received_how || '', opinion: normOp(r.opinion), serviceDescription: { text: r.service_description || '', page: r.service_description_page, quote: r.service_description_quote || '' },
         serviceAuditor: r.service_auditor, firmId: r.firm_id, priorReportId: r.prior_report_id, supersededBy: r.superseded_by, pageCount: r.page_count, createdAt: r.created_at, createdBy: r.created_by },
-      rmappings: (b.rmaps || []).map(mapOut), org: b.org ? orgOut(b.org) : null, firm: b.firm ? firmOut(b.firm) : null,
+      subFacts: facts(b, null, all).subservice, rmappings: (b.rmaps || []).map(mapOut), org: b.org ? orgOut(b.org) : null, firm: b.firm ? firmOut(b.firm) : null,
       items: b.items.map(itemOut), tests: b.tests.map(testOut), links, bridges: b.bridges.map(bridgeOut), docs: b.docs.map(docOut), requests: b.requests.map(reqOut),
     };
   }
@@ -1191,6 +1210,21 @@ module.exports = function mountSoc(ctx) {
     await reopenIfSigned(t, l, A(req), 'subservice determination changed'); await logEvent(t, l.report_id, l.id, A(req), 'subservice.determine', { item: it.id, det, matched }, req);
     res.json({ ok: true });
   }));
+  // Report-level determination: is a SOC report from this carve-out subservice organization required? No audit link needed. Existing audit-link determinations for the item are kept in step.
+  S.put('/reports/:id/subservice/:itemId', wrap(async (req, res) => {
+    const t = T(req), { b } = await getBundle(t, req.params.id), it = await getItem(t, req.params.itemId), x = req.body || {};
+    if (it.report_id !== b.r.id || it.kind !== 'subservice') throw httpErr(400, 'Bad provider');
+    const det = oneOf(x.determination, DETERMINATIONS, null); if (!det) throw httpErr(400, 'Bad determination');
+    if (det === 'not_required' && s(x.reason).trim().length < 3) throw httpErr(400, 'Give a reason when no report is required.');
+    let matched = null;
+    if (det === 'required' && x.matchedReportId) { if (!isUuid(x.matchedReportId)) throw httpErr(400, 'Bad report'); const mr = await pool.query(`SELECT id FROM soc_reports WHERE tenant_id=$1 AND id=$2 AND archived=false`, [t, x.matchedReportId]); if (!mr.rows[0]) throw httpErr(400, 'That report does not exist.'); if (mr.rows[0].id === b.r.id) throw httpErr(400, 'A report cannot be its own subservice report.'); matched = mr.rows[0].id; }
+    if (det === 'required' && !x.matchedReportId && !('matchedReportId' in x)) { const cur = (b.rsd || []).find(r2 => r2.item_id === it.id); if (cur) matched = cur.matched_report_id; }
+    await pool.query(`INSERT INTO soc_report_sub_det (tenant_id, report_id, item_id, determination, reason, matched_report_id, decided_by, decided_at) VALUES ($1,$2,$3,$4,$5,$6,$7,NOW())
+      ON CONFLICT (item_id) DO UPDATE SET determination=$4, reason=$5, matched_report_id=$6, decided_by=$7, decided_at=NOW()`, [t, b.r.id, it.id, det, s(x.reason, 1000), matched, A(req)]);
+    await pool.query(`UPDATE soc_sub_det SET determination=$3, reason=$4, matched_report_id=$5, decided_by=$6, decided_at=NOW() WHERE tenant_id=$1 AND item_id=$2`, [t, it.id, det, s(x.reason, 1000), matched, A(req)]);
+    await logEvent(t, b.r.id, null, A(req), 'subservice.determine', { item: it.id, det, matched }, req);
+    res.json({ ok: true });
+  }));
   S.put('/links/:id/conclusions/:itemId', wrap(async (req, res) => {
     const t = T(req), l = await getLink(t, req.params.id), it = await getItem(t, req.params.itemId), x = req.body || {};
     if (it.report_id !== l.report_id || !['control', 'objective'].includes(it.kind)) throw httpErr(400, 'Bad item');
@@ -1356,41 +1390,63 @@ module.exports = function mountSoc(ctx) {
 
   // ── Sign-off ──
   // ── Sign-off checklist: one set of questions per report, each signed off on its own, no audit link needed ──
-  const reportSignoffState = b => { const n = (b.rso || []).filter(x => SIGNOFF_ITEMS.some(i => i.key === x.item_key)).length; return n === 0 ? 'not_started' : n >= SIGNOFF_ITEMS.length ? 'signed' : 'in_progress'; };
+  // Subservice organizations (B4): not applicable when there are no carve-outs, or every carve-out is marked "not required".
+  function subStatus(b, all) {
+    const subs = b.items.filter(i => i.kind === 'subservice'), carve = subs.filter(it => subMethod(it) === 'carve_out');
+    const det = it => (b.rsd || []).find(x => x.item_id === it.id) || Object.values(b.byLink).map(bl => bl.det[it.id]).find(Boolean) || null;
+    const d = carve.map(it => ({ it, det: det(it) })), undetermined = d.filter(x => !x.det || x.det.determination === 'undetermined'), required = d.filter(x => x.det && x.det.determination === 'required');
+    const na = carve.length === 0 || d.every(x => x.det && x.det.determination === 'not_required');
+    const linked = required.filter(x => x.det.matched_report_id), signed = all ? linked.filter(x => all[x.det.matched_report_id] && reportSignoffState(all[x.det.matched_report_id], all) === 'signed') : [];
+    return { total: subs.length, carve: carve.length, na, undetermined: undetermined.length, required: required.length, linked: linked.length, signed: signed.length,
+      met: !na && !undetermined.length && required.length > 0 && signed.length === required.length };
+  }
+  const reportSignoffState = (b, all) => {
+    const na = subStatus(b).na ? new Set(['B4']) : new Set(), live = RS_ITEMS.filter(i => !na.has(i.key));
+    const n = (b.rso || []).filter(x => live.some(i => i.key === x.item_key)).length; return n === 0 ? 'not_started' : n >= live.length ? 'signed' : 'in_progress';
+  };
   function cuecMapStats(b) { // a CUEC counts as mapped when it is confirmed at report level or in any audit link
     const ok = new Set((b.rmaps || []).filter(m => m.state === 'confirmed').map(m => m.item_id)); Object.values(b.byLink).forEach(L => L.maps.filter(m => m.state === 'confirmed').forEach(m => ok.add(m.item_id)));
-    const cu = b.items.filter(i => i.kind === 'cuec'); return { total: cu.length, mapped: cu.filter(i => ok.has(i.id)).length };
+    const out = new Set(); Object.values(b.byLink).forEach(L => Object.keys(L.dec).forEach(k => { if (L.dec[k].status === 'not_applicable') out.add(k); }));
+    const cu = b.items.filter(i => i.kind === 'cuec'); return { total: cu.length, mapped: cu.filter(i => ok.has(i.id)).length, outOfScope: cu.filter(i => !ok.has(i.id) && out.has(i.id)).length, open: cu.filter(i => !ok.has(i.id) && !out.has(i.id)).length };
   }
   function reportSignoffEvidence(b, all) {
     const r = b.r, f = facts(b, null, all), cm = cuecMapStats(b), fmt = v => v || 'not recorded', firm = b.firm, ev = {};
     ev.B1 = ['Service auditor: ' + fmt(r.service_auditor), firm ? 'Register: ' + firm.legal_name + (firm.conclusion ? ' · conclusion ' + String(firm.conclusion).replace('_', ' ') + (firm.valid_until ? ' valid until ' + dstr(firm.valid_until) : '') : ' · no conclusion yet') : 'Not found in the service audit firm register'];
     ev.B2 = [[r.soc_standard, r.report_type].filter(Boolean).join(' ') || 'Report type not recorded', 'Opinion: ' + (normOp(r.opinion) ? OP_RANK[normOp(r.opinion)] : (f.opinion ? OP_RANK[f.opinion] : 'not recorded')), f.opinions.length ? f.opinions.map(o => o.kind + ': ' + (o.opinion || '?')).join('; ') : 'Opinion by area not recorded'];
-    ev.B3 = ['Report period: ' + fmt(dstr(r.from_date)) + ' to ' + fmt(effectiveDate(r)), 'Company year end: ' + fmt(dstr(r.year_end)), f.gapDays === null ? 'Gap to year end: not known' : 'Gap to year end: ' + f.gapDays + ' days'];
-    ev.B4 = ['Bridge letter ' + (r.bridge_needed === true ? 'needed' : r.bridge_needed === false ? 'not needed' : 'not determined') + ' (limit ' + (r.bridge_limit_value || 3) + ' ' + (r.bridge_limit_unit === 'days' ? 'days' : 'months') + ')', 'Status: ' + f.bridge.replace(/_/g, ' ')];
-    ev.B5 = [f.subCounts.total + ' subservice organization(s): ' + f.subCounts.inclusive + ' inclusive, ' + f.subCounts.carveOut + ' carve-out', f.subCounts.required + ' subservice report(s) required, ' + f.subCounts.obtained + ' obtained'];
-    const tested = b.tests.length; ev.C1 = [f.controls.total + ' control(s) and ' + tested + ' test result(s) recorded', f.untested.length + ' control(s) with no test result'];
-    ev.C2 = [f.exceptions.length ? f.exceptions.length + ' exception(s): ' + f.exceptions.map(x => x.controlRef).join(', ') : 'No exceptions recorded'];
-    ev.C3 = [cm.total + ' CUEC(s); ' + cm.mapped + ' mapped to company controls', cm.total - cm.mapped ? (cm.total - cm.mapped) + ' still to map' : 'All mapped'];
-    return { evidence: ev, cuec: cm };
+    ev.B3 = ['Report period: ' + fmt(dstr(r.from_date)) + ' to ' + fmt(effectiveDate(r)), 'Company year end: ' + fmt(dstr(r.year_end)), f.gapDays === null ? 'Gap to year end: not known' : 'Gap to year end: ' + f.gapDays + ' days',
+      'Bridge letter ' + (r.bridge_needed === true ? 'needed' : r.bridge_needed === false ? 'not needed' : 'not determined') + ' (limit ' + (r.bridge_limit_value || 3) + ' ' + (r.bridge_limit_unit === 'days' ? 'days' : 'months') + '); status: ' + f.bridge.replace(/_/g, ' ')];
+    const ss = subStatus(b, all);
+    ev.B4 = [f.subCounts.total + ' subservice organization(s): ' + f.subCounts.inclusive + ' inclusive, ' + f.subCounts.carveOut + ' carve-out', ss.na ? 'No subservice report is required, so this item is not applicable.' : ss.required + ' subservice report(s) required, ' + ss.linked + ' linked, ' + ss.signed + ' with every sign-off complete' + (ss.undetermined ? ', ' + ss.undetermined + ' carve-out(s) not yet determined' : '')];
+    const tested = b.tests.length, undoc = f.exceptions.filter(x => !x.documented); ev.C1 = [f.controls.total + ' control(s) and ' + tested + ' test result(s) recorded', f.untested.length + ' control(s) with no test result', f.exceptions.length ? f.exceptions.length + ' exception(s): ' + f.exceptions.map(x => x.controlRef + (x.documented ? '' : ' (not documented)')).join(', ') + (undoc.length ? '. ' + undoc.length + ' still need root cause, severity, impact and mitigation.' : '. All documented.') : 'No exceptions recorded'];
+    ev.C3 = [cm.total + ' CUEC(s); ' + cm.mapped + ' mapped to company controls' + (cm.outOfScope ? ', ' + cm.outOfScope + ' out of scope' : ''), cm.open ? cm.open + ' still to map or mark out of scope' : 'All mapped or out of scope'];
+    return { evidence: ev, cuec: cm, opinion: normOp(r.opinion) || f.opinion || '' };
   }
   async function reportSignoffView(t, reportId) {
-    const { b, all } = await getBundle(t, reportId), { evidence, cuec } = reportSignoffEvidence(b, all), st = {}; (b.rso || []).forEach(x => { st[x.item_key] = x; });
-    const items = SIGNOFF_ITEMS.map(i => { const x = st[i.key]; return { ...i, evidence: evidence[i.key] || [], conclusion: x ? x.conclusion : '', comment: x ? x.comment : '', signedBy: x ? x.signed_by : '', signedAt: x ? x.signed_at : null }; });
-    return { report: { id: b.r.id, refNo: b.r.ref_no, orgName: b.r.org_name }, items, state: reportSignoffState(b), cuecs: cuec };
+    const { b, all } = await getBundle(t, reportId), { evidence, cuec, opinion } = reportSignoffEvidence(b, all), st = {}; (b.rso || []).forEach(x => { st[x.item_key] = x; });
+    // B2 default: an unmodified (unqualified) opinion suggests Met; qualified, adverse or disclaimer suggests Not met. The auditor still signs the item.
+    // B3 default: with the year end entered, a through date within the gap limit of it suggests Met. Beyond the limit it suggests Met only once a bridge letter is attached and marked successful.
+    const calc = bridgeNeededCalc(b.r), letters = b.docs.filter(d => d.kind === 'bridge_letter').length;
+    const covered = calc === false || (calc === true && letters > 0 && !!b.r.bridge_ok); // within the gap limit, or a bridge letter is attached and marked successful
+    const ss = subStatus(b, all);
+    const dflt = k => k === 'C3' ? (cuec.total > 0 && cuec.open === 0 ? { c: 'met', m: '' } : { c: '', m: '' }) : k === 'C1' ? { c: 'met', m: '' } : k === 'B4' ? (ss.na ? { c: 'not_applicable', m: '' } : ss.met ? { c: 'met', m: '' } : { c: '', m: '' }) : k === 'B3' ? (covered ? { c: 'met', m: '' } : { c: '', m: '' })
+      : k !== 'B2' || !opinion ? { c: '', m: '' } : opinion === 'unmodified' ? { c: 'met', m: '' } : { c: 'not_met', m: 'Opinion is ' + (OP_RANK[opinion] || opinion).toLowerCase() + '.' };
+    const items = RS_ITEMS.map(i => { const x = st[i.key]; return { ...i, suggested: dflt(i.key).c, suggestedComment: dflt(i.key).m, evidence: evidence[i.key] || [], na: i.key === 'B4' && ss.na, conclusion: x ? x.conclusion : '', comment: x ? x.comment : '', signedBy: x ? x.signed_by : '', signedAt: x ? x.signed_at : null }; });
+    return { report: { id: b.r.id, refNo: b.r.ref_no, orgName: b.r.org_name }, items, state: reportSignoffState(b), cuecs: cuec, subservice: ss };
   }
   const SO_CONCL = ['met', 'met_exceptions', 'not_met', 'not_applicable'];
   S.get('/reports/:id/signoff', wrap(async (req, res) => { res.json(await reportSignoffView(T(req), req.params.id)); }));
   S.post('/reports/:id/signoff/:key', wrap(async (req, res) => {
-    const t = T(req), key = req.params.key, x = req.body || {}; if (!SIGNOFF_ITEMS.some(i => i.key === key)) throw httpErr(400, 'Bad item');
+    const t = T(req), key = req.params.key, x = req.body || {}; if (!RS_ITEMS.some(i => i.key === key)) throw httpErr(400, 'Bad item');
     const c = oneOf(x.conclusion, SO_CONCL, null); if (!c) throw httpErr(400, 'Choose a conclusion before signing off.');
     const { b } = await getBundle(t, req.params.id);
-    if (key === 'C3') { const cm = cuecMapStats(b); if (cm.total - cm.mapped > 0) throw httpErr(409, 'Map every CUEC to a company control first (' + (cm.total - cm.mapped) + ' not mapped).'); }
-    await pool.query(`INSERT INTO soc_report_signoffs (tenant_id, report_id, item_key, conclusion, comment, signed_by, signed_at) VALUES ($1,$2,$3,$4,$5,$6,NOW())
-      ON CONFLICT (report_id, item_key) DO UPDATE SET conclusion=EXCLUDED.conclusion, comment=EXCLUDED.comment, signed_by=EXCLUDED.signed_by, signed_at=NOW()`, [t, b.r.id, key, c, s(x.comment, 2000), A(req)]);
+    if (key === 'B4' && subStatus(b).na) throw httpErr(409, 'Not applicable: no subservice report is required.');
+    if (key === 'C3') { const cm = cuecMapStats(b); if (cm.open > 0) throw httpErr(409, 'Map every CUEC to a company control, or mark it out of scope, first (' + cm.open + ' open).'); }
+    await pool.query(`INSERT INTO soc_report_signoffs (tenant_id, report_id, item_key, conclusion, comment, signed_by, signed_at, v) VALUES ($1,$2,$3,$4,$5,$6,NOW(),3)
+      ON CONFLICT (report_id, item_key) DO UPDATE SET conclusion=EXCLUDED.conclusion, comment=EXCLUDED.comment, signed_by=EXCLUDED.signed_by, signed_at=NOW(), v=3`, [t, b.r.id, key, c, s(x.comment, 2000), A(req)]);
     await logEvent(t, b.r.id, null, A(req), 'signoff.item.sign', { key, conclusion: c }, req); res.json(await reportSignoffView(t, b.r.id));
   }));
   S.delete('/reports/:id/signoff/:key', wrap(async (req, res) => {
-    const t = T(req), key = req.params.key; if (!SIGNOFF_ITEMS.some(i => i.key === key)) throw httpErr(400, 'Bad item');
+    const t = T(req), key = req.params.key; if (!RS_ITEMS.some(i => i.key === key)) throw httpErr(400, 'Bad item');
     const { b } = await getBundle(t, req.params.id); await pool.query(`DELETE FROM soc_report_signoffs WHERE tenant_id=$1 AND report_id=$2 AND item_key=$3`, [t, b.r.id, key]);
     await logEvent(t, b.r.id, null, A(req), 'signoff.item.remove', { key }, req); res.json(await reportSignoffView(t, b.r.id));
   }));

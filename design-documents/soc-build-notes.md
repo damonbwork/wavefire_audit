@@ -70,3 +70,15 @@ JSZip is loaded from cdnjs for XLSX; if blocked, the export falls back to CSV fi
 - C3 cannot be signed until every CUEC is mapped (report-level or in an audit).
 - CUEC mapping accepts a typed company control number (`free: true`); recorded as entered, no RCM match or audit link needed.
 - The old link-based prepare/review/overall routes remain in soc.js but no longer have any UI.
+
+## Update: period coverage and bridge letter are one sign-off item
+- The report checklist has seven items: B1 service auditor, B2 report type and opinion, B3 period coverage and bridge letter, B4 subservice organizations, C1 to C3. Defaults: B2 Met for an unmodified opinion, Not met for qualified, adverse or disclaimer; B3 Met when the through date is within the gap limit of the year end, or when a bridge letter is attached and marked successful.
+- Migration: `soc_report_signoffs` gets a `v` column, and sign-offs recorded under the earlier numbering (B3, B4, B5) are cleared once.
+
+## Update: subservice report required, link a report, sign-off defaults (Dec 28, 2026)
+
+- **Subservice tab**: new column "SOC report required?" with Required / Not required buttons (Not required asks for a reason). It is stored per report (`soc_report_sub_det`, new table, additive), no audit link needed. Route `PUT /reports/:id/subservice/:itemId`; the report detail returns `subFacts`. An existing audit-link determination for the same provider is kept in step and is used if no report-level one exists.
+- **Link report column**: "Link report..." opens a picker with the same year, purpose, search and chip filters as the SOC Reports screen. Double click, or select and press Enter, links it. The linked report's name shows with Open and Clear link. Linking marks the provider Required. Clear link keeps Required.
+- **Sign-off**: C1 "Assessment of internal control exceptions" replaces C1 and C2 (default Met). Six items. B4 (subservice) is greyed out and not counted when there are no carve-outs or all are marked not required; it defaults to Met when every required report is linked and fully signed off. Migration: report sign-offs for old C1/C2 are cleared once (`v` < 3).
+
+- **CUEC sign-off (C3) default**: Met when every CUEC is mapped (report level or any audit link) or marked out of scope in an audit link. No default when there are no CUECs. Signing C3 is blocked only while CUECs are still open (not mapped and not out of scope).
